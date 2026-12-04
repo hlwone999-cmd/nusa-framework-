@@ -67,7 +67,7 @@ try:
     win.send_event(ev, event_mask=X.NoEventMask)
     d.flush()
     t0 = time.time()
-    code = app.wait(timeout=5)
+    code = app.wait(timeout=15)  # runner CI lambat: keluar normal ±4 dtk di sana
     print(f"proses keluar dengan kode {code} dalam {time.time() - t0:.2f} dtk")
     assert code == 0
     print("ok    desktop: tutup jendela menghentikan aplikasi")
