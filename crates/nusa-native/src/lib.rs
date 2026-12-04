@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use nusa_core::http::{Request, Response};
-use nusa_core::{storage, take_intervals, task, wire, Config, Node, Runtime};
+use nusa_core::{storage, task, timer, wire, Config, Node, Runtime};
 use tao::dpi::LogicalSize;
 use tao::event::{Event as TaoEvent, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
@@ -26,8 +26,8 @@ pub use wry;
 enum UserEvent {
     /// Pesan event dari JavaScript.
     Ipc(String),
-    /// Timer ke-n berbunyi.
-    Tick(usize),
+    /// Timer dengan nomor ini berbunyi.
+    Tick(u64),
     /// Ada task async yang siap dijalankan.
     Wake,
 }
@@ -159,7 +159,7 @@ pub async fn sleep(ms: u32) {
         std::thread::sleep(Duration::from_millis(ms as u64));
         tx.send(());
     });
-    rx.await
+    let _ = rx.await;
 }
 
 /// Kirim permintaan HTTP di thread latar.
@@ -167,6 +167,7 @@ pub async fn fetch(req: Request) -> Result<Response, String> {
     let (tx, rx) = task::oneshot();
     std::thread::spawn(move || tx.send(fetch_blocking(req)));
     rx.await
+        .unwrap_or_else(|_| Err("permintaan HTTP dibatalkan".into()))
 }
 
 #[cfg(feature = "http")]
@@ -229,8 +230,29 @@ where
         let _ = wake_proxy.lock().unwrap().send_event(UserEvent::Wake);
     });
 
+    // Timer: satu thread tidur per interval, berhenti begitu timer dibatalkan.
+    let timers: Rc<RefCell<HashMap<u64, timer::Timer>>> = Default::default();
+    {
+        let timers = timers.clone();
+        let proxy = event_loop.create_proxy();
+        let next = std::cell::Cell::new(0u64);
+        timer::set_scheduler(move |t| {
+            let id = next.get();
+            next.set(id + 1);
+            let (ms, cancelled, proxy) = (t.ms, t.cancelled.clone(), proxy.clone());
+            timers.borrow_mut().insert(id, t);
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(ms as u64));
+                if cancelled.load(std::sync::atomic::Ordering::SeqCst)
+                    || proxy.send_event(UserEvent::Tick(id)).is_err()
+                {
+                    break;
+                }
+            });
+        });
+    }
+
     let runtime = Runtime::with_setup(setup);
-    let timers = take_intervals();
     let runtime = Rc::new(RefCell::new(runtime));
     let initial = wire::patches_to_json(&runtime.borrow_mut().mount());
 
@@ -276,17 +298,6 @@ where
             .expect("gagal membuat webview")
     };
 
-    let mut callbacks = Vec::new();
-    for (i, (ms, f)) in timers.into_iter().enumerate() {
-        callbacks.push(f);
-        let proxy = event_loop.create_proxy();
-        std::thread::spawn(move || loop {
-            std::thread::sleep(Duration::from_millis(ms as u64));
-            if proxy.send_event(UserEvent::Tick(i)).is_err() {
-                break;
-            }
-        });
-    }
     // Jalankan task yang di-spawn saat setup.
     let _ = event_loop.create_proxy().send_event(UserEvent::Wake);
 
@@ -313,8 +324,15 @@ where
                 Some((id, ev)) => runtime.borrow_mut().dispatch(id, ev),
                 None => return,
             },
-            TaoEvent::UserEvent(UserEvent::Tick(i)) => {
-                callbacks[i]();
+            TaoEvent::UserEvent(UserEvent::Tick(id)) => {
+                let timer = timers.borrow().get(&id).cloned();
+                match timer {
+                    Some(t) if !t.is_cancelled() => (t.callback)(),
+                    _ => {
+                        timers.borrow_mut().remove(&id);
+                        return;
+                    }
+                }
                 runtime.borrow_mut().update_if_dirty()
             }
             TaoEvent::UserEvent(UserEvent::Wake) => {
@@ -325,6 +343,10 @@ where
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                // Shutdown: batalkan task dan timer sebelum jendela/webview dihancurkan.
+                task::shutdown();
+                timer::clear_scheduler();
+                timers.borrow_mut().clear();
                 *control_flow = ControlFlow::Exit;
                 return;
             }

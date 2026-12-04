@@ -414,7 +414,7 @@ fn oneshot_from_other_thread() {
     let done = Signal::new(0);
     let d = done.clone();
     let (tx, rx) = crate::task::oneshot::<i32>();
-    crate::spawn(async move { d.set(rx.await) });
+    crate::spawn(async move { d.set(rx.await.unwrap()) });
     crate::task::run_ready();
     std::thread::spawn(move || tx.send(42)).join().unwrap();
     crate::task::run_ready();
@@ -883,4 +883,167 @@ fn duplicate_key_appended_at_end_is_detected() {
     assert!(log.borrow().iter().any(|m| m.contains("key ganda \"a\"")));
     let root = dom.nodes[&0].1[0];
     assert_eq!(dom.render(root), expected(&v2()));
+}
+
+// --- P0 async & timer (ADR-004) ---
+
+mod async_p0 {
+    use crate::task::{self, oneshot, Canceled, TaskStatus};
+    use crate::timer::{self, interval, Timer};
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    #[test]
+    fn abort_stops_a_pending_task() {
+        let (tx, rx) = oneshot::<i32>();
+        let got = Rc::new(Cell::new(0));
+        let g = got.clone();
+        let h = crate::spawn(async move { g.set(rx.await.unwrap()) });
+        task::run_ready();
+        assert_eq!(h.status(), TaskStatus::Pending);
+        h.abort();
+        assert_eq!(h.status(), TaskStatus::Aborted);
+        assert!(
+            tx.is_canceled(),
+            "future (dan Receiver) harus sudah dibuang"
+        );
+        tx.send(5);
+        task::run_ready();
+        assert_eq!(got.get(), 0);
+    }
+
+    #[test]
+    fn abort_from_inside_the_task() {
+        let slot: Rc<RefCell<Option<crate::TaskHandle>>> = Default::default();
+        let s = slot.clone();
+        let (_tx, rx) = oneshot::<()>();
+        let h = crate::spawn(async move {
+            s.borrow().as_ref().unwrap().abort();
+            let _ = rx.await;
+            unreachable!("tidak boleh dilanjutkan");
+        });
+        *slot.borrow_mut() = Some(h.clone());
+        task::run_ready();
+        assert_eq!(h.status(), TaskStatus::Aborted);
+        assert_eq!(task::pending_count(), 0);
+    }
+
+    #[test]
+    fn completion_status() {
+        let h = crate::spawn(async {});
+        task::run_ready();
+        assert_eq!(h.status(), TaskStatus::Completed);
+        assert!(h.is_finished());
+    }
+
+    #[test]
+    fn wakes_are_deduplicated() {
+        struct WakeMany(Rc<Cell<u32>>);
+        impl std::future::Future for WakeMany {
+            type Output = ();
+            fn poll(
+                self: std::pin::Pin<&mut Self>,
+                cx: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<()> {
+                self.0.set(self.0.get() + 1);
+                if self.0.get() == 1 {
+                    for _ in 0..50 {
+                        cx.waker().wake_by_ref();
+                    }
+                    std::task::Poll::Pending
+                } else {
+                    std::task::Poll::Ready(())
+                }
+            }
+        }
+        let polls = Rc::new(Cell::new(0));
+        crate::spawn(WakeMany(polls.clone()));
+        task::run_ready();
+        assert_eq!(
+            polls.get(),
+            2,
+            "50 wake harus menghasilkan satu poll tambahan"
+        );
+    }
+
+    #[test]
+    fn panicking_task_is_contained() {
+        let log = super::capture_diag();
+        let h = crate::spawn(async { panic!("boom") });
+        let ok = crate::spawn(async {});
+        task::run_ready();
+        assert_eq!(h.status(), TaskStatus::Panicked);
+        assert_eq!(
+            ok.status(),
+            TaskStatus::Completed,
+            "task lain tetap berjalan"
+        );
+        assert!(log.borrow().iter().any(|m| m.contains("panic: boom")));
+    }
+
+    #[test]
+    fn dropped_sender_cancels_receiver() {
+        let (tx, rx) = oneshot::<i32>();
+        let out: Rc<RefCell<Option<Result<i32, Canceled>>>> = Default::default();
+        let o = out.clone();
+        crate::spawn(async move { *o.borrow_mut() = Some(rx.await) });
+        task::run_ready();
+        std::thread::spawn(move || drop(tx)).join().unwrap();
+        task::run_ready();
+        assert_eq!(*out.borrow(), Some(Err(Canceled)));
+    }
+
+    #[test]
+    fn shutdown_aborts_tasks_and_timers() {
+        let (_tx, rx) = oneshot::<()>();
+        let h = crate::spawn(async move {
+            let _ = rx.await;
+        });
+        let t = interval(10, || {});
+        task::run_ready();
+        task::shutdown();
+        assert_eq!(h.status(), TaskStatus::Aborted);
+        assert!(t.is_cancelled());
+        assert_eq!(task::pending_count(), 0);
+    }
+
+    #[test]
+    fn interval_zero_is_rejected() {
+        let log = super::capture_diag();
+        let h = interval(0, || {});
+        assert!(h.is_cancelled());
+        assert!(timer::take_pending().is_empty());
+        assert!(log.borrow().iter().any(|m| m.contains("interval(0")));
+    }
+
+    #[test]
+    fn intervals_can_be_created_any_time_and_cancelled() {
+        let scheduled: Rc<RefCell<Vec<Timer>>> = Default::default();
+        let before = interval(5, || {});
+        let s = scheduled.clone();
+        timer::set_scheduler(move |t| s.borrow_mut().push(t));
+        assert_eq!(
+            scheduled.borrow().len(),
+            1,
+            "timer sebelum scheduler ikut dijadwalkan"
+        );
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c = calls.clone();
+        let after = interval(7, move || {
+            c.fetch_add(1, Ordering::SeqCst);
+        });
+        assert_eq!(scheduled.borrow().len(), 2);
+        let t = scheduled.borrow()[1].clone();
+        assert_eq!(t.ms, 7);
+        (t.callback)();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        after.cancel();
+        assert!(t.is_cancelled());
+        assert!(!before.is_cancelled());
+        timer::clear_scheduler();
+        timer::cancel_all();
+        assert!(before.is_cancelled());
+    }
 }

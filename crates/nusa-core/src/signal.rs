@@ -167,21 +167,3 @@ impl<T: fmt::Debug> fmt::Debug for Signal<T> {
         }
     }
 }
-
-/// Timer terdaftar: (interval ms, callback).
-pub type Timer = (u32, Rc<dyn Fn()>);
-
-thread_local! {
-    static TIMERS: std::cell::RefCell<Vec<Timer>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Jalankan `f` setiap `ms` milidetik. Panggil di dalam fungsi *setup*
-/// aplikasi (sebelum render pertama); renderer platform yang menjadwalkannya.
-pub fn interval(ms: u32, f: impl Fn() + 'static) {
-    TIMERS.with(|t| t.borrow_mut().push((ms, Rc::new(f))));
-}
-
-/// Ambil timer yang didaftarkan lewat [`interval`]. Dipakai renderer platform.
-pub fn take_intervals() -> Vec<Timer> {
-    TIMERS.with(|t| std::mem::take(&mut *t.borrow_mut()))
-}

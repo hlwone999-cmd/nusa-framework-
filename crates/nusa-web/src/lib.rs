@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use js_sys::{Function, Promise, Reflect, JSON};
 use nusa_core::http::{Request, Response};
-use nusa_core::{storage, take_intervals, task, wire, Config, Node, Patch, Runtime};
+use nusa_core::{storage, task, timer, wire, Config, Node, Patch, Runtime};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
@@ -145,6 +145,33 @@ pub fn open_url(url: &str) -> Result<(), String> {
         .map_err(js_err)
 }
 
+/// Jadwalkan timer dengan `setInterval`; interval dihentikan sendiri begitu
+/// timer dibatalkan.
+fn schedule_interval(app: &Rc<App>, t: timer::Timer) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let id = Rc::new(Cell::new(None::<i32>));
+    let ms = t.ms.min(i32::MAX as u32) as i32;
+    let (a, id2) = (app.clone(), id.clone());
+    let tick = Closure::<dyn Fn()>::new(move || {
+        if t.is_cancelled() {
+            if let (Some(w), Some(i)) = (web_sys::window(), id2.get()) {
+                w.clear_interval_with_handle(i);
+            }
+            return;
+        }
+        (t.callback)();
+        a.with_runtime(|rt| rt.update_if_dirty());
+    });
+    if let Ok(i) = window
+        .set_interval_with_callback_and_timeout_and_arguments_0(tick.as_ref().unchecked_ref(), ms)
+    {
+        id.set(Some(i));
+    }
+    tick.forget();
+}
+
 /// Jalankan aplikasi di browser. `setup` dipanggil sekali untuk membuat state,
 /// dan mengembalikan fungsi render yang dipanggil setiap state berubah.
 ///
@@ -184,7 +211,6 @@ where
     method("mount").call1(&nusa, &root).unwrap();
 
     let runtime = Runtime::with_setup(setup);
-    let timers = take_intervals();
     let app = Rc::new(App {
         runtime: RefCell::new(runtime),
         apply: method("apply"),
@@ -201,20 +227,8 @@ where
     Reflect::set(&nusa, &"send".into(), send.as_ref()).unwrap();
     send.forget();
 
-    for (ms, f) in timers {
-        let a = app.clone();
-        let tick = Closure::<dyn Fn()>::new(move || {
-            f();
-            a.with_runtime(|rt| rt.update_if_dirty());
-        });
-        window
-            .set_interval_with_callback_and_timeout_and_arguments_0(
-                tick.as_ref().unchecked_ref(),
-                ms as i32,
-            )
-            .unwrap();
-        tick.forget();
-    }
+    let a = app.clone();
+    timer::set_scheduler(move |t| schedule_interval(&a, t));
 
     app.with_runtime(|rt| rt.mount());
     method("start").call0(&nusa).unwrap();
