@@ -357,7 +357,10 @@ impl Runtime {
         }
     }
 
-    fn create(&mut self, node: Node, out: &mut Vec<Patch>) -> Mounted {
+    fn create(&mut self, mut node: Node, out: &mut Vec<Patch>) -> Mounted {
+        if let Node::Element(e) = &mut node {
+            crate::policy::sanitize(e);
+        }
         match node {
             Node::Memo(m) => {
                 let inner = self.create((m.render)(), out);
@@ -420,7 +423,10 @@ impl Runtime {
         }
     }
 
-    fn diff(&mut self, old: Mounted, new: Node, out: &mut Vec<Patch>) -> Mounted {
+    fn diff(&mut self, old: Mounted, mut new: Node, out: &mut Vec<Patch>) -> Mounted {
+        if let Node::Element(e) = &mut new {
+            crate::policy::sanitize(e);
+        }
         match (old, new) {
             // Memo: dependensi sama → lewati render dan diff sepenuhnya.
             (Mounted::Memo { hash, key, inner }, Node::Memo(m)) if key == m.key => {

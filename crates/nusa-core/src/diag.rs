@@ -57,3 +57,24 @@ pub fn warn(msg: impl AsRef<str>) {
 pub fn error(msg: impl AsRef<str>) {
     report(Level::Error, msg)
 }
+
+thread_local! {
+    static SEEN: RefCell<std::collections::HashSet<String>> = RefCell::new(Default::default());
+}
+
+/// Seperti [`warn`], tetapi pesan yang sama hanya dilaporkan sekali per thread
+/// (dibatasi 1.000 pesan berbeda).
+pub fn warn_once(msg: impl Into<String>) {
+    let msg = msg.into();
+    let fresh = SEEN.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.len() >= 1000 || s.contains(&msg) {
+            return false;
+        }
+        s.insert(msg.clone());
+        true
+    });
+    if fresh {
+        warn(msg);
+    }
+}
