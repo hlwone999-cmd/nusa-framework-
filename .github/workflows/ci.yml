@@ -15,7 +15,17 @@ jobs:
     name: Linux (test, clippy, fmt)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      # Repo ini memakai objek git SHA-256; actions/checkout@v4 hanya mendukung
+      # SHA-1, jadi checkout dilakukan manual.
+      - name: Checkout (SHA-256)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -35,7 +45,17 @@ jobs:
     name: Web (wasm32 + E2E Chromium)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      # Repo ini memakai objek git SHA-256; actions/checkout@v4 hanya mendukung
+      # SHA-1, jadi checkout dilakukan manual.
+      - name: Checkout (SHA-256)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
@@ -61,7 +81,17 @@ jobs:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      # Repo ini memakai objek git SHA-256; actions/checkout@v4 hanya mendukung
+      # SHA-1, jadi checkout dilakukan manual.
+      - name: Checkout (SHA-256)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --workspace
       - run: cargo build -p showcase --release
@@ -71,6 +101,16 @@ jobs:
     runs-on: ubuntu-24.04
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      # Repo ini memakai objek git SHA-256; actions/checkout@v4 hanya mendukung
+      # SHA-1, jadi checkout dilakukan manual.
+      - name: Checkout (SHA-256)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo run --release -p nusa-core --example bench
