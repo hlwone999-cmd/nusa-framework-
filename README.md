@@ -36,7 +36,7 @@ fn main() {
 
 * **`view!`**: sintaks mirip JSX, dicek saat kompilasi dengan pesan error yang menunjuk lokasi.
 * **State reaktif** (`Signal`) dengan diff otomatis; hanya bagian yang berubah yang dikirim ke layar.
-* **`memo`**: lewati render dan diff bagian yang tidak berubah (10.000 baris: 11,6 ms → 3,2 ms per pembaruan).
+* **`memo`**: lewati render dan diff bagian yang tidak berubah (10.000 baris: ±18,5 ms → ±4,8 ms per pembaruan).
 * **Router** dengan parameter (`/user/:id`), wildcard, 404, tombol *back*, dan URL langsung.
 * **Async**: `spawn`, `time::sleep`, dan klien `http` lintas platform.
 * **Penyimpanan permanen**: `localStorage` di web, file di desktop/mobile.
@@ -44,6 +44,8 @@ fn main() {
 * **Komponen** dengan props (`<Kartu judul="..."/>`).
 * **SSR**: render ke HTML untuk halaman statis/SEO.
 * **Live reload** (`nusa dev`) dan mode debug (`NUSA_DEBUG=1`).
+* **Aman secara bawaan**: teks/atribut selalu di-escape, atribut event mentah dan URL `javascript:` ditolak (SSR dan DOM), `open_url` hanya http/https/mailto.
+* **Lifecycle jelas**: task bisa dibatalkan (`TaskHandle::abort`), interval punya handle, aplikasi web bisa di-`dispose`.
 
 ---
 
@@ -180,12 +182,14 @@ ul().children(items.iter().map(|it| {
 
 Masukkan ke `deps` (argumen pertama, harus `Hash`) semua nilai yang dipakai di dalamnya. Beri `key` pada item daftar dinamis agar elemen dipindah, bukan dibuat ulang.
 
-Hasil `cargo run --release -p nusa-core --example bench` (10.000 baris, mengubah 1 baris):
+Hasil `cargo run --release -p nusa-core --example bench` (10.000 baris, mengubah 1 baris; median dari 40 iterasi, protokol di [docs/benchmark.md](docs/benchmark.md)):
 
 | | Waktu per pembaruan |
 |---|---|
-| Tanpa memo | 11,6 ms |
-| Dengan memo | 3,2 ms |
+| Tanpa memo | 18,5 ms |
+| Dengan memo | 4,8 ms |
+
+Angka ini mengukur sisi Rust (render + diff + serialisasi patch), bukan waktu DOM browser.
 
 ### Router
 
@@ -230,19 +234,21 @@ Task berjalan di thread UI, sehingga boleh memegang `Signal`. Perubahan state di
 ### Penyimpanan permanen
 
 ```rust
-nusa::storage::set("tema", "gelap");
+nusa::storage::set("tema", "gelap")?;      // Result<(), StorageError>
 let tema = nusa::storage::get("tema");     // Option<String>
-nusa::storage::remove("tema");
+nusa::storage::remove("tema")?;
 ```
 
-Lokasi: `localStorage` (web), atau `<folder data>/<app_id>/storage.tsv` di desktop/mobile. Atur `app_id` dengan `Config::new("...").app_id("com.contoh.aplikasi")`, dan timpa folder data dengan `NUSA_DATA_DIR`.
+Bila penulisan gagal (disk penuh, kuota browser, izin), `set` mengembalikan error dan nilai lama tetap berlaku.
+
+Lokasi: `localStorage` (web), atau `<folder data>/<app_id>/storage.tsv` di desktop/mobile. Atur `app_id` dengan `Config::new("...").app_id("com.contoh.aplikasi")` (segmen `[A-Za-z0-9_-]` dipisah titik; divalidasi saat start), dan timpa folder data dengan `NUSA_DATA_DIR`.
 
 ### API perangkat
 
 ```rust
 use nusa::device;
 device::platform();                              // "web" | "windows" | "macos" | "linux" | "android" | "ios"
-device::open_url("https://rust-lang.org")?;
+device::open_url("https://rust-lang.org")?;    // hanya http, https, mailto
 device::clipboard_write("teks").await?;
 device::clipboard_read().await?;
 device::notify("Judul", "Isi").await?;
@@ -259,13 +265,29 @@ Pakai `nusa::js::quote(teks)` untuk menyisipkan string Rust ke kode JS dengan am
 ### Timer
 
 ```rust
-interval(1000, move || detik.update(|n| *n += 1));   // panggil di dalam setup
+let jam = interval(1000, move || detik.update(|n| *n += 1));   // panggil di dalam setup
+// jam.cancel();  untuk menghentikannya
+
+let tugas = spawn(async move { /* ... */ });
+tugas.abort();   // batalkan; tugas.status() → Pending/Completed/Aborted/Panicked
 ```
+
+Saat jendela ditutup (desktop) atau `AppHandle::dispose()` dipanggil (web), semua task dan interval dibatalkan.
 
 ### Server-side rendering
 
 ```rust
 let html = nusa::ssr::render_page("Beranda", CSS, &halaman());
+let ketat = nusa::ssr::try_render_to_string(&halaman())?;   // error pada atribut/tag yang ditolak
+```
+
+`render_to_string` membuang tag/atribut berbahaya (dengan peringatan); `try_render_to_string` menolaknya. Hanya HTML statis (tanpa hydration).
+
+### Web: memasang dan melepas aplikasi
+
+```rust
+let app = nusa::backend::mount(config, setup)?;   // Result<AppHandle, WebError>
+app.dispose();                                     // lepas DOM, listener, task, interval
 ```
 
 ### Debug
@@ -315,23 +337,26 @@ cargo apple open       # butuh macOS + Xcode
 
 | Area | Status |
 |---|---|
-| Inti | ✅ 16 unit test, termasuk 1.000 operasi daftar acak yang dicek terhadap DOM tiruan |
+| Inti | ✅ 63 tes di workspace: isolasi runtime, aturan pinjam, key ganda, reuse NodeId, urutan patch, ribuan operasi daftar acak (ber-key dan bersarang) dicek terhadap DOM tiruan, task/timer, kebijakan keamanan, SSR |
 | `view!` | ✅ 4 tes + pesan error kompilasi diperiksa |
-| Web (WASM) | ✅ Diuji di Chromium: storage setelah reload, router + back + URL langsung + 404, HTTP async, jembatan JS, clipboard |
-| Desktop Linux | ✅ Dijalankan: storage setelah restart, router, HTTP via klien native, jembatan JS, clipboard (melaporkan sukses) |
-| `nusa dev` | ✅ Web: browser memuat ulang otomatis. Desktop: aplikasi dijalankan ulang otomatis |
+| Web (WASM) | ✅ E2E Chromium (`tests/e2e/web.mjs`): storage setelah reload, router + back + URL langsung + 404, HTTP async, mount → dispose → mount ulang |
+| Desktop Linux | ✅ Dijalankan: storage, router, HTTP, jembatan JS; tutup jendela → proses keluar bersih (`tests/e2e/desktop-close.py`) |
+| CLI | ✅ Tes validasi nama/port, confinement path `serve` (termasuk symlink), `nusa dev` menghentikan aplikasi anak saat SIGTERM |
 | Windows | ✅ Lolos `cargo check` penuh, termasuk HTTPS (belum dijalankan) |
-| Android | ⚠️ Lolos `cargo check` tanpa fitur HTTP. Dengan HTTP, crate `ring` butuh clang dari Android NDK (belum diuji) |
-| macOS / iOS | ⚠️ Butuh SDK Apple; belum diverifikasi |
+| Android | ⚠️ Experimental. Lolos `cargo check` tanpa fitur HTTP; belum ada bukti build → install → runtime |
+| macOS / iOS | ⚠️ Experimental. Butuh SDK Apple; belum diverifikasi |
 | Notifikasi, geolokasi, getar | ⚠️ Dibuat di atas Web API standar; belum diuji otomatis |
 
 ## Keterbatasan
 
 * Render tetap dimulai dari fungsi render akar. `memo` membuatnya cepat untuk daftar besar, tetapi belum ada reaktivitas granular per-sinyal seperti SolidJS.
+* Belum ada patch `InsertBefore`: menyisipkan di depan/tengah daftar besar lebih lambat dari menambah di belakang.
 * Di desktop/mobile, route tidak tersimpan di URL, dan tombol *back* fisik Android belum terhubung ke router.
 * `open_url` belum didukung di mobile.
 * Live reload memuat ulang aplikasi, sehingga state di memori hilang (state di `storage` tetap ada).
 * `Signal` hanya untuk thread UI (`!Send`). Kerja berat di thread lain dikirim balik lewat `task::oneshot`.
+
+Daftar lengkap: [docs/known-issues.md](docs/known-issues.md). Status stabilitas tiap API: [docs/api-status.md](docs/api-status.md). Perubahan: [CHANGELOG.md](CHANGELOG.md) dan [panduan migrasi](docs/migration.md). Keputusan desain: [docs/adr](docs/adr/README.md).
 
 ## Struktur repo
 
@@ -347,6 +372,8 @@ examples/
   showcase/      router, HTTP, storage, API perangkat, view!
   todo/          aplikasi todo (API builder)
   counter/       penghitung + timer
+tests/e2e/       uji browser (web.mjs), uji tutup jendela (desktop-close.py), fixture lifecycle
+docs/            ADR, benchmark, audit baseline, status API, migrasi, masalah diketahui
 ```
 
 Lisensi: MIT OR Apache-2.0
