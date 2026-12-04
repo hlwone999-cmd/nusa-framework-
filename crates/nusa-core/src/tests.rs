@@ -165,21 +165,17 @@ fn keyed_list_reorders_without_recreating() {
     assert!(p.contains(&Remove { id: 4 }));
     let moves: Vec<_> = p
         .iter()
-        .filter(|x| matches!(x, Append { .. }))
+        .filter(|x| matches!(x, Append { .. } | InsertBefore { .. }))
         .cloned()
         .collect();
+    // Protokol v2: cukup satu perpindahan ("a" tetap, "c" disisipkan sebelumnya).
     assert_eq!(
         moves,
-        vec![
-            Append {
-                parent: 1,
-                child: 6
-            },
-            Append {
-                parent: 1,
-                child: 2
-            }
-        ]
+        vec![InsertBefore {
+            parent: 1,
+            child: 6,
+            before: 2
+        }]
     );
 
     // Menambah di akhir tidak memindahkan yang lama.
@@ -431,7 +427,7 @@ fn storage_memory_backend() {
 
 /// DOM tiruan untuk memverifikasi patch.
 #[derive(Default)]
-struct FakeDom {
+pub(crate) struct FakeDom {
     nodes: std::collections::HashMap<u32, (String, Vec<u32>)>, // tag/teks, anak
     parent: std::collections::HashMap<u32, u32>,
 }
@@ -442,7 +438,7 @@ impl FakeDom {
             self.nodes.get_mut(&p).unwrap().1.retain(|c| *c != id);
         }
     }
-    fn apply(&mut self, patches: &[crate::Patch]) {
+    pub(crate) fn apply(&mut self, patches: &[crate::Patch]) {
         use crate::Patch::*;
         self.nodes.entry(0).or_default();
         for p in patches {
@@ -459,6 +455,20 @@ impl FakeDom {
                     self.nodes.get_mut(parent).unwrap().1.push(*child);
                     self.parent.insert(*child, *parent);
                 }
+                InsertBefore {
+                    parent,
+                    child,
+                    before,
+                } => {
+                    self.detach(*child);
+                    let kids = &mut self.nodes.get_mut(parent).unwrap().1;
+                    let i = kids
+                        .iter()
+                        .position(|c| c == before)
+                        .expect("InsertBefore: `before` bukan anak parent");
+                    kids.insert(i, *child);
+                    self.parent.insert(*child, *parent);
+                }
                 Replace { old, new } => {
                     let p = self.parent[old];
                     let kids = &mut self.nodes.get_mut(&p).unwrap().1;
@@ -472,7 +482,7 @@ impl FakeDom {
             }
         }
     }
-    fn render(&self, id: u32) -> String {
+    pub(crate) fn render(&self, id: u32) -> String {
         let (label, kids) = &self.nodes[&id];
         let inner: Vec<String> = kids.iter().map(|k| self.render(*k)).collect();
         format!("{label}({})", inner.join(","))
@@ -647,7 +657,7 @@ fn try_set_reports_busy() {
 
 // --- P0 VDOM: key ganda, NodeId reuse, urutan patch (ADR-003) ---
 
-fn capture_diag() -> std::rc::Rc<std::cell::RefCell<Vec<String>>> {
+pub(crate) fn capture_diag() -> std::rc::Rc<std::cell::RefCell<Vec<String>>> {
     let log: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
     let l = log.clone();
     crate::diag::set_sink(move |_, m| l.borrow_mut().push(m.to_string()));
@@ -659,6 +669,7 @@ fn expected(n: &Node) -> String {
     match n {
         Node::Text(t) => format!("#{t}()"),
         Node::Memo(m) => expected(&(m.render)()),
+        Node::Component(_) => unreachable!("expected() tidak mendukung komponen"),
         Node::Element(e) => {
             let kids: Vec<String> = e.children.iter().map(expected).collect();
             format!("{}({})", e.tag, kids.join(","))

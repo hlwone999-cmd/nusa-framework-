@@ -22,12 +22,8 @@
 use std::collections::HashMap;
 
 use crate::node::{el, Element, Node};
-use crate::runtime::{push_command, Patch};
-use crate::signal::Signal;
-
-thread_local! {
-    static ROUTE: Signal<String> = Signal::new("/".into());
-}
+use crate::reactive::{current_ctx, RuntimeCtx};
+use crate::runtime::Patch;
 
 fn normalize(path: &str) -> String {
     let p = path.trim_start_matches('#');
@@ -40,25 +36,40 @@ fn normalize(path: &str) -> String {
     }
 }
 
-/// Path aktif, mis. `"/user/7"`.
+/// Path aktif runtime ini, mis. `"/user/7"`. Dibaca di dalam render, route
+/// menjadi dependensi: hanya komponen yang membacanya dirender ulang saat
+/// route berubah. Setiap runtime punya route sendiri (ADR-011).
 pub fn current() -> String {
-    ROUTE.with(|r| r.get())
+    current_ctx().route.get()
 }
 
 /// Pindah ke path lain (juga mengubah URL dan riwayat *back*).
+///
+/// Di dalam runtime (render, handler, task, timer, effect milik komponen)
+/// hanya runtime itu yang berpindah. Di luar runtime mana pun, semua runtime
+/// di thread ini ikut berpindah (perilaku 0.1).
 pub fn navigate(path: &str) {
     let path = normalize(path);
-    set(&path);
-    push_command(Patch::Navigate { path });
+    let targets = match crate::reactive::current_owner().and_then(|o| o.ctx.clone()) {
+        Some(ctx) => vec![ctx],
+        None => {
+            set_in(&crate::reactive::default_ctx(), &path);
+            crate::runtime::live_contexts()
+        }
+    };
+    for ctx in targets {
+        set_in(&ctx, &path);
+        ctx.outbox
+            .borrow_mut()
+            .push(Patch::Navigate { path: path.clone() });
+    }
 }
 
-pub(crate) fn set(path: &str) {
+pub(crate) fn set_in(ctx: &RuntimeCtx, path: &str) {
     let path = normalize(path);
-    ROUTE.with(|r| {
-        if r.with(|cur| *cur != path) {
-            r.set(path)
-        }
-    });
+    if ctx.route.with_untracked(|cur| *cur != path) {
+        ctx.route.set(path)
+    }
 }
 
 /// Tautan ke route lain. Mendapat kelas `aktif` bila sedang dibuka.

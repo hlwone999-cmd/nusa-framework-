@@ -7,15 +7,20 @@
 | API | Status | Catatan |
 |---|---|---|
 | `nusa::launch`, `Config` (`new`, `size`, `css`, `app_id`, `validate`) | Stable | |
-| `Signal` (`new`, `get`, `set`, `update`, `with`, `try_set`, `try_update`) | Stable | |
+| `Signal` (`new`, `get`, `set`, `update`, `with`, `try_set`, `try_update`) | Stable | `get`/`with` kini melacak dependensi (ADR-011) |
+| `Signal::{with_untracked, get_untracked}`, `untrack` | Experimental | Fase 1 |
+| `Signal::subscriber_count`, `Computed::subscriber_count` | Experimental | untuk diagnosa/tes |
+| `computed`, `Computed`, `effect`, `EffectHandle`, `batch` | Experimental | Fase 1 (ADR-011) |
+| `component`, `ComponentNode`, `Node::Component` | Experimental | Fase 1 (ADR-011) |
+| `on_mount`, `on_cleanup`, `on_unmount` | Experimental | Fase 1 (ADR-011) |
 | `memo`, `Memo`, `.key(..)` | Stable | |
 | `view!` | Stable | sintaks dasar; atribut baru boleh ditambah |
 | Builder elemen (`div()`, `.attr`, `.child`, `.on_click`, …), `Node`, `Element`, `Event` | Stable | |
-| `Component` + props | Experimental | lifecycle komponen belum ada (ADR-002) |
+| `Component` (trait) + props | Experimental | komponen tanpa state; untuk state/lifecycle pakai `component(..)` |
 | `spawn`, `TaskHandle`, `TaskStatus` | Stable | |
 | `interval`, `IntervalHandle` | Stable | |
 | `task::oneshot`, `Canceled` | Experimental | |
-| `router::{Router, link, navigate, current, Params}` | Experimental | sinyal route global per thread |
+| `router::{Router, link, navigate, current, Params}` | Experimental | route per runtime (Fase 1) |
 | `http::{Request, Response}`, `nusa::http::{get, post_json, send}` | Experimental | |
 | `storage::{get, set, remove}`, `StorageError` | Stable | |
 | `storage::Backend`, `set_backend` | Experimental | |
@@ -26,7 +31,7 @@
 | `device::*` | Experimental | notifikasi/geolokasi/getar belum diuji otomatis |
 | `nusa_web::{mount, AppHandle, WebError}` | Experimental | |
 | `nusa_native::{check_open_url, OPEN_URL_SCHEMES, data_dir}` | Experimental | |
-| `Runtime`, `Patch`, `NodeId` | Internal | dipakai renderer |
+| `Runtime`, `Patch`, `NodeId` | Internal | dipakai renderer; `Patch::InsertBefore` sejak protokol v2 |
 | `wire::*` (`patches_to_json`, `decode_event`, `INTERPRETER_JS`, `PROTOCOL_VERSION`) | Internal | format kabel bisa berubah bersama `PROTOCOL_VERSION` |
 | `task::{run_ready, set_notifier, shutdown, pending_count}`, `timer::{set_scheduler, clear_scheduler, take_pending, cancel_all}` | Internal | |
 | `mark_dirty` | Internal | |

@@ -100,6 +100,71 @@ fn measure_mount(n: usize) -> Vec<f64> {
     out
 }
 
+/// 10.000 baris, setiap baris komponen dengan sinyalnya sendiri. Mengubah
+/// satu sinyal hanya merender ulang komponen itu (ADR-011).
+fn measure_component_rows(n: usize) -> Vec<f64> {
+    let cells: Vec<Signal<u32>> = (0..n as u32).map(Signal::new).collect();
+    let c = cells.clone();
+    let mut rt = Runtime::new(move || {
+        ul().children(c.iter().enumerate().map(|(k, s)| {
+            let s = s.clone();
+            component((), move |_| {
+                move || li().class("baris").child(span().child(s.get())).into()
+            })
+            .key(k)
+        }))
+        .into()
+    });
+    rt.mount();
+    let mut out = Vec::new();
+    for i in 0..WARMUP + ITERS {
+        cells[(i * 7919) % n].update(|v| *v += 1);
+        let t = Instant::now();
+        let patches = rt.update_if_dirty();
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(patches.len(), 1, "tepat satu SetText");
+        std::hint::black_box(patches);
+        if i >= WARMUP {
+            out.push(ms);
+        }
+    }
+    out
+}
+
+/// Satu sinyal dibaca oleh `subs` komponen (dari 1.000 komponen total).
+fn measure_fanout(subs: usize) -> Vec<f64> {
+    let shared = Signal::new(0u32);
+    let s = shared.clone();
+    let mut rt = Runtime::new(move || {
+        div()
+            .children((0..1_000usize).map(|k| {
+                let s = s.clone();
+                component((), move |_| {
+                    move || {
+                        let v = if k < subs { s.get() } else { 0 };
+                        p().child(v).into()
+                    }
+                })
+                .key(k)
+            }))
+            .into()
+    });
+    rt.mount();
+    let mut out = Vec::new();
+    for i in 0..WARMUP + ITERS {
+        shared.set(i as u32 + 1);
+        let t = Instant::now();
+        let patches = rt.update_if_dirty();
+        let ms = t.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(patches.len(), subs, "satu SetText per subscriber");
+        std::hint::black_box(patches);
+        if i >= WARMUP {
+            out.push(ms);
+        }
+    }
+    out
+}
+
 fn main() {
     println!(
         "Lingkungan: {} {} | profil: {}",
@@ -163,4 +228,14 @@ fn main() {
         "balik urutan 1.000",
         measure_update(1_000, false, |v, _| v.reverse()),
     );
+    report(
+        "ubah 1 dari 10.000 (komponen/baris)",
+        measure_component_rows(n),
+    );
+    for subs in [1, 100, 1_000] {
+        report(
+            &format!("sinyal -> {subs} subscriber (1.000 komp.)"),
+            measure_fanout(subs),
+        );
+    }
 }

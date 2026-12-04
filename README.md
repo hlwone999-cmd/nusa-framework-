@@ -35,17 +35,18 @@ fn main() {
 ## Fitur
 
 * **`view!`**: sintaks mirip JSX, dicek saat kompilasi dengan pesan error yang menunjuk lokasi.
-* **State reaktif** (`Signal`) dengan diff otomatis; hanya bagian yang berubah yang dikirim ke layar.
-* **`memo`**: lewati render dan diff bagian yang tidak berubah (10.000 baris: ±17–23 ms → ±5–7 ms per pembaruan).
+* **Reaktivitas granular**: `Signal`, `computed`, `effect`, `batch`. Hanya komponen yang membaca sinyal yang berubah yang dirender ulang (1 dari 10.000 baris: ±0,001 ms).
+* **`memo`**: lewati render dan diff bagian yang tidak berubah di render akar.
 * **Router** dengan parameter (`/user/:id`), wildcard, 404, tombol *back*, dan URL langsung.
 * **Async**: `spawn`, `time::sleep`, dan klien `http` lintas platform.
 * **Penyimpanan permanen**: `localStorage` di web, file di desktop/mobile.
 * **API perangkat**: clipboard, notifikasi, geolokasi, getar, buka URL, plus `js::eval` untuk Web API apa pun (kamera, sensor, audio).
-* **Komponen** dengan props (`<Kartu judul="..."/>`).
+* **Komponen** stateless dengan props (`<Kartu judul="..."/>`) dan komponen stateful (`component(..)`) dengan lifecycle `on_mount`/`on_cleanup`/`on_unmount`.
 * **SSR**: render ke HTML untuk halaman statis/SEO.
 * **Live reload** (`nusa dev`) dan mode debug (`NUSA_DEBUG=1`).
 * **Aman secara bawaan**: teks/atribut selalu di-escape, atribut event mentah dan URL `javascript:` ditolak (SSR dan DOM), `open_url` hanya http/https/mailto.
-* **Lifecycle jelas**: task bisa dibatalkan (`TaskHandle::abort`), interval punya handle, aplikasi web bisa di-`dispose`.
+* **Lifecycle jelas**: task dan interval milik komponen otomatis dibatalkan saat unmount; aplikasi web bisa di-`dispose`.
+* **Keyed diff minimal**: perpindahan dihitung dengan LIS dan `InsertBefore` (prepend ke 10.000 baris: 7 patch, bukan 10.007).
 
 ---
 
@@ -158,20 +159,47 @@ impl Component for Kartu {
 
 Fungsi biasa yang mengembalikan `Node` juga bisa dipakai sebagai komponen: `{kartu("judul")}`.
 
+#### Komponen stateful dan lifecycle
+
+`component(props, setup)`: `setup` dijalankan **sekali** per instance, lalu fungsi render
+yang dikembalikannya hanya dijalankan ulang bila sinyal yang dibacanya berubah.
+
+```rust
+fn penghitung(awal: i32) -> ComponentNode {
+    component(awal, |awal| {                       // props: Signal<i32>
+        let n = Signal::new(awal.get());
+        let dobel = computed({ let n = n.clone(); move || n.get() * 2 });
+        on_mount(|| { /* DOM sudah terpasang */ });
+        on_cleanup(|| { /* saat unmount */ });
+        spawn(async { /* dibatalkan otomatis saat unmount */ });
+        move || {
+            let n2 = n.clone();
+            button().child(format!("{} ({})", n.get(), dobel.get()))
+                .on_click(move || n2.update(|x| *x += 1))
+                .into()
+        }
+    })
+}
+// pakai: div().child(penghitung(3)) atau di daftar: penghitung(k).key(k)
+```
+
+`effect(f)` menjalankan `f` setiap kali sinyal yang dibacanya berubah; `batch(f)` menunda
+effect sampai `f` selesai; `untrack(f)` membaca tanpa berlangganan. Detail: [ADR-011](docs/adr/011-fine-grained-reactivity.md).
+
 ### State
 
 ```rust
 let nama = Signal::new(String::from("Budi"));
 nama.get();                   // baca (clone)
 nama.with(|s| s.len());       // baca tanpa clone
-nama.set("Ani".into());       // ganti → UI dirender ulang
-nama.update(|s| s.push('!')); // ubah di tempat → UI dirender ulang
+nama.set("Ani".into());       // ganti → render yang membaca `nama` diulang
+nama.update(|s| s.push('!')); // ubah di tempat → idem
 let salinan = nama.clone();   // berbagi state yang sama (untuk closure)
 ```
 
 ### Performa: `memo` dan `key`
 
-Setiap perubahan state menjalankan fungsi render, lalu Nusa mengirim hanya perbedaannya. Untuk daftar besar, bungkus item dengan `memo` agar item yang tidak berubah **tidak dirender dan tidak di-diff** sama sekali:
+Setiap perubahan sinyal menjalankan ulang render yang membacanya, lalu Nusa mengirim hanya perbedaannya. Cara tercepat untuk daftar besar adalah komponen per baris (`component(..).key(k)`) dengan sinyal per baris. Di render akar tanpa komponen, bungkus item dengan `memo` agar item yang tidak berubah **tidak dirender dan tidak di-diff** sama sekali:
 
 ```rust
 ul().children(items.iter().map(|it| {
@@ -182,12 +210,13 @@ ul().children(items.iter().map(|it| {
 
 Masukkan ke `deps` (argumen pertama, harus `Hash`) semua nilai yang dipakai di dalamnya. Beri `key` pada item daftar dinamis agar elemen dipindah, bukan dibuat ulang.
 
-Hasil `cargo run --release -p nusa-core --example bench` (10.000 baris, mengubah 1 baris; median dari 40 iterasi, rentang dua run di VM bersama; protokol di [docs/benchmark.md](docs/benchmark.md)):
+Hasil `cargo run --release -p nusa-core --example bench` (10.000 baris, mengubah 1 baris; median dari 40 iterasi, rentang tiga run di VM bersama; protokol di [docs/benchmark.md](docs/benchmark.md)):
 
 | | Waktu per pembaruan |
 |---|---|
-| Tanpa memo | 17,0–22,8 ms |
-| Dengan memo | 5,1–7,4 ms |
+| Render akar, tanpa memo | 21,9–26,2 ms |
+| Render akar, dengan memo | 3,1–4,2 ms |
+| Komponen per baris | 0,001–0,002 ms |
 
 Angka ini mengukur sisi Rust (render + diff + serialisasi patch), bukan waktu DOM browser.
 
@@ -337,9 +366,9 @@ cargo apple open       # butuh macOS + Xcode
 
 | Area | Status |
 |---|---|
-| Inti | ✅ 63 tes di workspace: isolasi runtime, aturan pinjam, key ganda, reuse NodeId, urutan patch, ribuan operasi daftar acak (ber-key dan bersarang) dicek terhadap DOM tiruan, task/timer, kebijakan keamanan, SSR |
+| Inti | ✅ 95 tes di workspace: grafik reaktif (computed, effect, batch, diamond), lifecycle dan urutan cleanup, pembatalan task/interval saat unmount, isolasi route/perintah/timer antar-runtime, key ganda, reuse NodeId, urutan patch, keyed diff LIS dengan jumlah perpindahan optimal, ribuan operasi daftar acak dicek terhadap DOM tiruan, kebijakan keamanan, SSR |
 | `view!` | ✅ 4 tes + pesan error kompilasi diperiksa |
-| Web (WASM) | ✅ E2E Chromium (`tests/e2e/web.mjs`): storage setelah reload, router + back + URL langsung + 404, HTTP async, mount → dispose → mount ulang |
+| Web (WASM) | ✅ E2E Chromium (`tests/e2e/web.mjs`): storage setelah reload, router + back + URL langsung + 404, HTTP async, mount → dispose → mount ulang, daftar komponen ber-key diurutkan ulang (op `ib`) |
 | Desktop Linux | ✅ Dijalankan: storage, router, HTTP, jembatan JS; tutup jendela → proses keluar bersih (`tests/e2e/desktop-close.py`) |
 | CLI | ✅ Tes validasi nama/port, confinement path `serve` (termasuk symlink), `nusa dev` menghentikan aplikasi anak saat SIGTERM |
 | Windows | ✅ Lolos `cargo check` penuh, termasuk HTTPS (belum dijalankan) |
@@ -349,8 +378,8 @@ cargo apple open       # butuh macOS + Xcode
 
 ## Keterbatasan
 
-* Render tetap dimulai dari fungsi render akar. `memo` membuatnya cepat untuk daftar besar, tetapi belum ada reaktivitas granular per-sinyal seperti SolidJS.
-* Belum ada patch `InsertBefore`: menyisipkan di depan/tengah daftar besar lebih lambat dari menambah di belakang.
+* Reaktivitas granular berlaku per komponen. Render akar yang tidak dipecah menjadi komponen tetap merender seluruh pohonnya saat sinyal yang dibacanya berubah.
+* `view!` belum punya sintaks tag untuk komponen stateful; sisipkan sebagai ekspresi `{penghitung(3)}`.
 * Di desktop/mobile, route tidak tersimpan di URL, dan tombol *back* fisik Android belum terhubung ke router.
 * `open_url` belum didukung di mobile.
 * Live reload memuat ulang aplikasi, sehingga state di memori hilang (state di `storage` tetap ada).

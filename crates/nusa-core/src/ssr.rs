@@ -3,6 +3,7 @@
 
 use crate::node::Node;
 use crate::policy::{self, Violation};
+use crate::reactive::{untrack, with_owner, Owner};
 
 const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track",
@@ -52,6 +53,23 @@ fn write(node: &Node, out: &mut String, strict: bool) -> Result<(), Violation> {
     match node {
         Node::Text(t) => escape(t, out),
         Node::Memo(m) => write(&(m.render)(), out, strict)?,
+        Node::Component(c) => {
+            // Render sekali di owner sementara, lalu bersihkan (tanpa hydration).
+            let owner = Owner::detached(None, true, None);
+            let setup = with_owner(Some(owner.clone()), || untrack(|| c.spec.setup()));
+            let result = match setup {
+                Some((mut render, _props)) => {
+                    let tree = with_owner(Some(owner.clone()), || untrack(&mut render));
+                    write(&tree, out, strict)
+                }
+                None => {
+                    crate::diag::error("SSR: node komponen yang sama dirender dua kali");
+                    Ok(())
+                }
+            };
+            owner.dispose();
+            result?
+        }
         Node::Element(e) => {
             if let Err(v) = policy::check_tag(&e.tag) {
                 fail(v)?;

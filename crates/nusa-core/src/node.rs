@@ -25,6 +25,106 @@ pub enum Node {
     Text(String),
     /// Subtree yang hanya dirender ulang bila dependensinya berubah.
     Memo(Memo),
+    /// Komponen dengan state, owner scope, dan lifecycle sendiri (lihat [`component`]).
+    Component(ComponentNode),
+}
+
+/// Lihat [`component`].
+#[derive(Clone)]
+pub struct ComponentNode {
+    pub(crate) spec: Rc<dyn ComponentSpec>,
+    pub key: Option<String>,
+}
+
+impl ComponentNode {
+    /// Key untuk daftar dinamis (lihat [`Element::key`]).
+    pub fn key(mut self, k: impl ToString) -> Self {
+        self.key = Some(k.to_string());
+        self
+    }
+}
+
+/// Fungsi render dan sinyal props sebuah instance baru.
+pub(crate) type SetupResult = (Box<dyn FnMut() -> Node>, Box<dyn std::any::Any>);
+
+pub(crate) trait ComponentSpec {
+    /// Identitas jenis komponen: tipe closure `setup`, jadi unik per lokasi kode.
+    fn kind(&self) -> std::any::TypeId;
+    /// Jalankan setup (sekali per instance). `None` bila spec ini sudah dipakai.
+    fn setup(&self) -> Option<SetupResult>;
+    /// Berikan props baru ke instance yang sudah ada.
+    fn update(&self, props: &dyn std::any::Any);
+}
+
+struct Spec<P, F> {
+    props: P,
+    setup: std::cell::RefCell<Option<F>>,
+}
+
+impl<P, F, R> ComponentSpec for Spec<P, F>
+where
+    P: PartialEq + Clone + 'static,
+    F: FnOnce(crate::Signal<P>) -> R + 'static,
+    R: FnMut() -> Node + 'static,
+{
+    fn kind(&self) -> std::any::TypeId {
+        std::any::TypeId::of::<F>()
+    }
+
+    fn setup(&self) -> Option<SetupResult> {
+        let f = self.setup.borrow_mut().take()?;
+        let props = crate::Signal::new(self.props.clone());
+        let render = f(props.clone());
+        Some((Box::new(render), Box::new(props)))
+    }
+
+    fn update(&self, props: &dyn std::any::Any) {
+        if let Some(sig) = props.downcast_ref::<crate::Signal<P>>() {
+            if sig.with_untracked(|p| *p != self.props) {
+                sig.set(self.props.clone());
+            }
+        }
+    }
+}
+
+/// Komponen dengan state sendiri. `setup` dijalankan **sekali** saat komponen
+/// dipasang dan mengembalikan fungsi render. Fungsi render dijalankan ulang
+/// hanya bila sinyal yang dibacanya berubah, atau bila `props` berbeda dari
+/// render induk sebelumnya (dibandingkan dengan `PartialEq`). Props diterima
+/// sebagai `Signal<P>`.
+///
+/// Instance dipertahankan selama induk merender komponen yang sama (lokasi
+/// kode yang sama) di posisi/key yang sama. Saat dilepas, owner scope-nya
+/// dibersihkan: `on_cleanup`/`on_unmount` dipanggil, effect dihentikan, dan
+/// task/interval yang dibuat di dalamnya dibatalkan.
+///
+/// ```
+/// use nusa_core::prelude::*;
+///
+/// fn penghitung(awal: i32) -> ComponentNode {
+///     component(awal, |awal| {
+///         let n = Signal::new(awal.get());
+///         on_cleanup(|| { /* lepas sumber daya */ });
+///         move || {
+///             let n2 = n.clone();
+///             button().child(n.get()).on_click(move || n2.update(|x| *x += 1)).into()
+///         }
+///     })
+/// }
+/// ```
+pub fn component<P, F, R>(props: P, setup: F) -> ComponentNode
+where
+    P: PartialEq + Clone + 'static,
+    F: FnOnce(crate::Signal<P>) -> R + 'static,
+    R: FnMut() -> Node + 'static,
+{
+    ComponentNode {
+        spec: Rc::new(Spec {
+            props,
+            setup: std::cell::RefCell::new(Some(setup)),
+        }),
+        key: None,
+    }
 }
 
 /// Lihat [`memo`].
@@ -79,6 +179,7 @@ impl fmt::Debug for Node {
         match self {
             Node::Text(t) => write!(f, "{t:?}"),
             Node::Memo(m) => write!(f, "Memo({:x})", m.hash),
+            Node::Component(c) => write!(f, "Component(key: {:?})", c.key),
             Node::Element(e) => {
                 let events: Vec<_> = e.listeners.iter().map(|(n, _)| n).collect();
                 f.debug_struct(&e.tag)
@@ -249,6 +350,16 @@ pub trait IntoChildren {
     fn push_into(self, out: &mut Vec<Node>);
 }
 
+impl From<ComponentNode> for Node {
+    fn from(c: ComponentNode) -> Self {
+        Node::Component(c)
+    }
+}
+impl IntoChildren for ComponentNode {
+    fn push_into(self, out: &mut Vec<Node>) {
+        out.push(Node::Component(self))
+    }
+}
 impl From<Memo> for Node {
     fn from(m: Memo) -> Self {
         Node::Memo(m)

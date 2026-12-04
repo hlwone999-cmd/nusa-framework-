@@ -3,6 +3,82 @@
 Dokumen ini mencatat keadaan proyek yang terverifikasi pada titik tertentu. Bagian terbaru
 di atas; bagian lama dipertahankan sebagai riwayat.
 
+## Fase 1 — 2026-12-04 (branch `fase1/core-reaktif`)
+
+```
+rustc 1.97.0 (2d8144b78 2026-07-07) · Linux x86_64 · Intel Xeon @ 2.30GHz, 4 core (VM bersama)
+```
+
+### Tes (`cargo test --workspace`)
+
+| Target | Pra-Fase 1 | Fase 1 |
+|---|---|---|
+| nusa-core (unit) | 42 | 70 (+28 di `tests_phase1.rs`) |
+| nusa-cli (unit) | 5 | 5 |
+| nusa-native (unit) | 4 | 4 |
+| nusa (tests/view.rs) | 4 | 4 |
+| Doc-test nusa | 2 | 2 |
+| Doc-test nusa_core | 6 | 10 |
+| Doc-test nusa_macros | 0 (1 ignored) | 0 (1 ignored) |
+| **Total** | **63** | **95 lulus, 0 gagal** |
+
+Satu tes lama (`keyed_list_reorders_without_recreating`) diubah ekspektasinya: urutan
+`[a,b,c] → [c,a]` kini menghasilkan satu `InsertBefore`, bukan dua `Append`.
+
+Di luar `cargo test`:
+* `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings`, dan clippy
+  wasm32 untuk `nusa-web`, `showcase`, `nusa-e2e-lifecycle`: bersih.
+* `cargo check` untuk `x86_64-pc-windows-gnu` dan `wasm32-unknown-unknown`: OK.
+* E2E web `tests/e2e/web.mjs` (Chromium): 2/2 lulus. Skenario lifecycle kini juga
+  menguji daftar komponen ber-key (balik, prepend, hapus tengah lewat op `ib`, state dan
+  node DOM bertahan, `on_mount` sekali per baris).
+* E2E desktop `tests/e2e/desktop-close.py` (Xvfb): lulus, proses keluar 0,02 dtk.
+
+### Benchmark: A/B berselang-seling
+
+Karena noise VM (±25%), kode pra-Fase 1 (worktree commit a72419c) dan Fase 1 dijalankan
+bergantian tiga kali dalam satu sesi (pra, baru, pra, baru, pra, baru). Angka = rentang
+median dari tiga run.
+
+| Skenario | pra-Fase 1 (ms) | Fase 1 (ms) |
+|---|---|---|
+| render awal 100 baris | 0,048–0,049 | 0,051–0,071 |
+| render awal 1000 baris | 0,840–0,928 | 0,765–1,046 |
+| render awal 10000 baris | 8,283–10,506 | 7,530–10,120 |
+| ubah 1 dari 10.000 (tanpa memo) | 20,285–30,372 | 21,914–26,180 |
+| ubah 1 dari 10.000 (dengan memo) | 8,396–9,507 | 3,075–4,166 |
+| append 1 ke 10.000 | 21,894–33,149 | 17,532–27,399 |
+| prepend 1 ke 10.000 | 21,087–33,116 | 22,836–27,978 |
+| hapus 1 dari tengah 10.000 | 25,041–34,140 | 21,895–27,567 |
+| tukar 2 baris dari 10.000 | 26,028–29,272 | 26,798–29,353 |
+| balik urutan 1.000 | 1,200–1,222 | 0,996–1,935 |
+| ubah 1 dari 10.000 (komponen/baris) | — | 0,001–0,002 |
+| sinyal → 1 subscriber (1.000 komp.) | — | 0,000–0,001 |
+| sinyal → 100 subscriber (1.000 komp.) | — | 0,039–0,064 |
+| sinyal → 1000 subscriber (1.000 komp.) | — | 0,443–0,591 |
+
+Pembacaan:
+* Skenario render akar (render awal, ubah tanpa memo, append, prepend, hapus, tukar)
+  tumpang-tindih dengan rentang pra-Fase 1: **tidak ada regresi yang terukur** dan tidak
+  ada percepatan bermakna, karena waktunya didominasi render 10.000 baris dari akar.
+  Render awal 100 baris sedikit lebih tinggi (+0,003–0,02 ms), sesuai biaya tetap owner
+  dan observer root.
+* `dengan memo` konsisten lebih cepat di ketiga pasang (8,4–9,5 → 3,1–4,2 ms). Penyebab
+  pastinya belum diprofil; dugaan: model scope/epoch P0 yang dihapus.
+* Jalur baru: komponen per baris memperbarui 1 dari 10.000 dalam ≈ 0,001–0,002 ms
+  (1 patch, diverifikasi `assert`), lebih dari 10.000× lebih cepat dari render akar.
+
+### Jumlah patch (`examples/patchcount.rs`, deterministik)
+
+| Skenario (10.000 baris kecuali disebut) | Patch pra-Fase 1 | Patch Fase 1 | Append/InsertBefore pra → Fase 1 |
+|---|---|---|---|
+| append 1 | 7 | 7 | 3 → 3 |
+| prepend 1 | 10.007 | 7 | 10.003 → 3 |
+| sisip 1 di tengah | 5.007 | 7 | 5.003 → 3 |
+| hapus 1 dari tengah | 1 | 1 | 0 → 0 |
+| tukar 2 baris | 9.990 | 2 | 9.990 → 2 |
+| balik urutan 1.000 | 1.000 | 999 | 1.000 → 999 |
+
 ## Pra-Fase 1 — 2026-12-04 (commit e9e709e)
 
 ```

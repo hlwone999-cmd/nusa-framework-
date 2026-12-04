@@ -1,6 +1,8 @@
 # ADR-001: Model reaktivitas
 
-Status: **Proposed** untuk subscriber graph (P1). **Accepted** untuk isolasi runtime (P0).
+Status: **Superseded** oleh [ADR-011](011-fine-grained-reactivity.md) (Fase 1: opsi 3
+diimplementasikan; model scope + epoch P0 di bawah diganti grafik reaktif). Dipertahankan
+sebagai riwayat.
 
 ## Konteks
 `Signal<T>` = `Rc<RefCell<T>>`; perubahan menyalakan satu flag `DIRTY` thread-local.

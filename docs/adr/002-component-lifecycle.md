@@ -1,6 +1,7 @@
 # ADR-002: Lifecycle dan ownership komponen
 
-Status: **Proposed**
+Status: **Superseded** oleh [ADR-011](011-fine-grained-reactivity.md) (Fase 1). Usulan
+di bawah diimplementasikan dengan penyesuaian yang dicatat di ADR-011.
 
 ## Konteks
 Komponen saat ini adalah fungsi atau `impl Component`, tanpa state sendiri dan tanpa

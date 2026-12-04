@@ -4,11 +4,13 @@
 //! Runtime tidak tahu apa pun tentang browser, desktop, atau mobile. Itulah
 //! yang membuat satu kode aplikasi bisa berjalan di semua platform.
 
+use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::{Rc, Weak};
 
-use crate::node::{Event, Handler, Node};
-use crate::signal::{detached_epoch, with_scope, ScopeFlag};
+use crate::node::{ComponentSpec, Event, Handler, Node};
+use crate::reactive::{self, untrack, with_owner, Kind, Observer, Owner, RuntimeCtx};
 
 /// ID simpul di sisi platform. `0` adalah wadah root sekaligus alamat
 /// event sistem (route, balasan JS).
@@ -43,6 +45,13 @@ pub enum Patch {
         parent: NodeId,
         child: NodeId,
     },
+    /// Sisipkan (atau pindahkan) `child` ke `parent` tepat sebelum `before`,
+    /// yang harus sudah menjadi anak `parent`. Protokol v2 (ADR-011).
+    InsertBefore {
+        parent: NodeId,
+        child: NodeId,
+        before: NodeId,
+    },
     Replace {
         old: NodeId,
         new: NodeId,
@@ -70,12 +79,81 @@ pub enum Patch {
 }
 
 thread_local! {
-    static OUTBOX: RefCell<Vec<Patch>> = const { RefCell::new(Vec::new()) };
+    /// Instance akar semua runtime di thread ini (untuk [`crate::mark_dirty`]).
+    static ROOTS: RefCell<Vec<Weak<Instance>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Antrikan perintah non-DOM; dikirim bersama patch berikutnya.
+/// Antrikan perintah non-DOM di runtime aktif; dikirim bersama patch
+/// berikutnya runtime itu. Di luar runtime mana pun, perintah dikirim oleh
+/// runtime pertama yang mengirim patch.
 pub(crate) fn push_command(p: Patch) {
-    OUTBOX.with(|o| o.borrow_mut().push(p));
+    reactive::current_ctx().outbox.borrow_mut().push(p);
+}
+
+/// Konteks semua runtime hidup di thread ini.
+pub(crate) fn live_contexts() -> Vec<Rc<RuntimeCtx>> {
+    ROOTS.with(|r| {
+        let mut r = r.borrow_mut();
+        r.retain(|w| w.upgrade().is_some_and(|i| !i.owner.is_disposed()));
+        r.iter()
+            .filter_map(|w| w.upgrade()?.owner.ctx.clone())
+            .collect()
+    })
+}
+
+pub(crate) fn mark_all_roots_dirty() {
+    ROOTS.with(|r| {
+        let mut r = r.borrow_mut();
+        r.retain(|w| w.strong_count() > 0);
+        for i in r.iter().filter_map(Weak::upgrade) {
+            i.observer.mark_dirty();
+        }
+    });
+}
+
+/// Instance komponen yang terpasang (termasuk akar runtime).
+pub(crate) struct Instance {
+    kind: TypeId,
+    key: Option<String>,
+    depth: u32,
+    owner: Rc<Owner>,
+    /// Owner untuk satu kali render (effect/computed yang dibuat di render).
+    render_owner: RefCell<Option<Rc<Owner>>>,
+    observer: Rc<Observer>,
+    render: RefCell<Box<dyn FnMut() -> Node>>,
+    props: Box<dyn Any>,
+    mounted: RefCell<Option<Mounted>>,
+}
+
+fn make_instance(
+    ctx: &Rc<RuntimeCtx>,
+    kind: TypeId,
+    key: Option<String>,
+    depth: u32,
+    owner: Rc<Owner>,
+    render: Box<dyn FnMut() -> Node>,
+    props: Box<dyn Any>,
+) -> Rc<Instance> {
+    Rc::new_cyclic(|weak: &Weak<Instance>| {
+        let me: Weak<dyn Any> = weak.clone();
+        let ctx = Rc::downgrade(ctx);
+        let on_dirty = move || {
+            if let Some(c) = ctx.upgrade() {
+                c.dirty.borrow_mut().push(me.clone());
+            }
+        };
+        Instance {
+            kind,
+            key,
+            depth,
+            observer: Observer::new(Kind::Render(Box::new(on_dirty)), Some(owner.clone())),
+            owner,
+            render_owner: RefCell::new(None),
+            render: RefCell::new(render),
+            props,
+            mounted: RefCell::new(None),
+        }
+    })
 }
 
 /// Simpul yang sudah terpasang di platform, beserta ID-nya.
@@ -97,6 +175,9 @@ enum Mounted {
         key: Option<String>,
         inner: Box<Mounted>,
     },
+    Component {
+        inst: Rc<Instance>,
+    },
 }
 
 impl Mounted {
@@ -104,11 +185,13 @@ impl Mounted {
         match self {
             Mounted::Element { id, .. } | Mounted::Text { id, .. } => *id,
             Mounted::Memo { inner, .. } => inner.id(),
+            Mounted::Component { inst } => inst.mounted.borrow().as_ref().map_or(0, Mounted::id),
         }
     }
     fn key(&self) -> Option<&str> {
         match self {
             Mounted::Element { key, .. } | Mounted::Memo { key, .. } => key.as_deref(),
+            Mounted::Component { inst } => inst.key.as_deref(),
             Mounted::Text { .. } => None,
         }
     }
@@ -118,6 +201,7 @@ fn node_key(n: &Node) -> Option<&str> {
     match n {
         Node::Element(e) => e.key.as_deref(),
         Node::Memo(m) => m.key.as_deref(),
+        Node::Component(c) => c.key.as_deref(),
         Node::Text(_) => None,
     }
 }
@@ -169,13 +253,15 @@ fn unique_keys<'a>(parent: NodeId, keys: impl Iterator<Item = &'a str>, report: 
 
 /// Mesin UI yang tidak bergantung platform.
 ///
-/// Setiap runtime memiliki *scope* sendiri: sinyal yang dibuat selama setup
-/// ([`Runtime::with_setup`]), render, atau event handler-nya hanya memicu
-/// render ulang runtime ini (ADR-001).
+/// Runtime adalah komponen akar: fungsi render akar dan setiap
+/// [`component`](crate::component) hanya dijalankan ulang bila sinyal yang
+/// dibacanya berubah (ADR-011). Setiap runtime punya route, antrean perintah,
+/// dan owner scope sendiri; task/interval/effect yang dibuat di dalamnya
+/// dibatalkan saat runtime di-dispose atau di-drop.
 pub struct Runtime {
-    render: Box<dyn FnMut() -> Node>,
-    root: Option<Mounted>,
-    handlers: HashMap<(NodeId, String), Handler>,
+    root: Rc<Instance>,
+    ctx: Rc<RuntimeCtx>,
+    handlers: HashMap<(NodeId, String), (Handler, Weak<Owner>)>,
     next_id: NodeId,
     /// ID yang bisa dipakai ulang (dilepas di batch sebelumnya).
     free_ids: Vec<NodeId>,
@@ -183,68 +269,78 @@ pub struct Runtime {
     released_ids: Vec<NodeId>,
     /// Node yang anak-anaknya terakhir di-diff dengan key unik.
     unique_keyed: FastSet<NodeId>,
-    scope: ScopeFlag,
-    seen_epoch: u64,
+    /// Instance yang sedang dirender (induk bagi komponen dan handler baru).
+    cur_inst: Option<Rc<Instance>>,
+    mounted: bool,
+    disposed: bool,
+    /// Jumlah render komponen sejak dibuat (untuk diagnosis/tes).
+    renders: u64,
 }
 
 impl Runtime {
-    /// `render` dipanggil setiap kali state berubah dan harus mengembalikan
-    /// pohon UI lengkap. Gunakan [`crate::memo`] untuk bagian yang mahal.
-    ///
-    /// Sinyal yang sudah dibuat sebelum runtime ini ada tidak terikat ke
-    /// runtime mana pun; gunakan [`Runtime::with_setup`] agar terikat.
+    /// Runtime dengan fungsi render akar. Fungsi ini dijalankan ulang bila
+    /// sinyal yang dibacanya berubah.
     pub fn new(render: impl FnMut() -> Node + 'static) -> Self {
+        Self::with_setup(move || render)
+    }
+
+    /// Jalankan `setup` di dalam owner scope runtime baru, lalu pakai fungsi
+    /// render yang dikembalikannya. Effect, task, interval, dan `on_cleanup`
+    /// yang dibuat di `setup` dimiliki runtime ini.
+    pub fn with_setup<R>(setup: impl FnOnce() -> R) -> Self
+    where
+        R: FnMut() -> Node + 'static,
+    {
+        let ctx = RuntimeCtx::new();
+        let owner = Owner::detached(None, true, Some(ctx.clone()));
+        let render = with_owner(Some(owner.clone()), || untrack(setup));
+        let root = make_instance(
+            &ctx,
+            TypeId::of::<R>(),
+            None,
+            0,
+            owner,
+            Box::new(render),
+            Box::new(()),
+        );
+        ROOTS.with(|r| r.borrow_mut().push(Rc::downgrade(&root)));
         Runtime {
-            render: Box::new(render),
-            root: None,
+            root,
+            ctx,
             handlers: HashMap::new(),
             next_id: 1,
             free_ids: Vec::new(),
             released_ids: Vec::new(),
             unique_keyed: FastSet::default(),
-            scope: Default::default(),
-            seen_epoch: detached_epoch(),
+            cur_inst: None,
+            mounted: false,
+            disposed: false,
+            renders: 0,
         }
-    }
-
-    /// Jalankan `setup` di dalam scope runtime baru, lalu pakai fungsi render
-    /// yang dikembalikannya. Sinyal yang dibuat di `setup` terikat ke runtime ini.
-    pub fn with_setup<R>(setup: impl FnOnce() -> R) -> Self
-    where
-        R: FnMut() -> Node + 'static,
-    {
-        let scope: ScopeFlag = Default::default();
-        let render = with_scope(&scope, setup);
-        let mut rt = Runtime::new(render);
-        rt.scope = scope;
-        rt
-    }
-
-    /// Apakah ada perubahan state sejak pemeriksaan terakhir (lalu reset).
-    fn take_dirty(&mut self) -> bool {
-        let own = self.scope.replace(false);
-        let epoch = detached_epoch();
-        let detached = epoch != self.seen_epoch;
-        self.seen_epoch = epoch;
-        own || detached
     }
 
     /// Render pertama: menghasilkan patch untuk membangun seluruh UI di root (id 0).
     pub fn mount(&mut self) -> Vec<Patch> {
-        self.take_dirty();
-        let scope = self.scope.clone();
-        let patches = with_scope(&scope, || {
-            let mut patches = Vec::new();
-            let tree = (self.render)();
-            let mounted = self.create(tree, &mut patches);
-            patches.push(Patch::Append {
-                parent: 0,
-                child: mounted.id(),
-            });
-            self.root = Some(mounted);
-            patches
+        let mut patches = Vec::new();
+        if self.disposed {
+            return patches;
+        }
+        if self.mounted {
+            return self.update_if_dirty();
+        }
+        self.mounted = true;
+        self.ctx.dirty.borrow_mut().clear();
+        let root = self.root.clone();
+        reactive::batch(|| self.render_instance(&root, &mut patches));
+        patches.push(Patch::Append {
+            parent: 0,
+            child: root.mounted.borrow().as_ref().map_or(0, Mounted::id),
         });
-        self.flush(patches)
+        // Perubahan sinyal di tengah render pertama ikut dikirim sekarang;
+        // hook on_mount menunggu patch ini diterapkan (`after_apply`).
+        let mut more = self.render_dirty();
+        patches.append(&mut more);
+        patches
     }
 
     /// Teruskan event dari platform ke handler, lalu kembalikan patch
@@ -252,49 +348,109 @@ impl Runtime {
     pub fn dispatch(&mut self, id: NodeId, event: Event) -> Vec<Patch> {
         if id == 0 {
             match event.name.as_str() {
-                "route" => crate::router::set(&event.value),
+                "route" => crate::router::set_in(&self.ctx, &event.value),
                 "eval" => crate::js::resolve(&event.value),
                 _ => {}
             }
-        } else if let Some(h) = self.handlers.get(&(id, event.name.clone())).cloned() {
-            with_scope(&self.scope, || h(event));
+        } else if let Some((h, owner)) = self.handlers.get(&(id, event.name.clone())).cloned() {
+            let owner = owner.upgrade();
+            if !owner.as_ref().is_some_and(|o| o.is_disposed()) {
+                reactive::batch(|| with_owner(owner, || untrack(|| h(event))));
+            }
         }
         self.update_if_dirty()
     }
 
-    /// Render ulang hanya jika ada sinyal yang berubah (mis. dari timer atau
-    /// task async), dan kirim perintah yang tertunda.
+    /// Render ulang komponen yang sinyalnya berubah (mis. dari event, timer,
+    /// atau task async), dan kirim perintah yang tertunda.
     pub fn update_if_dirty(&mut self) -> Vec<Patch> {
-        if self.take_dirty() {
-            self.rerender()
-        } else {
-            self.flush(Vec::new())
+        if self.disposed {
+            return Vec::new();
         }
+        // Hook on_mount dari batch sebelumnya (bila renderer tidak memanggil
+        // `after_apply`).
+        reactive::run_mount_hooks(&self.ctx);
+        self.render_dirty()
     }
 
-    /// Paksa render ulang dan diff.
-    pub fn rerender(&mut self) -> Vec<Patch> {
-        let scope = self.scope.clone();
-        let patches = with_scope(&scope, || {
-            let mut patches = Vec::new();
-            let tree = (self.render)();
-            let root = match self.root.take() {
-                Some(old) => self.diff(old, tree, &mut patches),
-                None => {
-                    let m = self.create(tree, &mut patches);
-                    patches.push(Patch::Append {
-                        parent: 0,
-                        child: m.id(),
-                    });
-                    m
+    fn render_dirty(&mut self) -> Vec<Patch> {
+        let mut out = Vec::new();
+        if !self.mounted || self.disposed {
+            return self.flush(out);
+        }
+        let mut rounds = 0;
+        loop {
+            let dirty = std::mem::take(&mut *self.ctx.dirty.borrow_mut());
+            if dirty.is_empty() {
+                break;
+            }
+            rounds += 1;
+            if rounds > 100 {
+                crate::diag::error(
+                    "render terus memicu dirinya sendiri (>100 putaran); dihentikan. \
+                     Periksa render yang mengubah sinyal yang dibacanya.",
+                );
+                break;
+            }
+            let mut insts: Vec<Rc<Instance>> = dirty
+                .iter()
+                .filter_map(|w| w.upgrade()?.downcast::<Instance>().ok())
+                .collect();
+            insts.sort_by_key(|i| i.depth);
+            insts.dedup_by(|a, b| Rc::ptr_eq(a, b));
+            for inst in insts {
+                let live = !inst.owner.is_disposed() && inst.mounted.borrow().is_some();
+                if live && inst.observer.needs_update() {
+                    // Effect yang terpicu selama render dijalankan setelah diff.
+                    reactive::batch(|| self.render_instance(&inst, &mut out));
                 }
-            };
-            self.root = Some(root);
-            patches
-        });
-        // Perubahan sinyal selama render sudah tercermin di pohon ini.
-        self.take_dirty();
-        self.flush(patches)
+            }
+        }
+        self.flush(out)
+    }
+
+    /// Paksa render ulang akar (dan diff seluruh pohon).
+    pub fn rerender(&mut self) -> Vec<Patch> {
+        if !self.mounted {
+            return self.mount();
+        }
+        self.root.observer.mark_dirty();
+        self.update_if_dirty()
+    }
+
+    /// Dipanggil renderer setelah patch diterapkan: menjalankan hook
+    /// [`on_mount`](crate::on_mount) yang menunggu.
+    pub fn after_apply(&mut self) {
+        reactive::run_mount_hooks(&self.ctx);
+    }
+
+    /// Lepas seluruh aplikasi: jalankan cleanup semua komponen, hentikan
+    /// effect, batalkan task dan interval milik runtime ini. Tidak
+    /// menghasilkan patch (DOM dibersihkan oleh renderer). Aman dipanggil
+    /// berkali-kali; juga dipanggil saat `Runtime` di-drop.
+    pub fn dispose(&mut self) {
+        if self.disposed {
+            return;
+        }
+        self.disposed = true;
+        let root = self.root.clone();
+        self.unmount_instance(&root);
+        self.ctx.mount_queue.borrow_mut().clear();
+        self.ctx.dirty.borrow_mut().clear();
+        self.handlers.clear();
+    }
+
+    /// Apakah ada komponen kotor, perintah, atau hook `on_mount` yang menunggu
+    /// (renderer memakainya untuk memutuskan perlu `update_if_dirty` lagi).
+    pub fn has_pending_work(&self) -> bool {
+        !self.disposed
+            && (!self.ctx.dirty.borrow().is_empty()
+                || !self.ctx.outbox.borrow().is_empty()
+                || !self.ctx.mount_queue.borrow().is_empty())
+    }
+
+    pub fn is_disposed(&self) -> bool {
+        self.disposed
     }
 
     /// Jumlah handler event yang terdaftar (untuk diagnosis/tes).
@@ -302,11 +458,100 @@ impl Runtime {
         self.handlers.len()
     }
 
+    /// Jumlah eksekusi render komponen (akar dan anak) sejak runtime dibuat
+    /// (untuk diagnosis/tes).
+    pub fn render_count(&self) -> u64 {
+        self.renders
+    }
+
+    /// Path route runtime ini.
+    pub fn route(&self) -> String {
+        self.ctx.route.get_untracked()
+    }
+
     fn flush(&mut self, mut patches: Vec<Patch>) -> Vec<Patch> {
-        OUTBOX.with(|o| patches.append(&mut o.borrow_mut()));
+        patches.append(&mut self.ctx.outbox.borrow_mut());
+        let shared = reactive::default_ctx();
+        if !Rc::ptr_eq(&shared, &self.ctx) {
+            patches.append(&mut shared.outbox.borrow_mut());
+        }
         // Batch ini selesai: ID yang dilepas di dalamnya boleh dipakai lagi.
         self.free_ids.append(&mut self.released_ids);
         patches
+    }
+
+    /// Buat instance komponen anak dari instance yang sedang dirender.
+    fn instantiate(
+        &mut self,
+        spec: &Rc<dyn ComponentSpec>,
+        key: Option<String>,
+    ) -> Option<Rc<Instance>> {
+        let parent = self.cur_inst.as_ref().map(|i| i.owner.clone());
+        let depth = self.cur_inst.as_ref().map_or(1, |i| i.depth + 1);
+        let owner = Owner::detached(parent.as_ref(), true, Some(self.ctx.clone()));
+        let Some((render, props)) = with_owner(Some(owner.clone()), || untrack(|| spec.setup()))
+        else {
+            crate::diag::error(
+                "node komponen yang sama dipasang dua kali; buat node baru dengan `component(..)` \
+                 di setiap render",
+            );
+            owner.dispose();
+            return None;
+        };
+        Some(make_instance(
+            &self.ctx,
+            spec.kind(),
+            key,
+            depth,
+            owner,
+            render,
+            props,
+        ))
+    }
+
+    /// Jalankan render instance dan diff hasilnya dengan subtree lamanya.
+    fn render_instance(&mut self, inst: &Rc<Instance>, out: &mut Vec<Patch>) {
+        self.renders += 1;
+        if let Some(o) = inst.render_owner.borrow_mut().take() {
+            o.dispose();
+        }
+        let render_owner = Owner::new(Some(&inst.owner), false);
+        *inst.render_owner.borrow_mut() = Some(render_owner.clone());
+        let old = inst.mounted.borrow_mut().take();
+        let prev = self.cur_inst.replace(inst.clone());
+        let mounted = inst.observer.run_tracked(|| {
+            with_owner(Some(render_owner), || {
+                let tree = {
+                    let mut render = inst.render.borrow_mut();
+                    render()
+                };
+                match old {
+                    Some(o) => self.diff(o, tree, out),
+                    None => self.create(tree, out),
+                }
+            })
+        });
+        self.cur_inst = prev;
+        *inst.mounted.borrow_mut() = Some(mounted);
+    }
+
+    /// Lepas instance: subtree dulu (anak sebelum induk), lalu owner-nya.
+    fn unmount_instance(&mut self, inst: &Rc<Instance>) {
+        let mounted = inst.mounted.borrow_mut().take();
+        if let Some(m) = mounted {
+            self.forget(&m);
+        }
+        if let Some(o) = inst.render_owner.borrow_mut().take() {
+            o.dispose();
+        }
+        inst.observer.dispose();
+        inst.owner.dispose();
+    }
+
+    fn current_owner_weak(&self) -> Weak<Owner> {
+        self.cur_inst
+            .as_ref()
+            .map_or_else(Weak::new, |i| Rc::downgrade(&i.owner))
     }
 
     /// Jumlah ID node yang pernah dialokasikan (untuk diagnosis/tes).
@@ -354,6 +599,10 @@ impl Runtime {
             }
             Mounted::Memo { inner, .. } => self.forget(inner),
             Mounted::Text { id, .. } => self.released_ids.push(*id),
+            Mounted::Component { inst } => {
+                let inst = inst.clone();
+                self.unmount_instance(&inst);
+            }
         }
     }
 
@@ -370,6 +619,13 @@ impl Runtime {
                     inner: Box::new(inner),
                 }
             }
+            Node::Component(c) => match self.instantiate(&c.spec, c.key.clone()) {
+                Some(inst) => {
+                    self.render_instance(&inst, out);
+                    Mounted::Component { inst }
+                }
+                None => self.create(Node::Text(String::new()), out),
+            },
             Node::Text(text) => {
                 let id = self.alloc();
                 out.push(Patch::CreateText {
@@ -392,6 +648,7 @@ impl Runtime {
                     });
                 }
                 let mut events = Vec::new();
+                let owner = self.current_owner_weak();
                 for (name, h) in e.listeners {
                     if !events.contains(&name) {
                         out.push(Patch::Listen {
@@ -400,7 +657,7 @@ impl Runtime {
                         });
                         events.push(name.clone());
                     }
-                    self.handlers.insert((id, name), h);
+                    self.handlers.insert((id, name), (h, owner.clone()));
                 }
                 let mut children = Vec::with_capacity(e.children.len());
                 for c in e.children {
@@ -441,10 +698,23 @@ impl Runtime {
                     }
                 }
             }
-            (Mounted::Memo { inner, .. }, new @ (Node::Element(_) | Node::Text(_))) => {
-                self.diff(*inner, new, out)
+            (Mounted::Component { inst }, Node::Component(c))
+                if inst.kind == c.spec.kind() && inst.key == c.key =>
+            {
+                c.spec.update(&*inst.props);
+                if inst.observer.needs_update() {
+                    self.render_instance(&inst, out);
+                }
+                Mounted::Component { inst }
             }
-            (old @ (Mounted::Element { .. } | Mounted::Text { .. }), Node::Memo(m)) => {
+            (
+                Mounted::Memo { inner, .. },
+                new @ (Node::Element(_) | Node::Text(_) | Node::Component(_)),
+            ) => self.diff(*inner, new, out),
+            (
+                old @ (Mounted::Element { .. } | Mounted::Text { .. } | Mounted::Component { .. }),
+                Node::Memo(m),
+            ) => {
                 let inner = self.diff(old, (m.render)(), out);
                 Mounted::Memo {
                     hash: m.hash,
@@ -491,6 +761,7 @@ impl Runtime {
                 }
                 // Closure baru selalu menggantikan yang lama.
                 let mut new_events = Vec::new();
+                let owner = self.current_owner_weak();
                 for (name, h) in e.listeners {
                     if !new_events.contains(&name) {
                         if !events.contains(&name) {
@@ -501,7 +772,7 @@ impl Runtime {
                         }
                         new_events.push(name.clone());
                     }
-                    self.handlers.insert((id, name), h);
+                    self.handlers.insert((id, name), (h, owner.clone()));
                 }
                 for name in events {
                     if !new_events.contains(&name) {
@@ -520,10 +791,11 @@ impl Runtime {
                 }
             }
             (old, new) => {
+                let old_id = old.id();
                 self.forget(&old);
                 let m = self.create(new, out);
                 out.push(Patch::Replace {
-                    old: old.id(),
+                    old: old_id,
                     new: m.id(),
                 });
                 m
@@ -532,8 +804,9 @@ impl Runtime {
     }
 
     fn remove(&mut self, m: Mounted, out: &mut Vec<Patch>) {
+        let id = m.id();
         self.forget(&m);
-        out.push(Patch::Remove { id: m.id() });
+        out.push(Patch::Remove { id });
     }
 
     /// Apakah key lama dan baru sama-sama unik. Menghindari pemeriksaan penuh
@@ -607,8 +880,9 @@ impl Runtime {
             return result;
         }
 
-        // Jalur cepat: awalan dengan key yang sama dan berurutan di-diff di
-        // tempat tanpa HashMap (kasus paling umum: mengubah satu item).
+        // Jalur cepat: awalan dan akhiran dengan key yang sama di-diff di
+        // tempat tanpa HashMap (kasus paling umum: mengubah, menambah, atau
+        // menghapus satu item). Keduanya tidak perlu dipindah.
         let mut old = old;
         let mut new = new;
         let prefix = old
@@ -616,87 +890,145 @@ impl Runtime {
             .zip(new.iter())
             .take_while(|(o, n)| o.key() == node_key(n))
             .count();
-        let old_rest = old.split_off(prefix);
-        let new_rest = new.split_off(prefix);
-        let mut result: Vec<Mounted> = Vec::with_capacity(prefix + new_rest.len());
+        let max_suffix = old.len().min(new.len()) - prefix;
+        let suffix = old
+            .iter()
+            .rev()
+            .zip(new.iter().rev())
+            .take(max_suffix)
+            .take_while(|(o, n)| o.key() == node_key(n))
+            .count();
+        let old_suffix = old.split_off(old.len() - suffix);
+        let new_suffix = new.split_off(new.len() - suffix);
+        let old_mid = old.split_off(prefix);
+        let new_mid = new.split_off(prefix);
+
+        let mut result: Vec<Mounted> = Vec::with_capacity(prefix + new_mid.len() + suffix);
         for (o, n) in old.into_iter().zip(new) {
             result.push(self.diff(o, n, out));
         }
-        if old_rest.is_empty() && new_rest.is_empty() {
-            return result;
-        }
-        if old_rest.is_empty() {
-            for n in new_rest {
-                let m = self.create(n, out);
-                out.push(Patch::Append {
-                    parent,
-                    child: m.id(),
-                });
-                result.push(m);
-            }
-            return result;
-        }
-        let rest = self.diff_keyed(parent, old_rest, new_rest, out);
-        // Sisa yang tidak berurutan: susun ulang hanya bagian itu (awalan
-        // sudah di posisi yang benar karena Append memindah ke akhir).
-        result.extend(rest);
+        let suffix_result: Vec<Mounted> = old_suffix
+            .into_iter()
+            .zip(new_suffix)
+            .map(|(o, n)| self.diff(o, n, out))
+            .collect();
+        // Titik sisip bagian tengah: elemen pertama akhiran (id setelah diff,
+        // karena diff bisa mengganti node), atau akhir parent.
+        let anchor = suffix_result.first().map(Mounted::id);
+        let mid = self.diff_keyed(parent, old_mid, new_mid, anchor, out);
+        result.extend(mid);
+        result.extend(suffix_result);
         result
     }
 
+    /// `child` ke posisi sebelum `before`, atau ke akhir bila `None`.
+    fn place(parent: NodeId, child: NodeId, before: Option<NodeId>, out: &mut Vec<Patch>) {
+        out.push(match before {
+            Some(before) => Patch::InsertBefore {
+                parent,
+                child,
+                before,
+            },
+            None => Patch::Append { parent, child },
+        });
+    }
+
+    /// Diff bagian tengah daftar berkey. Elemen dengan key sama dipakai
+    /// ulang; hanya elemen di luar *longest increasing subsequence* (urutan
+    /// lama yang dipertahankan) yang dipindah, lewat `InsertBefore`.
     fn diff_keyed(
         &mut self,
         parent: NodeId,
         old: Vec<Mounted>,
         new: Vec<Node>,
+        anchor: Option<NodeId>,
         out: &mut Vec<Patch>,
     ) -> Vec<Mounted> {
-        // Diff berdasarkan key: elemen dengan key sama dipakai ulang dan dipindah.
-        let old_order: Vec<NodeId> = old.iter().map(Mounted::id).collect();
-        let mut by_key: FastMap<String, Mounted> = old
+        if old.is_empty() {
+            let mut result = Vec::with_capacity(new.len());
+            for n in new {
+                let m = self.create(n, out);
+                Self::place(parent, m.id(), anchor, out);
+                result.push(m);
+            }
+            return result;
+        }
+        if new.is_empty() {
+            for o in old {
+                self.remove(o, out);
+            }
+            return Vec::new();
+        }
+
+        let mut by_key: FastMap<String, (usize, Mounted)> = old
             .into_iter()
-            .map(|m| (m.key().unwrap().to_string(), m))
+            .enumerate()
+            .map(|(i, m)| (m.key().unwrap().to_string(), (i, m)))
             .collect();
         let mut result = Vec::with_capacity(new.len());
-        let mut fresh = FastSet::default();
+        // Indeks lama untuk tiap elemen baru; `usize::MAX` = elemen baru.
+        let mut sources = Vec::with_capacity(new.len());
         for n in new {
-            let k = node_key(&n).unwrap().to_string();
-            match by_key.remove(&k) {
-                Some(o) => result.push(self.diff(o, n, out)),
+            match by_key.remove(node_key(&n).unwrap()) {
+                Some((i, o)) => {
+                    result.push(self.diff(o, n, out));
+                    sources.push(i);
+                }
                 None => {
-                    let m = self.create(n, out);
-                    fresh.insert(m.id());
-                    result.push(m);
+                    result.push(self.create(n, out));
+                    sources.push(usize::MAX);
                 }
             }
         }
-        for (_, o) in by_key {
+        for (_, (_, o)) in by_key {
             self.remove(o, out);
         }
-        // Bila elemen lama tetap berurutan dan elemen baru hanya di akhir,
-        // cukup tambahkan yang baru. Selain itu, susun ulang semuanya.
-        let kept: Vec<NodeId> = result
-            .iter()
-            .map(Mounted::id)
-            .filter(|id| !fresh.contains(id))
-            .collect();
-        let kept_set: FastSet<_> = kept.iter().copied().collect();
-        let kept_in_old_order: Vec<NodeId> = old_order
-            .into_iter()
-            .filter(|id| kept_set.contains(id))
-            .collect();
-        let appended_only = kept == kept_in_old_order
-            && result
-                .iter()
-                .skip(kept.len())
-                .all(|m| fresh.contains(&m.id()));
-        for m in &result {
-            if !appended_only || fresh.contains(&m.id()) {
-                out.push(Patch::Append {
-                    parent,
-                    child: m.id(),
-                });
+
+        let stay = lis_mask(&sources);
+        // Dari belakang: setiap elemen ditempatkan sebelum elemen sesudahnya
+        // yang posisinya sudah final.
+        let mut next = anchor;
+        for (i, m) in result.iter().enumerate().rev() {
+            let id = m.id();
+            if !stay[i] {
+                Self::place(parent, id, next, out);
             }
+            next = Some(id);
         }
         result
+    }
+}
+
+/// Tandai elemen yang termasuk salah satu *longest increasing subsequence*
+/// dari `seq` (nilai `usize::MAX` diabaikan). O(n log n).
+pub(crate) fn lis_mask(seq: &[usize]) -> Vec<bool> {
+    let mut tails: Vec<usize> = Vec::new(); // indeks ke seq
+    let mut prev = vec![usize::MAX; seq.len()];
+    for (i, &v) in seq.iter().enumerate() {
+        if v == usize::MAX {
+            continue;
+        }
+        let pos = tails.partition_point(|&t| seq[t] < v);
+        if pos > 0 {
+            prev[i] = tails[pos - 1];
+        }
+        if pos == tails.len() {
+            tails.push(i);
+        } else {
+            tails[pos] = i;
+        }
+    }
+    let mut mask = vec![false; seq.len()];
+    let mut cur = tails.last().copied();
+    while let Some(i) = cur {
+        mask[i] = true;
+        cur = (prev[i] != usize::MAX).then_some(prev[i]);
+    }
+    mask
+}
+
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        self.dispose();
     }
 }
