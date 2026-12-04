@@ -10,7 +10,9 @@ use std::fmt;
 use std::future::Future;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::pin::Pin;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
+
+use crate::reactive::{current_owner, with_owner, Owner};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Wake, Waker};
 
@@ -84,6 +86,9 @@ impl Wake for TaskWaker {
 struct Executor {
     tasks: HashMap<u64, Task>,
     status: HashMap<u64, Rc<Cell<TaskStatus>>>,
+    /// Owner tempat task dibuat: konteks saat dipoll (runtime, route, owner
+    /// untuk task/interval turunan).
+    owners: HashMap<u64, Weak<Owner>>,
     next: u64,
 }
 
@@ -122,6 +127,7 @@ impl TaskHandle {
         let fut = EXEC.with(|e| {
             let mut e = e.borrow_mut();
             e.status.remove(&self.id);
+            e.owners.remove(&self.id);
             e.tasks.remove(&self.id)
         });
         drop(fut);
@@ -139,6 +145,10 @@ impl TaskHandle {
 /// Jalankan future di thread UI. State yang diubah di dalamnya otomatis
 /// memicu render ulang.
 ///
+/// Task dimiliki owner aktif (komponen, effect, atau runtime): bila owner itu
+/// dilepas, task dibatalkan otomatis (ADR-011). Task yang dibuat di luar owner
+/// hanya berhenti lewat [`TaskHandle::abort`] atau [`shutdown`].
+///
 /// ```no_run
 /// # use nusa_core::prelude::*;
 /// let data = Signal::new(String::new());
@@ -151,16 +161,26 @@ impl TaskHandle {
 /// ```
 pub fn spawn(fut: impl Future<Output = ()> + 'static) -> TaskHandle {
     let status = Rc::new(Cell::new(TaskStatus::Pending));
+    let owner = current_owner();
     let id = EXEC.with(|e| {
         let mut e = e.borrow_mut();
         e.next += 1;
         let id = e.next;
         e.tasks.insert(id, Box::pin(fut));
         e.status.insert(id, status.clone());
+        if let Some(o) = &owner {
+            e.owners.insert(id, Rc::downgrade(o));
+        }
         id
     });
-    SHARED.with(|s| s.wake(id));
-    TaskHandle { id, status }
+    let handle = TaskHandle { id, status };
+    if let Some(o) = owner {
+        o.add_task(handle.clone()); // owner sudah dilepas → langsung dibatalkan
+    }
+    if handle.status() == TaskStatus::Pending {
+        SHARED.with(|s| s.wake(id));
+    }
+    handle
 }
 
 /// Dipakai renderer: fungsi yang membangunkan thread UI (boleh dipanggil
@@ -169,7 +189,7 @@ pub fn set_notifier(f: impl Fn() + Send + Sync + 'static) {
     SHARED.with(|s| *s.notify.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f)));
 }
 
-fn panic_message(p: &(dyn std::any::Any + Send)) -> String {
+pub(crate) fn panic_message(p: &(dyn std::any::Any + Send)) -> String {
     p.downcast_ref::<&str>()
         .map(|s| s.to_string())
         .or_else(|| p.downcast_ref::<String>().cloned())
@@ -190,14 +210,20 @@ pub fn run_ready() -> bool {
             let Some(mut task) = EXEC.with(|e| e.borrow_mut().tasks.remove(&id)) else {
                 continue; // sudah selesai/dibatalkan
             };
-            let status = EXEC.with(|e| e.borrow().status.get(&id).cloned());
+            let (status, owner) = EXEC.with(|e| {
+                let e = e.borrow();
+                (e.status.get(&id).cloned(), e.owners.get(&id).cloned())
+            });
+            let owner = owner.and_then(|w| w.upgrade());
             ran = true;
             let waker = Waker::from(Arc::new(TaskWaker {
                 id,
                 shared: shared.clone(),
             }));
             let result = catch_unwind(AssertUnwindSafe(|| {
-                task.as_mut().poll(&mut Context::from_waker(&waker))
+                with_owner(owner, || {
+                    crate::reactive::batch(|| task.as_mut().poll(&mut Context::from_waker(&waker)))
+                })
             }));
             let finish = |s: TaskStatus| {
                 if let Some(st) = &status {
@@ -205,7 +231,11 @@ pub fn run_ready() -> bool {
                         st.set(s);
                     }
                 }
-                EXEC.with(|e| e.borrow_mut().status.remove(&id));
+                EXEC.with(|e| {
+                    let mut e = e.borrow_mut();
+                    e.status.remove(&id);
+                    e.owners.remove(&id);
+                });
             };
             match result {
                 Ok(Poll::Pending) => {
@@ -242,6 +272,7 @@ pub fn pending_count() -> usize {
 pub fn shutdown() {
     let (tasks, statuses) = EXEC.with(|e| {
         let mut e = e.borrow_mut();
+        e.owners.clear();
         (std::mem::take(&mut e.tasks), std::mem::take(&mut e.status))
     });
     for s in statuses.values() {

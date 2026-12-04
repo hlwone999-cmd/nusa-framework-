@@ -2,7 +2,10 @@
 //!
 //! Inti framework Nusa yang tidak bergantung platform:
 //!
-//! * [`Signal`]: state reaktif.
+//! * [`Signal`], [`computed`], [`effect`], [`batch`]: state reaktif dengan
+//!   dependency tracking (ADR-011).
+//! * [`component`]: komponen dengan owner scope dan lifecycle
+//!   ([`on_mount`], [`on_cleanup`], [`on_unmount`]).
 //! * [`Node`] / [`Element`]: virtual node, disusun dengan API builder.
 //! * [`Runtime`]: menjalankan render, diff, dan menghasilkan [`Patch`].
 //! * [`ssr`]: render ke string HTML.
@@ -17,6 +20,7 @@ pub mod http;
 pub mod js;
 pub mod node;
 pub mod policy;
+pub mod reactive;
 pub mod router;
 pub mod runtime;
 pub mod signal;
@@ -27,7 +31,11 @@ pub mod timer;
 pub mod wire;
 
 pub use node::{
-    el, memo, tags, text, AttrValue, Component, Element, Event, Handler, IntoChildren, Memo, Node,
+    component, el, memo, tags, text, AttrValue, Component, ComponentNode, Element, Event, Handler,
+    IntoChildren, Memo, Node,
+};
+pub use reactive::{
+    batch, computed, effect, on_cleanup, on_mount, on_unmount, untrack, Computed, EffectHandle,
 };
 pub use runtime::{NodeId, Patch, Runtime};
 pub use signal::{mark_dirty, Signal, SignalBusy};
@@ -130,10 +138,14 @@ pub mod prelude {
     pub use crate::node::tags::*;
     pub use crate::router::{link, navigate, Params, Router};
     pub use crate::{
-        el, interval, memo, spawn, text, Component, Config, Element, Event, IntoChildren, Memo,
-        Node, Signal,
+        batch, component, computed, effect, el, interval, memo, on_cleanup, on_mount, on_unmount,
+        spawn, text, untrack, Component, ComponentNode, Computed, Config, Element, Event,
+        IntoChildren, Memo, Node, Signal,
     };
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tests_phase1;

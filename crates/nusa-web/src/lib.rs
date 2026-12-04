@@ -103,6 +103,18 @@ impl App {
             Err(_) => return,
         };
         self.apply(patches);
+        // DOM sudah diperbarui: jalankan hook on_mount. Perubahan state di
+        // dalamnya dirender pada giliran berikutnya.
+        let pending = match self.runtime.try_borrow_mut() {
+            Ok(mut rt) => {
+                rt.after_apply();
+                rt.has_pending_work()
+            }
+            Err(_) => false,
+        };
+        if pending {
+            schedule_wake();
+        }
     }
 }
 
@@ -128,6 +140,10 @@ impl AppHandle {
 fn dispose_app(app: &Rc<App>) {
     if app.disposed.replace(true) {
         return;
+    }
+    // Cleanup komponen dijalankan selagi DOM masih ada.
+    if let Ok(mut rt) = app.runtime.try_borrow_mut() {
+        rt.dispose();
     }
     task::shutdown();
     timer::clear_scheduler();

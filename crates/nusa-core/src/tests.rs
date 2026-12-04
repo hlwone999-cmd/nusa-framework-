@@ -431,7 +431,7 @@ fn storage_memory_backend() {
 
 /// DOM tiruan untuk memverifikasi patch.
 #[derive(Default)]
-struct FakeDom {
+pub(crate) struct FakeDom {
     nodes: std::collections::HashMap<u32, (String, Vec<u32>)>, // tag/teks, anak
     parent: std::collections::HashMap<u32, u32>,
 }
@@ -442,7 +442,7 @@ impl FakeDom {
             self.nodes.get_mut(&p).unwrap().1.retain(|c| *c != id);
         }
     }
-    fn apply(&mut self, patches: &[crate::Patch]) {
+    pub(crate) fn apply(&mut self, patches: &[crate::Patch]) {
         use crate::Patch::*;
         self.nodes.entry(0).or_default();
         for p in patches {
@@ -472,7 +472,7 @@ impl FakeDom {
             }
         }
     }
-    fn render(&self, id: u32) -> String {
+    pub(crate) fn render(&self, id: u32) -> String {
         let (label, kids) = &self.nodes[&id];
         let inner: Vec<String> = kids.iter().map(|k| self.render(*k)).collect();
         format!("{label}({})", inner.join(","))
@@ -647,7 +647,7 @@ fn try_set_reports_busy() {
 
 // --- P0 VDOM: key ganda, NodeId reuse, urutan patch (ADR-003) ---
 
-fn capture_diag() -> std::rc::Rc<std::cell::RefCell<Vec<String>>> {
+pub(crate) fn capture_diag() -> std::rc::Rc<std::cell::RefCell<Vec<String>>> {
     let log: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
     let l = log.clone();
     crate::diag::set_sink(move |_, m| l.borrow_mut().push(m.to_string()));
@@ -659,6 +659,7 @@ fn expected(n: &Node) -> String {
     match n {
         Node::Text(t) => format!("#{t}()"),
         Node::Memo(m) => expected(&(m.render)()),
+        Node::Component(_) => unreachable!("expected() tidak mendukung komponen"),
         Node::Element(e) => {
             let kids: Vec<String> = e.children.iter().map(expected).collect();
             format!("{}({})", e.tag, kids.join(","))

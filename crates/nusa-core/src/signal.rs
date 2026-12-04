@@ -1,40 +1,16 @@
 //! Sinyal reaktif: wadah state yang, ketika diubah, menandai UI perlu dirender ulang.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::fmt;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 
-/// Flag "perlu render ulang" milik satu runtime.
-pub(crate) type ScopeFlag = Rc<Cell<bool>>;
+use crate::reactive::Source;
 
-thread_local! {
-    /// Scope runtime yang sedang aktif (selama setup, render, atau event handler).
-    static CURRENT_SCOPE: RefCell<Option<ScopeFlag>> = const { RefCell::new(None) };
-    /// Dinaikkan oleh sinyal yang tidak terikat runtime mana pun.
-    static DETACHED_EPOCH: Cell<u64> = const { Cell::new(0) };
-}
-
-/// Tandai bahwa state berubah dan **semua** runtime di thread ini perlu dirender ulang.
+/// Paksa semua runtime di thread ini merender ulang dari akar pada
+/// pembaruan berikutnya. Jarang dibutuhkan: perubahan `Signal` sudah dilacak
+/// otomatis. Berguna bila UI membaca state di luar sinyal.
 pub fn mark_dirty() {
-    DETACHED_EPOCH.with(|e| e.set(e.get().wrapping_add(1)));
-}
-
-pub(crate) fn detached_epoch() -> u64 {
-    DETACHED_EPOCH.with(|e| e.get())
-}
-
-/// Jalankan `f` dengan `scope` sebagai scope aktif (bisa bersarang).
-pub(crate) fn with_scope<R>(scope: &ScopeFlag, f: impl FnOnce() -> R) -> R {
-    struct Restore(Option<ScopeFlag>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            let prev = self.0.take();
-            CURRENT_SCOPE.with(|c| *c.borrow_mut() = prev);
-        }
-    }
-    let prev = CURRENT_SCOPE.with(|c| c.borrow_mut().replace(scope.clone()));
-    let _restore = Restore(prev);
-    f()
+    crate::runtime::mark_all_roots_dirty();
 }
 
 /// Error ketika sinyal diubah saat nilainya sedang dipinjam.
@@ -58,9 +34,12 @@ milik sinyal yang sama. Gunakan nilai `&mut T` yang diberikan ke closure.";
 /// State reaktif. Murah untuk di-`clone` (berbagi data yang sama), sehingga
 /// bisa dipindahkan ke dalam closure event handler.
 ///
-/// Sinyal yang dibuat di dalam fungsi setup/render sebuah aplikasi terikat
-/// ke runtime aplikasi itu: mengubahnya hanya merender ulang aplikasi tersebut.
-/// Sinyal yang dibuat di luar aplikasi merender ulang semua aplikasi di thread.
+/// Membaca sinyal (`get`/`with`) di dalam render komponen, [`computed`], atau
+/// [`effect`] menjadikannya dependensi: mengubahnya hanya menjalankan ulang
+/// pengamat itu (ADR-011).
+///
+/// [`computed`]: crate::computed
+/// [`effect`]: crate::effect
 ///
 /// ```
 /// use nusa_core::Signal;
@@ -71,36 +50,42 @@ milik sinyal yang sama. Gunakan nilai `&mut T` yang diberikan ke closure.";
 /// ```
 pub struct Signal<T> {
     value: Rc<RefCell<T>>,
-    owner: Option<Weak<Cell<bool>>>,
+    src: Rc<Source>,
 }
 
 impl<T> Clone for Signal<T> {
     fn clone(&self) -> Self {
         Signal {
             value: self.value.clone(),
-            owner: self.owner.clone(),
+            src: self.src.clone(),
         }
     }
 }
 
 impl<T> Signal<T> {
     pub fn new(value: T) -> Self {
-        let owner = CURRENT_SCOPE.with(|c| c.borrow().as_ref().map(Rc::downgrade));
         Signal {
             value: Rc::new(RefCell::new(value)),
-            owner,
+            src: Source::new(),
         }
     }
 
     fn notify(&self) {
-        match &self.owner {
-            Some(w) => {
-                if let Some(flag) = w.upgrade() {
-                    flag.set(true);
-                }
-            }
-            None => mark_dirty(),
-        }
+        self.src.notify();
+    }
+
+    /// Jumlah pengamat (komponen/computed/effect) yang bergantung pada sinyal
+    /// ini (untuk diagnosis/tes).
+    pub fn subscriber_count(&self) -> usize {
+        self.src.subscriber_count()
+    }
+
+    /// Baca tanpa menjadikan sinyal ini dependensi.
+    pub fn with_untracked<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        f(&self
+            .value
+            .try_borrow()
+            .unwrap_or_else(|_| panic!("{BUSY_READ}")))
     }
 
     /// Ganti nilai dan jadwalkan render ulang.
@@ -140,6 +125,7 @@ impl<T> Signal<T> {
     /// # Panics
     /// Bila dipanggil di dalam `update` milik sinyal yang sama.
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
+        self.src.track();
         f(&self
             .value
             .try_borrow()
@@ -150,6 +136,11 @@ impl<T> Signal<T> {
 impl<T: Clone> Signal<T> {
     pub fn get(&self) -> T {
         self.with(T::clone)
+    }
+
+    /// Seperti [`Signal::get`], tanpa pelacakan dependensi.
+    pub fn get_untracked(&self) -> T {
+        self.with_untracked(T::clone)
     }
 }
 

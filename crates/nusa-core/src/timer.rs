@@ -46,6 +46,9 @@ thread_local! {
 /// Jalankan `f` setiap `ms` milidetik sampai dibatalkan. Boleh dipanggil
 /// kapan saja (setup, handler, atau task). `ms = 0` ditolak: timer tidak
 /// dibuat, diagnostik dilaporkan, dan handle yang dikembalikan sudah batal.
+///
+/// Interval dimiliki owner aktif (komponen, effect, atau runtime) dan
+/// dibatalkan otomatis saat owner itu dilepas; `f` dijalankan di owner itu.
 pub fn interval(ms: u32, f: impl Fn() + 'static) -> IntervalHandle {
     let cancelled = Arc::new(AtomicBool::new(false));
     if ms == 0 {
@@ -58,11 +61,30 @@ pub fn interval(ms: u32, f: impl Fn() + 'static) -> IntervalHandle {
         a.retain(|c| !c.load(Ordering::SeqCst));
         a.push(cancelled.clone());
     });
+    let owner = crate::reactive::current_owner();
+    let weak = owner.as_ref().map(Rc::downgrade);
+    let flag = cancelled.clone();
+    let callback = move || {
+        if flag.load(Ordering::SeqCst) {
+            return;
+        }
+        let owner = match &weak {
+            Some(w) => match w.upgrade() {
+                Some(o) if !o.is_disposed() => Some(o),
+                _ => return, // owner sudah dilepas
+            },
+            None => None,
+        };
+        crate::reactive::with_owner(owner, || crate::reactive::batch(&f));
+    };
     let timer = Timer {
         ms,
-        callback: Rc::new(f),
+        callback: Rc::new(callback),
         cancelled: cancelled.clone(),
     };
+    if let Some(o) = &owner {
+        o.add_interval(IntervalHandle(cancelled.clone()));
+    }
     let scheduled = SCHEDULER.with(|s| match &*s.borrow() {
         Some(sched) => {
             sched(timer.clone());

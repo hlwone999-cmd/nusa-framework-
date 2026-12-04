@@ -43,7 +43,7 @@ fn page(config: &Config, initial: &str) -> String {
 nusa.mount(document.getElementById('app'));\
 nusa.send=function(m){{window.ipc.postMessage(m)}};nusa.urlSync=false;\
 window.addEventListener('error',function(e){{nusa.send('0\\x1fjs-error\\x1f0\\x1f\\x1f'+e.message+' @'+e.lineno)}});\
-nusa.apply({initial});nusa.start();</script></body></html>",
+nusa.apply({initial});nusa.start();nusa.send(\"0\\x1fready\\x1f0\\x1f\\x1f\");</script></body></html>",
         css = config.css.replace("</", "<\\/"),
         js = wire::INTERPRETER_JS,
     )
@@ -377,18 +377,36 @@ where
     // Jalankan task yang di-spawn saat setup.
     let _ = event_loop.create_proxy().send_event(UserEvent::Wake);
 
+    // Patch diterapkan berurutan oleh webview; hook on_mount dijalankan
+    // setelahnya. Halaman memberi sinyal "ready" setelah patch awal diterapkan.
+    let ready_flag = std::rc::Rc::new(std::cell::Cell::new(false));
+    let ready = ready_flag.clone();
+    let rt = runtime.clone();
     let apply = move |patches: Vec<nusa_core::Patch>| {
         if !patches.is_empty() {
             let js = format!("nusa.apply({})", wire::patches_to_json(&patches));
             let _ = webview.evaluate_script(&js);
         }
+        if ready.get() {
+            rt.borrow_mut().after_apply();
+            let more = rt.borrow_mut().update_if_dirty();
+            if !more.is_empty() {
+                let js = format!("nusa.apply({})", wire::patches_to_json(&more));
+                let _ = webview.evaluate_script(&js);
+            }
+        }
     };
+    let rf = ready_flag;
 
     let debug = std::env::var_os("NUSA_DEBUG").is_some();
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         let patches = match event {
             TaoEvent::UserEvent(UserEvent::Ipc(msg)) => match wire::decode_event(&msg) {
+                Some((0, ev)) if ev.name == "ready" => {
+                    rf.set(true);
+                    runtime.borrow_mut().dispatch(0, ev)
+                }
                 Some((0, ev)) if ev.name == "js-error" => {
                     eprintln!("[nusa] error JavaScript: {}", ev.value);
                     return;
@@ -419,7 +437,9 @@ where
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                // Shutdown: batalkan task dan timer sebelum jendela/webview dihancurkan.
+                // Shutdown: jalankan cleanup komponen, batalkan task dan timer
+                // sebelum jendela/webview dihancurkan.
+                runtime.borrow_mut().dispose();
                 task::shutdown();
                 timer::clear_scheduler();
                 timers.borrow_mut().clear();
