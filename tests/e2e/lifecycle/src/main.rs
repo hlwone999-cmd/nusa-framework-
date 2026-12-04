@@ -1,6 +1,7 @@
 //! Fixture untuk tests/e2e/web.mjs: aplikasi dengan interval dan task yang
 //! bisa di-dispose dan dipasang ulang dari JavaScript lewat
-//! `window.__nusaDispose()` / `window.__nusaMount()`.
+//! `window.__nusaDispose()` / `window.__nusaMount()`. Di desktop: aplikasi biasa
+//! untuk uji penutupan jendela.
 
 use nusa::prelude::*;
 
@@ -44,12 +45,12 @@ fn main() {
     assert_eq!(first, "ok");
 }
 
+/// Desktop: dipakai tests/e2e/desktop-close.py (tutup jendela → proses keluar).
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
-    eprintln!("fixture ini hanya untuk web: nusa build web");
+    nusa::launch(Config::new("Nusa Lifecycle").size(320.0, 200.0), app);
 }
 
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 fn app() -> impl FnMut() -> Node {
     let ticks = Signal::new(0u32);
     let clicks = Signal::new(0u32);

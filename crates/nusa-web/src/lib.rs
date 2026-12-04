@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use js_sys::{Function, Promise, Reflect, JSON};
 use nusa_core::http::{Request, Response};
+use nusa_core::storage::{StorageError, StorageErrorKind};
 use nusa_core::{diag, storage, task, timer, wire, Config, Node, Patch, Runtime};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -20,6 +21,8 @@ pub enum WebError {
     /// Sudah ada aplikasi yang terpasang di halaman ini; panggil
     /// [`AppHandle::dispose`] dulu.
     AlreadyMounted,
+    /// Konfigurasi tidak valid (mis. `app_id`).
+    Config(String),
     /// Interpreter gagal dimuat atau versinya tidak cocok.
     Interpreter(String),
 }
@@ -30,6 +33,7 @@ impl std::fmt::Display for WebError {
             WebError::NoDocument => f.write_str("tidak ada window/document (bukan browser?)"),
             WebError::NoRoot => f.write_str("tidak ada elemen #app atau <body>"),
             WebError::AlreadyMounted => f.write_str("aplikasi Nusa sudah terpasang"),
+            WebError::Config(m) => write!(f, "konfigurasi: {m}"),
             WebError::Interpreter(m) => write!(f, "interpreter: {m}"),
         }
     }
@@ -181,20 +185,35 @@ fn on_wake() {
 
 struct LocalStorage(Option<web_sys::Storage>);
 
+fn storage_err(e: JsValue) -> StorageError {
+    let name = Reflect::get(&e, &"name".into())
+        .ok()
+        .and_then(|n| n.as_string())
+        .unwrap_or_default();
+    let kind = if name == "QuotaExceededError" {
+        StorageErrorKind::Quota
+    } else {
+        StorageErrorKind::Io
+    };
+    StorageError::new(kind, js_err(e))
+}
+
 impl storage::Backend for LocalStorage {
     fn get(&self, key: &str) -> Option<String> {
         self.0.as_ref()?.get_item(key).ok().flatten()
     }
-    fn set(&mut self, key: &str, value: &str) {
-        if let Some(s) = &self.0 {
-            let _ = s.set_item(key, value);
-        }
+    fn set(&mut self, key: &str, value: &str) -> Result<(), StorageError> {
+        let s = self.0.as_ref().ok_or_else(unavailable)?;
+        s.set_item(key, value).map_err(storage_err)
     }
-    fn remove(&mut self, key: &str) {
-        if let Some(s) = &self.0 {
-            let _ = s.remove_item(key);
-        }
+    fn remove(&mut self, key: &str) -> Result<(), StorageError> {
+        let s = self.0.as_ref().ok_or_else(unavailable)?;
+        s.remove_item(key).map_err(storage_err)
     }
+}
+
+fn unavailable() -> StorageError {
+    StorageError::new(StorageErrorKind::Unavailable, "localStorage tidak tersedia")
 }
 
 /// Tunggu `ms` milidetik tanpa memblokir UI.
@@ -360,6 +379,7 @@ where
     if APP.with(|a| a.borrow().is_some()) {
         return Err(WebError::AlreadyMounted);
     }
+    config.validate().map_err(WebError::Config)?;
     let window = web_sys::window().ok_or(WebError::NoDocument)?;
     let doc = window.document().ok_or(WebError::NoDocument)?;
     let root: web_sys::Element = match doc.get_element_by_id("app") {

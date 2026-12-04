@@ -46,10 +46,42 @@ pub struct Config {
     pub app_id: String,
 }
 
+/// Periksa `app_id`: 1–128 karakter, segmen `[A-Za-z0-9_-]` dipisah titik
+/// (gaya reverse-DNS, mis. `com.contoh.todo`), diawali huruf/angka. `app_id`
+/// dipakai sebagai nama folder data, sehingga `/`, `\\`, `..` dan sejenisnya
+/// ditolak.
+pub fn validate_app_id(id: &str) -> Result<(), String> {
+    let err = |why: &str| Err(format!("app_id {id:?} tidak valid: {why}"));
+    if id.is_empty() || id.len() > 128 {
+        return err("panjang harus 1-128 karakter");
+    }
+    for seg in id.split('.') {
+        if seg.is_empty() {
+            return err("segmen kosong (titik di awal/akhir atau '..')");
+        }
+        if !seg.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+            return err("setiap segmen harus diawali huruf atau angka");
+        }
+        if !seg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return err("hanya huruf, angka, '_', '-', dan '.' yang diizinkan");
+        }
+    }
+    Ok(())
+}
+
 impl Config {
+    /// Periksa konfigurasi (saat ini: [`validate_app_id`]). Dipanggil renderer
+    /// sebelum aplikasi dijalankan.
+    pub fn validate(&self) -> Result<(), String> {
+        validate_app_id(&self.app_id)
+    }
+
     pub fn new(title: impl Into<String>) -> Self {
         let title = title.into();
-        let app_id = title
+        let mut app_id: String = title
             .chars()
             .map(|c| {
                 if c.is_ascii_alphanumeric() {
@@ -58,7 +90,11 @@ impl Config {
                     '-'
                 }
             })
+            .take(64)
             .collect();
+        if !app_id.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+            app_id.insert_str(0, "app");
+        }
         Config {
             title,
             width: 900.0,
@@ -75,6 +111,8 @@ impl Config {
         self
     }
 
+    /// Pengenal aplikasi (lihat [`validate_app_id`]). Divalidasi saat aplikasi
+    /// dijalankan.
     pub fn app_id(mut self, id: impl Into<String>) -> Self {
         self.app_id = id.into();
         self

@@ -74,7 +74,11 @@ fn main() {
 
 fn beranda(klik: &Signal<i32>) -> Node {
     let (k1, k2) = (klik.clone(), klik.clone());
-    let simpan = |k: &Signal<i32>| storage::set("klik", &k.get().to_string());
+    let simpan = |k: &Signal<i32>| {
+        if let Err(e) = storage::set("klik", &k.get().to_string()) {
+            nusa::diag::error(format!("gagal menyimpan: {e}"));
+        }
+    };
     view! {
         <div class="kartu">
             <h2>"Penghitung tersimpan"</h2>
