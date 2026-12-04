@@ -27,3 +27,13 @@ Dua runtime di thread yang sama saling memicu render ulang (handoff 3.1, P0).
 
 Rekomendasi: opsi 3. Mempertahankan `view!`, patch protocol, dan memo (sesuai bagian 16
 handoff) sambil memberi update granular per komponen.
+
+## Implementasi lifecycle web (P0)
+
+* `nusa_web::mount(config, setup) -> Result<AppHandle, WebError>`; `launch` memakai
+  `mount` dan melaporkan kegagalan ke `console.error` tanpa panic.
+* `AppHandle::dispose()` membatalkan task dan interval, melepas pendengar DOM dan
+  closure, menghapus DOM serta `<style>` milik aplikasi, dan menghapus `window.nusa`
+  sehingga `mount` bisa dipanggil lagi. Hanya satu aplikasi per halaman
+  (`WebError::AlreadyMounted`).
+* Diuji di Chromium: `tests/e2e/web.mjs` + fixture `tests/e2e/lifecycle`.

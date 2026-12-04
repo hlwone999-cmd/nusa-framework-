@@ -5,15 +5,57 @@ use std::rc::Rc;
 
 use js_sys::{Function, Promise, Reflect, JSON};
 use nusa_core::http::{Request, Response};
-use nusa_core::{storage, task, timer, wire, Config, Node, Patch, Runtime};
+use nusa_core::{diag, storage, task, timer, wire, Config, Node, Patch, Runtime};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
+
+/// Error saat memasang aplikasi web.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WebError {
+    /// Tidak berjalan di browser (tidak ada `window`/`document`).
+    NoDocument,
+    /// Tidak ada elemen `#app` maupun `<body>`.
+    NoRoot,
+    /// Sudah ada aplikasi yang terpasang di halaman ini; panggil
+    /// [`AppHandle::dispose`] dulu.
+    AlreadyMounted,
+    /// Interpreter gagal dimuat atau versinya tidak cocok.
+    Interpreter(String),
+}
+
+impl std::fmt::Display for WebError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WebError::NoDocument => f.write_str("tidak ada window/document (bukan browser?)"),
+            WebError::NoRoot => f.write_str("tidak ada elemen #app atau <body>"),
+            WebError::AlreadyMounted => f.write_str("aplikasi Nusa sudah terpasang"),
+            WebError::Interpreter(m) => write!(f, "interpreter: {m}"),
+        }
+    }
+}
+
+impl std::error::Error for WebError {}
+
+/// Interval aktif. `done` diset oleh tick yang mendapati timer dibatalkan;
+/// closure-nya baru dibuang setelah itu (tidak pernah saat sedang berjalan).
+struct Interval {
+    id: i32,
+    done: Rc<Cell<bool>>,
+    _tick: Closure<dyn Fn()>,
+}
+
+type SendFn = Closure<dyn Fn(String)>;
 
 struct App {
     runtime: RefCell<Runtime>,
     apply: Function,
     nusa: JsValue,
+    /// Closure yang dipegang JS; dibuang saat dispose.
+    send: RefCell<Option<SendFn>>,
+    intervals: RefCell<Vec<Interval>>,
+    style: Option<web_sys::Element>,
+    disposed: Cell<bool>,
 }
 
 thread_local! {
@@ -24,17 +66,32 @@ thread_local! {
 
 impl App {
     fn apply(&self, patches: Vec<Patch>) {
-        if patches.is_empty() {
+        if patches.is_empty() || self.disposed.get() {
             return;
         }
         let json = wire::patches_to_json(&patches);
-        let arr = JSON::parse(&json).expect("patch JSON tidak valid");
-        self.apply
-            .call1(&self.nusa, &arr)
-            .expect("gagal menerapkan patch");
+        let arr = match JSON::parse(&json) {
+            Ok(a) => a,
+            Err(e) => {
+                diag::error(format!("patch JSON tidak valid: {}", js_err(e)));
+                return;
+            }
+        };
+        match self.apply.call1(&self.nusa, &arr) {
+            Ok(n) => {
+                let failed = n.as_f64().unwrap_or(0.0);
+                if failed > 0.0 {
+                    diag::error(format!("{failed} patch gagal diterapkan"));
+                }
+            }
+            Err(e) => diag::error(format!("gagal menerapkan patch: {}", js_err(e))),
+        }
     }
 
     fn with_runtime(&self, f: impl FnOnce(&mut Runtime) -> Vec<Patch>) {
+        if self.disposed.get() {
+            return;
+        }
         // Lepas pinjaman sebelum patch diterapkan, agar event yang dipicu
         // secara sinkron oleh DOM tidak bertabrakan.
         let patches = match self.runtime.try_borrow_mut() {
@@ -45,19 +102,71 @@ impl App {
     }
 }
 
+/// Pegangan aplikasi yang terpasang. Membuang handle **tidak** melepas
+/// aplikasi; panggil [`AppHandle::dispose`].
+pub struct AppHandle {
+    app: Rc<App>,
+}
+
+impl AppHandle {
+    /// Lepas aplikasi: batalkan semua task dan interval, lepas pendengar DOM
+    /// dan closure, hapus DOM yang dibuat Nusa. Setelah ini [`mount`] boleh
+    /// dipanggil lagi. Aman dipanggil lebih dari sekali.
+    pub fn dispose(self) {
+        dispose_app(&self.app);
+    }
+
+    pub fn is_disposed(&self) -> bool {
+        self.app.disposed.get()
+    }
+}
+
+fn dispose_app(app: &Rc<App>) {
+    if app.disposed.replace(true) {
+        return;
+    }
+    task::shutdown();
+    timer::clear_scheduler();
+    task::set_notifier(|| {});
+    if let Some(w) = web_sys::window() {
+        for iv in app.intervals.borrow().iter() {
+            w.clear_interval_with_handle(iv.id);
+        }
+    }
+    if let Ok(f) = Reflect::get(&app.nusa, &"dispose".into()) {
+        if let Some(f) = f.dyn_ref::<Function>() {
+            if let Err(e) = f.call0(&app.nusa) {
+                diag::error(format!("dispose interpreter gagal: {}", js_err(e)));
+            }
+        }
+    }
+    if let Some(s) = &app.style {
+        s.remove();
+    }
+    // Buang closure setelah JS tidak lagi bisa memanggilnya.
+    app.intervals.borrow_mut().clear();
+    app.send.borrow_mut().take();
+    APP.with(|a| {
+        let mut a = a.borrow_mut();
+        if a.as_ref().is_some_and(|x| Rc::ptr_eq(x, app)) {
+            *a = None;
+        }
+    });
+    WAKE_FN.with(|f| f.borrow_mut().take());
+    WAKE_SCHEDULED.with(|s| s.set(false));
+}
+
 /// Jadwalkan eksekusi task async pada giliran event loop berikutnya.
 fn schedule_wake() {
     if WAKE_SCHEDULED.with(|s| s.replace(true)) {
         return;
     }
     WAKE_FN.with(|f| {
-        if let Some(f) = &*f.borrow() {
-            let _ = web_sys::window()
-                .unwrap()
-                .set_timeout_with_callback_and_timeout_and_arguments_0(
-                    f.as_ref().unchecked_ref(),
-                    0,
-                );
+        if let (Some(f), Some(w)) = (&*f.borrow(), web_sys::window()) {
+            let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(
+                f.as_ref().unchecked_ref(),
+                0,
+            );
         }
     });
 }
@@ -91,9 +200,10 @@ impl storage::Backend for LocalStorage {
 /// Tunggu `ms` milidetik tanpa memblokir UI.
 pub async fn sleep(ms: u32) {
     let promise = Promise::new(&mut |resolve, _| {
-        let _ = web_sys::window()
-            .unwrap()
-            .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms as i32);
+        if let Some(w) = web_sys::window() {
+            let ms = ms.min(i32::MAX as u32) as i32;
+            let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
+        }
     });
     let _ = JsFuture::from(promise).await;
 }
@@ -106,6 +216,10 @@ fn js_err(e: JsValue) -> String {
                 .and_then(|m| m.as_string())
         })
         .unwrap_or_else(|| format!("{e:?}"))
+}
+
+fn window() -> Result<web_sys::Window, String> {
+    web_sys::window().ok_or_else(|| "tidak ada window".to_string())
 }
 
 /// Kirim permintaan HTTP dengan `fetch` browser.
@@ -121,12 +235,11 @@ pub async fn fetch(req: Request) -> Result<Response, String> {
     }
     init.set_headers(&headers);
     let request = web_sys::Request::new_with_str_and_init(&req.url, &init).map_err(js_err)?;
-    let resp: web_sys::Response =
-        JsFuture::from(web_sys::window().unwrap().fetch_with_request(&request))
-            .await
-            .map_err(js_err)?
-            .dyn_into()
-            .map_err(js_err)?;
+    let resp: web_sys::Response = JsFuture::from(window()?.fetch_with_request(&request))
+        .await
+        .map_err(js_err)?
+        .dyn_into()
+        .map_err(js_err)?;
     let text = JsFuture::from(resp.text().map_err(js_err)?)
         .await
         .map_err(js_err)?;
@@ -138,8 +251,7 @@ pub async fn fetch(req: Request) -> Result<Response, String> {
 
 /// Buka URL di tab baru.
 pub fn open_url(url: &str) -> Result<(), String> {
-    web_sys::window()
-        .unwrap()
+    window()?
         .open_with_url_and_target(url, "_blank")
         .map(|_| ())
         .map_err(js_err)
@@ -151,86 +263,190 @@ fn schedule_interval(app: &Rc<App>, t: timer::Timer) {
     let Some(window) = web_sys::window() else {
         return;
     };
+    if app.disposed.get() {
+        return;
+    }
     let id = Rc::new(Cell::new(None::<i32>));
     let ms = t.ms.min(i32::MAX as u32) as i32;
-    let (a, id2) = (app.clone(), id.clone());
+    let done = Rc::new(Cell::new(false));
+    let (weak, id2, done2) = (Rc::downgrade(app), id.clone(), done.clone());
     let tick = Closure::<dyn Fn()>::new(move || {
-        if t.is_cancelled() {
+        let app = weak.upgrade();
+        if t.is_cancelled() || app.as_ref().is_none_or(|a| a.disposed.get()) {
             if let (Some(w), Some(i)) = (web_sys::window(), id2.get()) {
                 w.clear_interval_with_handle(i);
             }
+            done2.set(true);
             return;
         }
         (t.callback)();
-        a.with_runtime(|rt| rt.update_if_dirty());
+        if let Some(a) = app {
+            a.with_runtime(|rt| rt.update_if_dirty());
+        }
     });
     if let Ok(i) = window
         .set_interval_with_callback_and_timeout_and_arguments_0(tick.as_ref().unchecked_ref(), ms)
     {
         id.set(Some(i));
+        let mut list = app.intervals.borrow_mut();
+        // Buang closure interval yang sudah dibatalkan agar tidak menumpuk.
+        list.retain(|iv| !iv.done.get());
+        list.push(Interval {
+            id: i,
+            done,
+            _tick: tick,
+        });
     }
-    tick.forget();
 }
 
-/// Jalankan aplikasi di browser. `setup` dipanggil sekali untuk membuat state,
-/// dan mengembalikan fungsi render yang dipanggil setiap state berubah.
+fn console_sink(level: diag::Level, msg: &str) {
+    let text = JsValue::from_str(&format!("[nusa] {level}: {msg}"));
+    let Some(console) = web_sys::window().and_then(|w| Reflect::get(&w, &"console".into()).ok())
+    else {
+        return;
+    };
+    let name = match level {
+        diag::Level::Warn => "warn",
+        diag::Level::Error => "error",
+    };
+    if let Ok(f) = Reflect::get(&console, &name.into()) {
+        if let Some(f) = f.dyn_ref::<Function>() {
+            let _ = f.call1(&console, &text);
+        }
+    }
+}
+
+fn load_interpreter(window: &web_sys::Window) -> Result<JsValue, WebError> {
+    let err = |m: &str| WebError::Interpreter(m.to_string());
+    let existing = Reflect::get(window, &"nusa".into()).unwrap_or(JsValue::UNDEFINED);
+    if existing.is_undefined() {
+        Function::new_no_args(wire::INTERPRETER_JS)
+            .call0(&JsValue::NULL)
+            .map_err(|e| WebError::Interpreter(js_err(e)))?;
+    }
+    let nusa = Reflect::get(window, &"nusa".into()).map_err(|_| err("window.nusa tidak ada"))?;
+    if !nusa.is_object() {
+        return Err(err("window.nusa tidak ada"));
+    }
+    let version = Reflect::get(&nusa, &"version".into())
+        .ok()
+        .and_then(|v| v.as_f64());
+    if version != Some(wire::PROTOCOL_VERSION as f64) {
+        return Err(WebError::Interpreter(format!(
+            "versi protokol interpreter {version:?}, dibutuhkan {}",
+            wire::PROTOCOL_VERSION
+        )));
+    }
+    Ok(nusa)
+}
+
+fn method(nusa: &JsValue, name: &str) -> Result<Function, WebError> {
+    Reflect::get(nusa, &name.into())
+        .ok()
+        .and_then(|f| f.dyn_into::<Function>().ok())
+        .ok_or_else(|| WebError::Interpreter(format!("nusa.{name} tidak ada")))
+}
+
+/// Pasang aplikasi di browser dan kembalikan pegangannya. `setup` dipanggil
+/// sekali untuk membuat state, dan mengembalikan fungsi render yang dipanggil
+/// setiap state berubah.
 ///
-/// Aplikasi dipasang di elemen `#app` bila ada, atau di `<body>`.
-pub fn launch<R>(config: Config, setup: impl FnOnce() -> R)
+/// Aplikasi dipasang di elemen `#app` bila ada, atau di `<body>`. Hanya satu
+/// aplikasi boleh terpasang per halaman.
+pub fn mount<R>(config: Config, setup: impl FnOnce() -> R) -> Result<AppHandle, WebError>
 where
     R: FnMut() -> Node + 'static,
 {
-    let window = web_sys::window().expect("tidak ada window");
-    let doc = window.document().expect("tidak ada document");
-    doc.set_title(&config.title);
-    if !config.css.is_empty() {
-        let style = doc.create_element("style").unwrap();
-        style.set_text_content(Some(&config.css));
-        doc.head().unwrap().append_child(&style).unwrap();
+    if APP.with(|a| a.borrow().is_some()) {
+        return Err(WebError::AlreadyMounted);
     }
+    let window = web_sys::window().ok_or(WebError::NoDocument)?;
+    let doc = window.document().ok_or(WebError::NoDocument)?;
+    let root: web_sys::Element = match doc.get_element_by_id("app") {
+        Some(e) => e,
+        None => doc.body().ok_or(WebError::NoRoot)?.into(),
+    };
+    let nusa = load_interpreter(&window)?;
+    let (mount_fn, apply, start) = (
+        method(&nusa, "mount")?,
+        method(&nusa, "apply")?,
+        method(&nusa, "start")?,
+    );
+
+    diag::set_sink(console_sink);
+    doc.set_title(&config.title);
+    let style = if config.css.is_empty() {
+        None
+    } else {
+        let style = doc.create_element("style").ok();
+        if let (Some(s), Some(head)) = (&style, doc.head()) {
+            s.set_text_content(Some(&config.css));
+            let _ = head.append_child(s);
+        }
+        style
+    };
 
     storage::set_backend(LocalStorage(window.local_storage().ok().flatten()));
     WAKE_FN.with(|f| *f.borrow_mut() = Some(Closure::new(on_wake)));
     task::set_notifier(schedule_wake);
 
-    Function::new_no_args(wire::INTERPRETER_JS)
-        .call0(&JsValue::NULL)
-        .expect("gagal memuat interpreter");
-    let nusa = Reflect::get(&window, &"nusa".into()).unwrap();
-    let method = |name: &str| -> Function {
-        Reflect::get(&nusa, &name.into())
-            .unwrap()
-            .dyn_into()
-            .unwrap()
-    };
-
-    let root: web_sys::Element = match doc.get_element_by_id("app") {
-        Some(e) => e,
-        None => doc.body().unwrap().into(),
-    };
-    method("mount").call1(&nusa, &root).unwrap();
+    mount_fn
+        .call1(&nusa, &root)
+        .map_err(|e| WebError::Interpreter(js_err(e)))?;
 
     let runtime = Runtime::with_setup(setup);
     let app = Rc::new(App {
         runtime: RefCell::new(runtime),
-        apply: method("apply"),
+        apply,
         nusa: nusa.clone(),
+        send: RefCell::new(None),
+        intervals: RefCell::new(Vec::new()),
+        style,
+        disposed: Cell::new(false),
     });
     APP.with(|a| *a.borrow_mut() = Some(app.clone()));
 
-    let a = app.clone();
+    let weak = Rc::downgrade(&app);
     let send = Closure::<dyn Fn(String)>::new(move |msg: String| {
-        if let Some((id, ev)) = wire::decode_event(&msg) {
-            a.with_runtime(|rt| rt.dispatch(id, ev));
+        let Some(a) = weak.upgrade() else { return };
+        match wire::decode_event(&msg) {
+            Some((id, ev)) => a.with_runtime(|rt| rt.dispatch(id, ev)),
+            None => diag::warn("pesan event tidak valid diabaikan"),
         }
     });
-    Reflect::set(&nusa, &"send".into(), send.as_ref()).unwrap();
-    send.forget();
+    if let Err(e) = Reflect::set(&nusa, &"send".into(), send.as_ref()) {
+        dispose_app(&app);
+        return Err(WebError::Interpreter(js_err(e)));
+    }
+    *app.send.borrow_mut() = Some(send);
 
-    let a = app.clone();
-    timer::set_scheduler(move |t| schedule_interval(&a, t));
+    let weak = Rc::downgrade(&app);
+    timer::set_scheduler(move |t| {
+        if let Some(a) = weak.upgrade() {
+            schedule_interval(&a, t)
+        }
+    });
 
     app.with_runtime(|rt| rt.mount());
-    method("start").call0(&nusa).unwrap();
+    if let Err(e) = start.call0(&nusa) {
+        dispose_app(&app);
+        return Err(WebError::Interpreter(js_err(e)));
+    }
     schedule_wake();
+    Ok(AppHandle { app })
+}
+
+/// Jalankan aplikasi di browser selama halaman terbuka. Kegagalan dilaporkan
+/// ke `console.error` (tidak panic). Gunakan [`mount`] bila butuh pegangan
+/// untuk [`AppHandle::dispose`].
+pub fn launch<R>(config: Config, setup: impl FnOnce() -> R)
+where
+    R: FnMut() -> Node + 'static,
+{
+    if let Err(e) = mount(config, setup) {
+        console_sink(
+            diag::Level::Error,
+            &format!("gagal menjalankan aplikasi: {e}"),
+        );
+    }
 }

@@ -69,7 +69,14 @@
     );
   }
 
+  const cleanup = []; // pendengar global yang dilepas oleh dispose()
+  function listen(target, type, fn) {
+    target.addEventListener(type, fn);
+    cleanup.push(() => target.removeEventListener(type, fn));
+  }
+
   const nusa = {
+    version: 1, // harus sama dengan wire::PROTOCOL_VERSION
     send: function () {},
     // Cerminkan route ke URL/riwayat browser. Dimatikan di webview native:
     // halaman dimuat dari HTML langsung dan WebKitGTK bisa macet pada pushState.
@@ -78,10 +85,10 @@
     // Dipanggil setelah `send` terpasang.
     start() {
       const fromUrl = () => go(location.hash.slice(1) || "/", true);
-      window.addEventListener("hashchange", fromUrl);
-      window.addEventListener("popstate", fromUrl);
+      listen(window, "hashchange", fromUrl);
+      listen(window, "popstate", fromUrl);
       // Tangani klik tautan internal sendiri agar bekerja sama di semua webview.
-      document.addEventListener("click", (e) => {
+      listen(document, "click", (e) => {
         const a = e.target.closest && e.target.closest('a[href^="#/"]');
         if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
         e.preventDefault();
@@ -89,43 +96,69 @@
       });
       if (current !== "/") emit(0, "route", current, false, "");
     },
+    // Lepas semua pendengar dan node, lalu hapus `window.nusa` agar aplikasi
+    // bisa dipasang ulang.
+    dispose() {
+      while (cleanup.length) cleanup.pop()();
+      for (const [id, h] of handlers) {
+        const el = nodes.get(id);
+        if (el) for (const k in h) el.removeEventListener(k, h[k]);
+      }
+      const root = nodes.get(0);
+      if (root) for (const c of Array.from(root.childNodes)) if (ids.has(c)) c.remove();
+      handlers.clear();
+      nodes.clear();
+      nusa.send = function () {};
+      if (window.nusa === nusa) delete window.nusa;
+    },
+    // Mengembalikan jumlah patch yang gagal (0 = sukses). Patch yang gagal
+    // dilewati agar satu kesalahan tidak menghentikan seluruh batch.
     apply(patches) {
+      let failed = 0;
       for (const p of patches) {
-        const [op, id, a, b] = p;
-        switch (op) {
-          case "el": { const e = document.createElement(/^script$/i.test(a) ? "nusa-blocked" : a); nodes.set(id, e); ids.set(e, id); break; }
-          case "tx": { const t = document.createTextNode(a); nodes.set(id, t); ids.set(t, id); break; }
-          case "at": setAttr(nodes.get(id), a, b); break;
-          case "ra": removeAttr(nodes.get(id), a); break;
-          case "st": nodes.get(id).nodeValue = a; break;
-          case "ap": nodes.get(id).appendChild(nodes.get(a)); break;
-          case "rp": { const old = nodes.get(id); old.replaceWith(nodes.get(a)); forget(old); break; }
-          case "rm": { const n = nodes.get(id); n.remove(); forget(n); break; }
-          case "nav": if (current !== a) { current = a; setUrl(a); } break;
-          case "ev": evaluate(id, a); break;
-          case "on": {
-            const el = nodes.get(id);
-            const fn = (ev) => {
-              if (a === "submit") ev.preventDefault();
-              const t = ev.currentTarget;
-              const value = t.value !== undefined && t.value !== null ? String(t.value) : "";
-              emit(id, a, value, t.checked, ev.key);
-            };
-            let h = handlers.get(id);
-            if (!h) { h = {}; handlers.set(id, h); }
-            if (h[a]) el.removeEventListener(a, h[a]);
-            h[a] = fn;
-            el.addEventListener(a, fn);
-            break;
-          }
-          case "off": {
-            const h = handlers.get(id);
-            if (h && h[a]) { nodes.get(id).removeEventListener(a, h[a]); delete h[a]; }
-            break;
-          }
+        try { op1(p); } catch (e) {
+          failed++;
+          console.error("[nusa] patch gagal:", JSON.stringify(p), e);
         }
       }
+      return failed;
     },
   };
+  function op1(p) {
+    const [op, id, a, b] = p;
+    switch (op) {
+      case "el": { const e = document.createElement(/^script$/i.test(a) ? "nusa-blocked" : a); nodes.set(id, e); ids.set(e, id); break; }
+      case "tx": { const t = document.createTextNode(a); nodes.set(id, t); ids.set(t, id); break; }
+      case "at": setAttr(nodes.get(id), a, b); break;
+      case "ra": removeAttr(nodes.get(id), a); break;
+      case "st": nodes.get(id).nodeValue = a; break;
+      case "ap": nodes.get(id).appendChild(nodes.get(a)); break;
+      case "rp": { const old = nodes.get(id); old.replaceWith(nodes.get(a)); forget(old); break; }
+      case "rm": { const n = nodes.get(id); n.remove(); forget(n); break; }
+      case "nav": if (current !== a) { current = a; setUrl(a); } break;
+      case "ev": evaluate(id, a); break;
+      case "on": {
+        const el = nodes.get(id);
+        const fn = (ev) => {
+          if (a === "submit") ev.preventDefault();
+          const t = ev.currentTarget;
+          const value = t.value !== undefined && t.value !== null ? String(t.value) : "";
+          emit(id, a, value, t.checked, ev.key);
+        };
+        let h = handlers.get(id);
+        if (!h) { h = {}; handlers.set(id, h); }
+        if (h[a]) el.removeEventListener(a, h[a]);
+        h[a] = fn;
+        el.addEventListener(a, fn);
+        break;
+      }
+      case "off": {
+        const h = handlers.get(id);
+        if (h && h[a]) { nodes.get(id).removeEventListener(a, h[a]); delete h[a]; }
+        break;
+      }
+      default: throw new Error("op tidak dikenal: " + op);
+    }
+  }
   window.nusa = nusa;
 })();

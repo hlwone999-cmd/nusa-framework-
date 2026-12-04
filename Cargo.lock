@@ -1284,6 +1284,15 @@ name = "nusa-core"
 version = "0.1.0"
 
 [[package]]
+name = "nusa-e2e-lifecycle"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "nusa",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "nusa-macros"
 version = "0.1.0"
 dependencies = [

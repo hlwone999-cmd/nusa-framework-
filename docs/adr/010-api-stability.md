@@ -8,3 +8,10 @@ Status: **Accepted**
   panduan migrasi. Setelah 1.0 mengikuti SemVer.
 * Protokol wire Rust ↔ JS diberi nomor versi (`wire::PROTOCOL_VERSION`); renderer
   menolak interpreter dengan versi berbeda.
+
+## Implementasi (P0)
+
+* `wire::PROTOCOL_VERSION = 1` dan `nusa.version` di interpreter; renderer web menolak
+  interpreter dengan versi lain (`WebError::Interpreter`).
+* `nusa.apply` tidak lagi berhenti pada patch pertama yang gagal: patch itu dilewati,
+  dicatat di `console.error`, dan jumlah kegagalannya dikembalikan ke Rust (`diag::error`).
