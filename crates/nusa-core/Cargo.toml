@@ -1,0 +1,8 @@
+[package]
+name = "nusa-core"
+description = "Inti framework Nusa: sinyal reaktif, virtual node, diffing, dan SSR"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

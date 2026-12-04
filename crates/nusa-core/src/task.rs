@@ -1,0 +1,341 @@
+//! Executor async kecil yang berjalan di thread UI (ADR-004).
+//!
+//! Task boleh memegang `Signal` (tidak perlu `Send`). Renderer platform
+//! memasang "notifier" yang membangunkan thread UI, lalu memanggil
+//! [`run_ready`] dan merender ulang bila ada state yang berubah.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::future::Future;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::pin::Pin;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Wake, Waker};
+
+type Task = Pin<Box<dyn Future<Output = ()>>>;
+type Notify = Arc<dyn Fn() + Send + Sync>;
+
+/// Status sebuah task.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskStatus {
+    /// Belum selesai.
+    Pending,
+    /// Future selesai normal.
+    Completed,
+    /// Dibatalkan lewat [`TaskHandle::abort`] atau [`shutdown`].
+    Aborted,
+    /// Future panic saat dipoll; task dibuang.
+    Panicked,
+}
+
+#[derive(Default)]
+struct ReadyQueue {
+    order: Vec<u64>,
+    queued: HashSet<u64>,
+}
+
+#[derive(Default)]
+struct Shared {
+    ready: Mutex<ReadyQueue>,
+    notify: Mutex<Option<Notify>>,
+}
+
+impl Shared {
+    fn wake(&self, id: u64) {
+        {
+            let mut q = self.ready.lock().unwrap_or_else(|e| e.into_inner());
+            // Deduplikasi: task yang sudah antre tidak ditambahkan lagi.
+            if !q.queued.insert(id) {
+                return;
+            }
+            q.order.push(id);
+        }
+        let n = self
+            .notify
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(n) = n {
+            n();
+        }
+    }
+
+    fn take_ready(&self) -> Vec<u64> {
+        let mut q = self.ready.lock().unwrap_or_else(|e| e.into_inner());
+        q.queued.clear();
+        std::mem::take(&mut q.order)
+    }
+}
+
+struct TaskWaker {
+    id: u64,
+    shared: Arc<Shared>,
+}
+
+impl Wake for TaskWaker {
+    fn wake(self: Arc<Self>) {
+        self.shared.wake(self.id)
+    }
+}
+
+#[derive(Default)]
+struct Executor {
+    tasks: HashMap<u64, Task>,
+    status: HashMap<u64, Rc<Cell<TaskStatus>>>,
+    next: u64,
+}
+
+thread_local! {
+    static EXEC: RefCell<Executor> = RefCell::new(Executor::default());
+    static SHARED: Arc<Shared> = Arc::new(Shared::default());
+}
+
+/// Pegangan untuk task yang di-[`spawn`]. Membuang handle **tidak**
+/// membatalkan task.
+#[derive(Clone)]
+pub struct TaskHandle {
+    id: u64,
+    status: Rc<Cell<TaskStatus>>,
+}
+
+impl fmt::Debug for TaskHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TaskHandle")
+            .field("id", &self.id)
+            .field("status", &self.status.get())
+            .finish()
+    }
+}
+
+impl TaskHandle {
+    /// Batalkan task. Future dibuang dan tidak dipoll lagi. Tidak berpengaruh
+    /// bila task sudah selesai.
+    pub fn abort(&self) {
+        if self.status.get() != TaskStatus::Pending {
+            return;
+        }
+        self.status.set(TaskStatus::Aborted);
+        // Ambil future dalam pinjaman singkat, buang di luar pinjaman:
+        // Drop milik future boleh memanggil spawn/abort lagi.
+        let fut = EXEC.with(|e| {
+            let mut e = e.borrow_mut();
+            e.status.remove(&self.id);
+            e.tasks.remove(&self.id)
+        });
+        drop(fut);
+    }
+
+    pub fn status(&self) -> TaskStatus {
+        self.status.get()
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.status.get() != TaskStatus::Pending
+    }
+}
+
+/// Jalankan future di thread UI. State yang diubah di dalamnya otomatis
+/// memicu render ulang.
+///
+/// ```no_run
+/// # use nusa_core::prelude::*;
+/// let data = Signal::new(String::new());
+/// let d = data.clone();
+/// let task = spawn(async move {
+///     // let teks = nusa::http::get("https://...").await;
+///     d.set("selesai".into());
+/// });
+/// task.abort(); // bila tidak lagi dibutuhkan
+/// ```
+pub fn spawn(fut: impl Future<Output = ()> + 'static) -> TaskHandle {
+    let status = Rc::new(Cell::new(TaskStatus::Pending));
+    let id = EXEC.with(|e| {
+        let mut e = e.borrow_mut();
+        e.next += 1;
+        let id = e.next;
+        e.tasks.insert(id, Box::pin(fut));
+        e.status.insert(id, status.clone());
+        id
+    });
+    SHARED.with(|s| s.wake(id));
+    TaskHandle { id, status }
+}
+
+/// Dipakai renderer: fungsi yang membangunkan thread UI (boleh dipanggil
+/// dari thread lain).
+pub fn set_notifier(f: impl Fn() + Send + Sync + 'static) {
+    SHARED.with(|s| *s.notify.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(f)));
+}
+
+fn panic_message(p: &(dyn std::any::Any + Send)) -> String {
+    p.downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| p.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "panic tanpa pesan".into())
+}
+
+/// Dipakai renderer: poll semua task yang siap. Mengembalikan `true` bila
+/// ada task yang dijalankan.
+pub fn run_ready() -> bool {
+    let shared = SHARED.with(|s| s.clone());
+    let mut ran = false;
+    loop {
+        let ids = shared.take_ready();
+        if ids.is_empty() {
+            return ran;
+        }
+        for id in ids {
+            let Some(mut task) = EXEC.with(|e| e.borrow_mut().tasks.remove(&id)) else {
+                continue; // sudah selesai/dibatalkan
+            };
+            let status = EXEC.with(|e| e.borrow().status.get(&id).cloned());
+            ran = true;
+            let waker = Waker::from(Arc::new(TaskWaker {
+                id,
+                shared: shared.clone(),
+            }));
+            let result = catch_unwind(AssertUnwindSafe(|| {
+                task.as_mut().poll(&mut Context::from_waker(&waker))
+            }));
+            let finish = |s: TaskStatus| {
+                if let Some(st) = &status {
+                    if st.get() == TaskStatus::Pending {
+                        st.set(s);
+                    }
+                }
+                EXEC.with(|e| e.borrow_mut().status.remove(&id));
+            };
+            match result {
+                Ok(Poll::Pending) => {
+                    let aborted = status
+                        .as_ref()
+                        .is_some_and(|s| s.get() == TaskStatus::Aborted);
+                    if aborted {
+                        drop(task); // abort() dipanggil dari dalam task ini
+                    } else {
+                        EXEC.with(|e| e.borrow_mut().tasks.insert(id, task));
+                    }
+                }
+                Ok(Poll::Ready(())) => {
+                    finish(TaskStatus::Completed);
+                    drop(task);
+                }
+                Err(p) => {
+                    finish(TaskStatus::Panicked);
+                    crate::diag::error(format!("task #{id} panic: {}", panic_message(&*p)));
+                    drop(task);
+                }
+            }
+        }
+    }
+}
+
+/// Jumlah task yang belum selesai.
+pub fn pending_count() -> usize {
+    EXEC.with(|e| e.borrow().tasks.len())
+}
+
+/// Batalkan semua task dan timer di thread ini. Dipanggil renderer saat
+/// aplikasi ditutup/di-dispose.
+pub fn shutdown() {
+    let (tasks, statuses) = EXEC.with(|e| {
+        let mut e = e.borrow_mut();
+        (std::mem::take(&mut e.tasks), std::mem::take(&mut e.status))
+    });
+    for s in statuses.values() {
+        if s.get() == TaskStatus::Pending {
+            s.set(TaskStatus::Aborted);
+        }
+    }
+    SHARED.with(|s| s.take_ready());
+    drop(tasks);
+    crate::timer::cancel_all();
+}
+
+/// Kanal satu kali: dipakai untuk menyerahkan hasil dari thread lain
+/// (mis. permintaan HTTP) ke task async.
+pub fn oneshot<T>() -> (Sender<T>, Receiver<T>) {
+    let s = Arc::new(Mutex::new(Slot {
+        value: None,
+        waker: None,
+        closed: false,
+    }));
+    (Sender(Some(s.clone())), Receiver(s))
+}
+
+struct Slot<T> {
+    value: Option<T>,
+    waker: Option<Waker>,
+    closed: bool,
+}
+
+/// Sisi pengirim [`oneshot`]. Bila di-drop tanpa mengirim, penerima
+/// mendapat `Err(Canceled)`.
+pub struct Sender<T>(Option<Arc<Mutex<Slot<T>>>>);
+
+/// Sisi penerima [`oneshot`].
+pub struct Receiver<T>(Arc<Mutex<Slot<T>>>);
+
+/// Pengirim di-drop tanpa mengirim nilai.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Canceled;
+
+impl fmt::Display for Canceled {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("operasi dibatalkan")
+    }
+}
+
+impl std::error::Error for Canceled {}
+
+impl<T> Sender<T> {
+    pub fn send(mut self, value: T) {
+        if let Some(slot) = self.0.take() {
+            let w = {
+                let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
+                s.value = Some(value);
+                s.waker.take()
+            };
+            if let Some(w) = w {
+                w.wake();
+            }
+        }
+    }
+
+    /// `true` bila penerima sudah di-drop (hasil tidak lagi dibutuhkan).
+    pub fn is_canceled(&self) -> bool {
+        self.0.as_ref().is_none_or(|s| Arc::strong_count(s) == 1)
+    }
+}
+
+impl<T> Drop for Sender<T> {
+    fn drop(&mut self) {
+        if let Some(slot) = self.0.take() {
+            let w = {
+                let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
+                s.closed = true;
+                s.waker.take()
+            };
+            if let Some(w) = w {
+                w.wake();
+            }
+        }
+    }
+}
+
+impl<T> Future for Receiver<T> {
+    type Output = Result<T, Canceled>;
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(v) = s.value.take() {
+            Poll::Ready(Ok(v))
+        } else if s.closed {
+            Poll::Ready(Err(Canceled))
+        } else {
+            s.waker = Some(cx.waker().clone());
+            Poll::Pending
+        }
+    }
+}

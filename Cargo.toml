@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/nusa-core",
+    "crates/nusa-macros",
+    "crates/nusa-web",
+    "crates/nusa-native",
+    "crates/nusa",
+    "crates/nusa-cli",
+    "examples/counter",
+    "examples/todo",
+    "examples/showcase",
+    "tests/e2e/lifecycle",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+nusa-core = { path = "crates/nusa-core" }
+nusa-macros = { path = "crates/nusa-macros" }
+nusa-web = { path = "crates/nusa-web" }
+nusa-native = { path = "crates/nusa-native" }
+nusa = { path = "crates/nusa" }
+
+[profile.release]
+opt-level = "z"
+lto = true

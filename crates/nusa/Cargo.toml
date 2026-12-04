@@ -1,0 +1,16 @@
+[package]
+name = "nusa"
+description = "Framework UI Rust untuk web, Android, iOS, dan desktop dari satu basis kode"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nusa-core.workspace = true
+nusa-macros.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+nusa-web.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nusa-native.workspace = true

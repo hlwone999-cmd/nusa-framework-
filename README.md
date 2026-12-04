@@ -1,1 +1,379 @@
-# nusa-framework-
+# Nusa 🦀
+
+**Framework UI untuk Rust: satu basis kode untuk Web, Android, iOS, dan Desktop (Windows, macOS, Linux).**
+
+```rust
+use nusa::prelude::*;
+
+fn main() {
+    nusa::launch(Config::new("Penghitung"), || {
+        let count = Signal::new(0);            // setup: dijalankan sekali
+        move || {                              // render: dijalankan tiap state berubah
+            let c = count.clone();
+            view! {
+                <div>
+                    <h1>"Nilai: " {count.get()}</h1>
+                    <button on:click={move || c.update(|n| *n += 1)}>"+1"</button>
+                </div>
+            }
+        }
+    });
+}
+```
+
+| Perintah | Hasil |
+|---|---|
+| `cargo run` / `nusa run` | Aplikasi desktop native |
+| `nusa build web` | Situs web (WebAssembly) di folder `dist/` |
+| `nusa dev` / `nusa dev web` | Build ulang otomatis saat kode disimpan |
+| Build Android/iOS (lihat [Mobile](#mobile)) | Aplikasi `.apk` / `.ipa` |
+
+| Web (WASM di Chromium) | Desktop (Linux, GTK + WebKit) |
+|---|---|
+| ![web](docs/showcase-web.png) | ![desktop](docs/showcase-desktop.png) |
+
+## Fitur
+
+* **`view!`**: sintaks mirip JSX, dicek saat kompilasi dengan pesan error yang menunjuk lokasi.
+* **State reaktif** (`Signal`) dengan diff otomatis; hanya bagian yang berubah yang dikirim ke layar.
+* **`memo`**: lewati render dan diff bagian yang tidak berubah (10.000 baris: ±18,5 ms → ±4,8 ms per pembaruan).
+* **Router** dengan parameter (`/user/:id`), wildcard, 404, tombol *back*, dan URL langsung.
+* **Async**: `spawn`, `time::sleep`, dan klien `http` lintas platform.
+* **Penyimpanan permanen**: `localStorage` di web, file di desktop/mobile.
+* **API perangkat**: clipboard, notifikasi, geolokasi, getar, buka URL, plus `js::eval` untuk Web API apa pun (kamera, sensor, audio).
+* **Komponen** dengan props (`<Kartu judul="..."/>`).
+* **SSR**: render ke HTML untuk halaman statis/SEO.
+* **Live reload** (`nusa dev`) dan mode debug (`NUSA_DEBUG=1`).
+* **Aman secara bawaan**: teks/atribut selalu di-escape, atribut event mentah dan URL `javascript:` ditolak (SSR dan DOM), `open_url` hanya http/https/mailto.
+* **Lifecycle jelas**: task bisa dibatalkan (`TaskHandle::abort`), interval punya handle, aplikasi web bisa di-`dispose`.
+
+---
+
+## Arsitektur
+
+```
+             ┌──────────────── kode aplikasi Anda (Rust) ─────────────────┐
+             │ Signal → render (view!/memo) → pohon Node · task async/HTTP │
+             └──────────────────────────────┬──────────────────────────────┘
+                                            │
+                     nusa-core::Runtime (diff pohon lama vs baru, router)
+                                            │  daftar Patch minimal + perintah
+                     ┌──────────────────────┴──────────────────────┐
+                     ▼                                             ▼
+          nusa-web (wasm32)                              nusa-native (wry + tao)
+     Rust berjalan di browser,                  Rust berjalan native; UI digambar
+     patch diterapkan ke DOM,                   webview bawaan OS:
+     HTTP lewat fetch()                         • Windows  → WebView2
+                                                • macOS/iOS → WKWebView
+                                                • Linux    → WebKitGTK
+                                                • Android  → Android WebView
+                                                HTTP lewat klien Rust (ureq)
+                     └──────────── nusa.js (interpreter patch yang sama) ───┘
+```
+
+| Crate | Isi |
+|---|---|
+| `nusa-core` | Tanpa dependensi: `Signal`, virtual node, diff, memo, router, executor async, jembatan JS, storage, SSR |
+| `nusa-macros` | Macro `view!` |
+| `nusa-web` | Renderer browser (`wasm-bindgen`) |
+| `nusa-native` | Renderer desktop & mobile ([`wry`](https://github.com/tauri-apps/wry)/[`tao`](https://github.com/tauri-apps/tao), fondasi yang sama dengan Tauri) |
+| `nusa` | Crate yang Anda pakai; memilih backend otomatis berdasarkan target |
+| `nusa-cli` | Perintah `nusa` |
+
+Seluruh logika aplikasi selalu **Rust**. JavaScript hanya interpreter kecil yang menerapkan patch dan mengirim event balik.
+
+---
+
+## Mulai cepat
+
+```bash
+# Prasyarat web (sekali saja)
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130
+
+# Pasang CLI dari repo ini
+cargo install --path crates/nusa-cli
+
+# Buat proyek
+NUSA_PATH=/path/ke/nusa nusa new aplikasiku
+cd aplikasiku
+
+nusa dev                 # desktop, dijalankan ulang otomatis saat kode disimpan
+nusa dev web             # web di http://localhost:8080, dimuat ulang otomatis
+nusa build web --release # build produksi → dist/
+```
+
+Contoh di repo ini:
+
+```bash
+cargo run -p showcase                    # semua fitur: router, HTTP, storage, perangkat
+cargo run -p todo                        # aplikasi todo (API builder)
+cargo run -p counter                     # penghitung + timer
+cd examples/showcase && nusa dev web     # versi web
+cargo run --release -p nusa-core --example bench   # benchmark diff
+```
+
+Prasyarat desktop Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libxdo-dev`.
+Windows dan macOS tidak butuh apa-apa tambahan.
+
+---
+
+## Panduan
+
+### `view!`
+
+```rust
+view! {
+    <div class="kartu" class:aktif={aktif} id="utama" data-x={42}>
+        <h1>"Halo, " {nama} "!"</h1>                          // teks dalam "..." , ekspresi dalam {...}
+        <input type="text" value={teks.get()} on:input={move |v| t.set(v)} />
+        <input type="checkbox" checked={selesai} on:toggle={move |on| ...} />
+        <button on:click={move || ...} disabled={!boleh}>"Simpan"</button>
+        <form on:submit={move || ...}>...</form>               // preventDefault otomatis
+        <input on:key={move |tombol| if tombol == "Enter" { ... }} />
+        <div on:mouseenter={move |e: Event| ...}></div>         // event apa pun
+        {daftar.iter().map(|x| view! { <li key={x.id}>{&x.nama}</li> }).collect::<Vec<_>>()}
+        {tampil.then(|| view! { <p>"Muncul bila tampil"</p> })}
+        <Kartu judul="Info" jumlah={3}><p>"isi"</p></Kartu>
+    </div>
+}
+```
+
+* Atribut `bool` (`disabled={x}`) muncul hanya bila `true`; `Option` muncul bila `Some`.
+* Beberapa elemen akar menghasilkan `Vec<Node>`.
+* API builder (`div().class("x").child(...)`) tetap tersedia dan bisa dicampur.
+
+### Komponen
+
+```rust
+#[derive(Default)]
+struct Kartu { judul: String, jumlah: i32, children: Vec<Node> }
+
+impl Component for Kartu {
+    fn render(self) -> Node {
+        view! { <section class="kartu"><h3>{self.judul}</h3>{self.children}</section> }
+    }
+}
+```
+
+Fungsi biasa yang mengembalikan `Node` juga bisa dipakai sebagai komponen: `{kartu("judul")}`.
+
+### State
+
+```rust
+let nama = Signal::new(String::from("Budi"));
+nama.get();                   // baca (clone)
+nama.with(|s| s.len());       // baca tanpa clone
+nama.set("Ani".into());       // ganti → UI dirender ulang
+nama.update(|s| s.push('!')); // ubah di tempat → UI dirender ulang
+let salinan = nama.clone();   // berbagi state yang sama (untuk closure)
+```
+
+### Performa: `memo` dan `key`
+
+Setiap perubahan state menjalankan fungsi render, lalu Nusa mengirim hanya perbedaannya. Untuk daftar besar, bungkus item dengan `memo` agar item yang tidak berubah **tidak dirender dan tidak di-diff** sama sekali:
+
+```rust
+ul().children(items.iter().map(|it| {
+    let it2 = it.clone();
+    memo(it, move || view! { <li>{&it2.nama}</li> }).key(it.id)   // deps = it
+}))
+```
+
+Masukkan ke `deps` (argumen pertama, harus `Hash`) semua nilai yang dipakai di dalamnya. Beri `key` pada item daftar dinamis agar elemen dipindah, bukan dibuat ulang.
+
+Hasil `cargo run --release -p nusa-core --example bench` (10.000 baris, mengubah 1 baris; median dari 40 iterasi, protokol di [docs/benchmark.md](docs/benchmark.md)):
+
+| | Waktu per pembaruan |
+|---|---|
+| Tanpa memo | 18,5 ms |
+| Dengan memo | 4,8 ms |
+
+Angka ini mengukur sisi Rust (render + diff + serialisasi patch), bukan waktu DOM browser.
+
+### Router
+
+```rust
+let halaman = Router::new()
+    .route("/", |_| beranda())
+    .route("/user/:id", |p| profil(p.get("id")))
+    .route("/file/*", |p| file(p.get("*")))
+    .fallback(|| view! { <p>"404"</p> });
+
+view! {
+    <div>
+        <nav>{link("/", "Beranda")} {link("/user/7", "Profil")}</nav>   // kelas `aktif` otomatis
+        {halaman.view()}
+    </div>
+}
+// Dari kode: navigate("/user/7");   Path aktif: nusa::router::current()
+```
+
+Di web, route disimpan di URL (`#/user/7`), sehingga tombol *back* dan tautan langsung berfungsi. Di desktop/mobile, route dikelola di memori.
+
+### Async dan HTTP
+
+```rust
+spawn(async move {
+    loading.set(true);
+    match nusa::http::get("https://api.example.com/data").await {
+        Ok(r) if r.ok() => data.set(r.body),
+        Ok(r) => error.set(format!("HTTP {}", r.status)),
+        Err(e) => error.set(e),
+    }
+    loading.set(false);
+});
+
+nusa::time::sleep(500).await;
+nusa::http::post_json(url, r#"{"nama":"Ani"}"#).await;
+nusa::http::send(Request::new("PUT", url).header("Authorization", "Bearer ...").body("...")).await;
+```
+
+Task berjalan di thread UI, sehingga boleh memegang `Signal`. Perubahan state di dalamnya otomatis memperbarui layar. Di web, permintaan lintas domain tunduk pada aturan CORS browser.
+
+### Penyimpanan permanen
+
+```rust
+nusa::storage::set("tema", "gelap")?;      // Result<(), StorageError>
+let tema = nusa::storage::get("tema");     // Option<String>
+nusa::storage::remove("tema")?;
+```
+
+Bila penulisan gagal (disk penuh, kuota browser, izin), `set` mengembalikan error dan nilai lama tetap berlaku.
+
+Lokasi: `localStorage` (web), atau `<folder data>/<app_id>/storage.tsv` di desktop/mobile. Atur `app_id` dengan `Config::new("...").app_id("com.contoh.aplikasi")` (segmen `[A-Za-z0-9_-]` dipisah titik; divalidasi saat start), dan timpa folder data dengan `NUSA_DATA_DIR`.
+
+### API perangkat
+
+```rust
+use nusa::device;
+device::platform();                              // "web" | "windows" | "macos" | "linux" | "android" | "ios"
+device::open_url("https://rust-lang.org")?;    // hanya http, https, mailto
+device::clipboard_write("teks").await?;
+device::clipboard_read().await?;
+device::notify("Judul", "Isi").await?;
+let (lat, lon) = device::geolocation().await?;
+device::vibrate(200).await?;
+
+// Web API lain (kamera, sensor, audio, ...) lewat jembatan JS:
+let lebar = nusa::js::eval("return window.innerWidth").await?;
+let kamera = nusa::js::eval("const s = await navigator.mediaDevices.getUserMedia({video:true}); return s.id").await;
+```
+
+Pakai `nusa::js::quote(teks)` untuk menyisipkan string Rust ke kode JS dengan aman.
+
+### Timer
+
+```rust
+let jam = interval(1000, move || detik.update(|n| *n += 1));   // panggil di dalam setup
+// jam.cancel();  untuk menghentikannya
+
+let tugas = spawn(async move { /* ... */ });
+tugas.abort();   // batalkan; tugas.status() → Pending/Completed/Aborted/Panicked
+```
+
+Saat jendela ditutup (desktop) atau `AppHandle::dispose()` dipanggil (web), semua task dan interval dibatalkan.
+
+### Server-side rendering
+
+```rust
+let html = nusa::ssr::render_page("Beranda", CSS, &halaman());
+let ketat = nusa::ssr::try_render_to_string(&halaman())?;   // error pada atribut/tag yang ditolak
+```
+
+`render_to_string` membuang tag/atribut berbahaya (dengan peringatan); `try_render_to_string` menolaknya. Hanya HTML statis (tanpa hydration).
+
+### Web: memasang dan melepas aplikasi
+
+```rust
+let app = nusa::backend::mount(config, setup)?;   // Result<AppHandle, WebError>
+app.dispose();                                     // lepas DOM, listener, task, interval
+```
+
+### Debug
+
+`NUSA_DEBUG=1 cargo run` mencetak setiap event dari webview, menampilkan error JavaScript di terminal, dan menyimpan halaman yang dihasilkan ke folder temp. Di build debug, devtools webview juga aktif (klik kanan → Inspect).
+
+---
+
+## Mobile
+
+`nusa-native` memakai `tao` + `wry`, yang mendukung Android dan iOS. Toolchain mobile
+paling mudah disiapkan dengan [`cargo-mobile2`](https://github.com/tauri-apps/cargo-mobile2):
+
+```bash
+cargo install --git https://github.com/tauri-apps/cargo-mobile2
+cargo mobile init        # pilih template "wry"
+```
+
+Tambahkan `tao` dan `wry` (versi sama dengan `nusa-native`) sebagai dependensi langsung, karena macro binding Android mereka merujuk crate tersebut. Lalu ganti isi fungsi aplikasi di `src/lib.rs` hasil template dengan pemanggilan Nusa.
+
+> ⚠️ Langkah mobile di bawah mengikuti dokumentasi wry/tao, tetapi **belum diuji** sampai jadi APK/IPA.
+
+```rust
+use nusa::prelude::*;
+
+#[cfg(target_os = "android")]
+fn init() {
+    // nama paket & library disesuaikan dengan proyek Anda
+    tao::android_binding!(com_contoh, aplikasiku, WryActivity, wry::android_setup, _start_app);
+    wry::android_binding!(com_contoh, aplikasiku);
+}
+
+pub fn start_app() {
+    // Di Android, app_id harus sama dengan nama paket (dipakai untuk folder data).
+    nusa::launch(Config::new("Aplikasiku").app_id("com.contoh.aplikasiku"), || { /* ... */ });
+}
+```
+
+```bash
+cargo android run      # butuh Android SDK + NDK
+cargo apple open       # butuh macOS + Xcode
+```
+
+---
+
+## Status pengujian
+
+| Area | Status |
+|---|---|
+| Inti | ✅ 63 tes di workspace: isolasi runtime, aturan pinjam, key ganda, reuse NodeId, urutan patch, ribuan operasi daftar acak (ber-key dan bersarang) dicek terhadap DOM tiruan, task/timer, kebijakan keamanan, SSR |
+| `view!` | ✅ 4 tes + pesan error kompilasi diperiksa |
+| Web (WASM) | ✅ E2E Chromium (`tests/e2e/web.mjs`): storage setelah reload, router + back + URL langsung + 404, HTTP async, mount → dispose → mount ulang |
+| Desktop Linux | ✅ Dijalankan: storage, router, HTTP, jembatan JS; tutup jendela → proses keluar bersih (`tests/e2e/desktop-close.py`) |
+| CLI | ✅ Tes validasi nama/port, confinement path `serve` (termasuk symlink), `nusa dev` menghentikan aplikasi anak saat SIGTERM |
+| Windows | ✅ Lolos `cargo check` penuh, termasuk HTTPS (belum dijalankan) |
+| Android | ⚠️ Experimental. Lolos `cargo check` tanpa fitur HTTP; belum ada bukti build → install → runtime |
+| macOS / iOS | ⚠️ Experimental. Butuh SDK Apple; belum diverifikasi |
+| Notifikasi, geolokasi, getar | ⚠️ Dibuat di atas Web API standar; belum diuji otomatis |
+
+## Keterbatasan
+
+* Render tetap dimulai dari fungsi render akar. `memo` membuatnya cepat untuk daftar besar, tetapi belum ada reaktivitas granular per-sinyal seperti SolidJS.
+* Belum ada patch `InsertBefore`: menyisipkan di depan/tengah daftar besar lebih lambat dari menambah di belakang.
+* Di desktop/mobile, route tidak tersimpan di URL, dan tombol *back* fisik Android belum terhubung ke router.
+* `open_url` belum didukung di mobile.
+* Live reload memuat ulang aplikasi, sehingga state di memori hilang (state di `storage` tetap ada).
+* `Signal` hanya untuk thread UI (`!Send`). Kerja berat di thread lain dikirim balik lewat `task::oneshot`.
+
+Daftar lengkap: [docs/known-issues.md](docs/known-issues.md). Status stabilitas tiap API: [docs/api-status.md](docs/api-status.md). Perubahan: [CHANGELOG.md](CHANGELOG.md) dan [panduan migrasi](docs/migration.md). Keputusan desain: [docs/adr](docs/adr/README.md).
+
+## Struktur repo
+
+```
+crates/
+  nusa-core/     inti tanpa dependensi (+ src/js/nusa.js, examples/bench.rs)
+  nusa-macros/   macro view!
+  nusa-web/      renderer browser
+  nusa-native/   renderer desktop & mobile
+  nusa/          crate facade (+ tests/view.rs)
+  nusa-cli/      CLI `nusa`
+examples/
+  showcase/      router, HTTP, storage, API perangkat, view!
+  todo/          aplikasi todo (API builder)
+  counter/       penghitung + timer
+tests/e2e/       uji browser (web.mjs), uji tutup jendela (desktop-close.py), fixture lifecycle
+docs/            ADR, benchmark, audit baseline, status API, migrasi, masalah diketahui
+```
+
+Lisensi: MIT OR Apache-2.0
