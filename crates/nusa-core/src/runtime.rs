@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 
 use crate::node::{Event, Handler, Node};
-use crate::signal::take_dirty;
+use crate::signal::{detached_epoch, with_scope, ScopeFlag};
 
 /// ID simpul di sisi platform. `0` adalah wadah root sekaligus alamat
 /// event sistem (route, balasan JS).
@@ -123,36 +123,73 @@ fn node_key(n: &Node) -> Option<&str> {
 }
 
 /// Mesin UI yang tidak bergantung platform.
+///
+/// Setiap runtime memiliki *scope* sendiri: sinyal yang dibuat selama setup
+/// ([`Runtime::with_setup`]), render, atau event handler-nya hanya memicu
+/// render ulang runtime ini (ADR-001).
 pub struct Runtime {
     render: Box<dyn FnMut() -> Node>,
     root: Option<Mounted>,
     handlers: HashMap<(NodeId, String), Handler>,
     next_id: NodeId,
+    scope: ScopeFlag,
+    seen_epoch: u64,
 }
 
 impl Runtime {
     /// `render` dipanggil setiap kali state berubah dan harus mengembalikan
     /// pohon UI lengkap. Gunakan [`crate::memo`] untuk bagian yang mahal.
+    ///
+    /// Sinyal yang sudah dibuat sebelum runtime ini ada tidak terikat ke
+    /// runtime mana pun; gunakan [`Runtime::with_setup`] agar terikat.
     pub fn new(render: impl FnMut() -> Node + 'static) -> Self {
         Runtime {
             render: Box::new(render),
             root: None,
             handlers: HashMap::new(),
             next_id: 1,
+            scope: Default::default(),
+            seen_epoch: detached_epoch(),
         }
+    }
+
+    /// Jalankan `setup` di dalam scope runtime baru, lalu pakai fungsi render
+    /// yang dikembalikannya. Sinyal yang dibuat di `setup` terikat ke runtime ini.
+    pub fn with_setup<R>(setup: impl FnOnce() -> R) -> Self
+    where
+        R: FnMut() -> Node + 'static,
+    {
+        let scope: ScopeFlag = Default::default();
+        let render = with_scope(&scope, setup);
+        let mut rt = Runtime::new(render);
+        rt.scope = scope;
+        rt
+    }
+
+    /// Apakah ada perubahan state sejak pemeriksaan terakhir (lalu reset).
+    fn take_dirty(&mut self) -> bool {
+        let own = self.scope.replace(false);
+        let epoch = detached_epoch();
+        let detached = epoch != self.seen_epoch;
+        self.seen_epoch = epoch;
+        own || detached
     }
 
     /// Render pertama: menghasilkan patch untuk membangun seluruh UI di root (id 0).
     pub fn mount(&mut self) -> Vec<Patch> {
-        take_dirty();
-        let mut patches = Vec::new();
-        let tree = (self.render)();
-        let mounted = self.create(tree, &mut patches);
-        patches.push(Patch::Append {
-            parent: 0,
-            child: mounted.id(),
+        self.take_dirty();
+        let scope = self.scope.clone();
+        let patches = with_scope(&scope, || {
+            let mut patches = Vec::new();
+            let tree = (self.render)();
+            let mounted = self.create(tree, &mut patches);
+            patches.push(Patch::Append {
+                parent: 0,
+                child: mounted.id(),
+            });
+            self.root = Some(mounted);
+            patches
         });
-        self.root = Some(mounted);
         self.flush(patches)
     }
 
@@ -166,7 +203,7 @@ impl Runtime {
                 _ => {}
             }
         } else if let Some(h) = self.handlers.get(&(id, event.name.clone())).cloned() {
-            h(event);
+            with_scope(&self.scope, || h(event));
         }
         self.update_if_dirty()
     }
@@ -174,7 +211,7 @@ impl Runtime {
     /// Render ulang hanya jika ada sinyal yang berubah (mis. dari timer atau
     /// task async), dan kirim perintah yang tertunda.
     pub fn update_if_dirty(&mut self) -> Vec<Patch> {
-        if take_dirty() {
+        if self.take_dirty() {
             self.rerender()
         } else {
             self.flush(Vec::new())
@@ -183,21 +220,26 @@ impl Runtime {
 
     /// Paksa render ulang dan diff.
     pub fn rerender(&mut self) -> Vec<Patch> {
-        let mut patches = Vec::new();
-        let tree = (self.render)();
-        let root = match self.root.take() {
-            Some(old) => self.diff(old, tree, &mut patches),
-            None => {
-                let m = self.create(tree, &mut patches);
-                patches.push(Patch::Append {
-                    parent: 0,
-                    child: m.id(),
-                });
-                m
-            }
-        };
-        self.root = Some(root);
-        take_dirty();
+        let scope = self.scope.clone();
+        let patches = with_scope(&scope, || {
+            let mut patches = Vec::new();
+            let tree = (self.render)();
+            let root = match self.root.take() {
+                Some(old) => self.diff(old, tree, &mut patches),
+                None => {
+                    let m = self.create(tree, &mut patches);
+                    patches.push(Patch::Append {
+                        parent: 0,
+                        child: m.id(),
+                    });
+                    m
+                }
+            };
+            self.root = Some(root);
+            patches
+        });
+        // Perubahan sinyal selama render sudah tercermin di pohon ini.
+        self.take_dirty();
         self.flush(patches)
     }
 

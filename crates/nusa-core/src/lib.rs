@@ -27,7 +27,7 @@ pub use node::{
     el, memo, tags, text, AttrValue, Component, Element, Event, Handler, IntoChildren, Memo, Node,
 };
 pub use runtime::{NodeId, Patch, Runtime};
-pub use signal::{interval, mark_dirty, take_intervals, Signal};
+pub use signal::{interval, mark_dirty, take_intervals, Signal, SignalBusy};
 pub use task::spawn;
 
 /// Pengaturan aplikasi yang dipakai semua platform.

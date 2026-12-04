@@ -229,9 +229,9 @@ where
         let _ = wake_proxy.lock().unwrap().send_event(UserEvent::Wake);
     });
 
-    let render = setup();
+    let runtime = Runtime::with_setup(setup);
     let timers = take_intervals();
-    let runtime = Rc::new(RefCell::new(Runtime::new(render)));
+    let runtime = Rc::new(RefCell::new(runtime));
     let initial = wire::patches_to_json(&runtime.borrow_mut().mount());
 
     let window = WindowBuilder::new()
