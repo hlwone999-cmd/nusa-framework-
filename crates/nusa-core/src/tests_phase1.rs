@@ -416,6 +416,37 @@ fn tasks_spawned_by_handlers_belong_to_the_component() {
 }
 
 #[test]
+fn tasks_spawned_inside_tasks_inherit_the_component_owner() {
+    let show = Signal::new(true);
+    let inner: Rc<RefCell<Option<crate::TaskHandle>>> = Rc::default();
+    let outer: Rc<RefCell<Option<crate::TaskHandle>>> = Rc::default();
+    let (s, i, o) = (show.clone(), inner.clone(), outer.clone());
+    let mut rt = Runtime::new(move || {
+        if !s.get() {
+            return text("");
+        }
+        let (i, o) = (i.clone(), o.clone());
+        component((), move |_| {
+            let i = i.clone();
+            *o.borrow_mut() = Some(spawn(async move {
+                *i.borrow_mut() = Some(spawn(std::future::pending::<()>()));
+                std::future::pending::<()>().await;
+            }));
+            || div().into()
+        })
+        .into()
+    });
+    rt.mount();
+    task::run_ready();
+    let status = |h: &Rc<RefCell<Option<crate::TaskHandle>>>| h.borrow().as_ref().unwrap().status();
+    assert_eq!(status(&inner), TaskStatus::Pending);
+    show.set(false);
+    rt.update_if_dirty();
+    assert_eq!(status(&outer), TaskStatus::Aborted);
+    assert_eq!(status(&inner), TaskStatus::Aborted, "task anak ikut batal");
+}
+
+#[test]
 fn keyed_components_keep_instances_when_reordered() {
     let items = Signal::new(vec![1u32, 2, 3]);
     let setups = Rc::new(Cell::new(0));

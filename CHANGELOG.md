@@ -4,7 +4,49 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/).
 Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 [docs/migration.md](docs/migration.md).
 
-## [Unreleased] — fase P0 menuju 1.0
+## [Unreleased] — Fase 1: core engine
+
+### Ditambahkan
+* Grafik reaktif granular (ADR-011): `computed` / `Computed`, `effect` / `EffectHandle`,
+  `batch`, `untrack`, `Signal::with_untracked`, `Signal::get_untracked`,
+  `Signal::subscriber_count`.
+* Komponen stateful: `component(props, setup) -> ComponentNode` dan
+  `Node::Component`. Setup dijalankan sekali per instance; hanya komponen yang sinyalnya
+  berubah yang dirender ulang. Props berupa `Signal<P>` (`P: PartialEq + Clone`).
+* Lifecycle: `on_mount`, `on_cleanup`, `on_unmount`. Owner scope per runtime/komponen/
+  effect dengan urutan dispose yang terdefinisi (LIFO untuk cleanup).
+* `Runtime::dispose`, `is_disposed`, `after_apply`, `has_pending_work`,
+  `render_count`, `route`.
+* `Patch::InsertBefore` dan op wire `"ib"` (ADR-012).
+* `examples/patchcount.rs` (hitungan patch deterministik) dan skenario benchmark
+  komponen-per-baris serta fan-out 1/100/1.000 subscriber.
+* 28 regression test baru di `crates/nusa-core/src/tests_phase1.rs`; E2E web menguji
+  daftar komponen ber-key.
+
+### Diubah
+* **[breaking]** Render hanya diulang bila sinyal yang **dibaca** oleh render berubah.
+  Sebelumnya perubahan sinyal mana pun merender ulang seluruh aplikasi. `mark_dirty()`
+  tetap memaksa render ulang semua runtime.
+* **[breaking]** `navigate()` yang dipanggil di dalam runtime (handler, render, task,
+  interval milik runtime) hanya mengubah route runtime itu. Di luar runtime tetap
+  disiarkan ke semua runtime.
+* **[breaking]** Task dan interval yang dibuat di dalam runtime/komponen dibatalkan saat
+  komponennya di-unmount atau runtime di-dispose/di-drop.
+* **[breaking]** Protokol patch v2: `wire::PROTOCOL_VERSION = 2`, `nusa.version = 2`.
+  Renderer web menolak interpreter v1.
+* **[breaking]** Enum publik `Node` dan `Patch` mendapat variant baru (`Component`,
+  `InsertBefore`); `match` exhaustive perlu arm tambahan.
+* Keyed diff memakai awalan/akhiran + LIS: prepend 1 ke 10.000 baris turun dari 10.007
+  menjadi 7 patch, tukar 2 baris dari 9.990 menjadi 2.
+* Antrean perintah JS (`js::eval`, `Navigate`) dan sinyal route kini per runtime.
+* Model *scope + epoch* P0 diganti grafik reaktif; sinyal "detached" tidak lagi memicu
+  render semua runtime.
+* Desktop: halaman mengirim event sistem `ready`; `on_mount` pertama menunggunya.
+  Penutupan jendela memanggil `Runtime::dispose` sebelum `task::shutdown`.
+* Web: `AppHandle::dispose` memanggil `Runtime::dispose` lebih dulu; jadwal bangun hanya
+  dibuat bila masih ada pekerjaan tertunda.
+
+## Fase P0 menuju 1.0
 
 ### Ditambahkan
 * `Runtime::with_setup`: sinyal yang dibuat di dalam scope runtime terikat ke runtime itu;

@@ -15,3 +15,6 @@ Status: **Accepted**
   interpreter dengan versi lain (`WebError::Interpreter`).
 * `nusa.apply` tidak lagi berhenti pada patch pertama yang gagal: patch itu dilewati,
   dicatat di `console.error`, dan jumlah kegagalannya dikembalikan ke Rust (`diag::error`).
+
+## Fase 1
+* `PROTOCOL_VERSION` = 2: op `"ib"` (`Patch::InsertBefore`) ditambahkan (ADR-012).

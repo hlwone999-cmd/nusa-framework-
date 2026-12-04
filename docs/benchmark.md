@@ -16,8 +16,53 @@ cargo run --release -p nusa-core --example bench
 * Target performa numerik dan regression budget **belum** ditetapkan (menunggu
   baseline di mesin CI yang stabil).
 
-Skenario "reactive update 1/100/1.000 subscriber" dari handoff belum bisa diukur
-karena dependency tracking per-sinyal belum ada (ADR-001, P1).
+Skenario Fase 1:
+* `ubah 1 dari 10.000 (komponen/baris)`: setiap baris adalah komponen dengan sinyalnya
+  sendiri; benchmark memeriksa bahwa tepat satu patch dihasilkan.
+* `sinyal → N subscriber (1.000 komp.)`: 1.000 komponen, N di antaranya membaca satu
+  sinyal yang sama (skenario "reactive update" dari handoff); diperiksa N patch.
+
+Jumlah patch per skenario daftar (deterministik, bebas noise):
+
+```bash
+cargo run --release -p nusa-core --example patchcount
+```
+
+## Fase 1 (2026-12-04)
+
+A/B berselang-seling melawan kode pra-Fase 1, tiga pasang run; lihat
+[audit/baseline.md](audit/baseline.md#fase-1--2026-12-04-branch-fase1core-reaktif).
+
+| Skenario | pra-Fase 1 (ms) | Fase 1 (ms) |
+|---|---|---|
+| render awal 100 baris | 0,048–0,049 | 0,051–0,071 |
+| render awal 1000 baris | 0,840–0,928 | 0,765–1,046 |
+| render awal 10000 baris | 8,283–10,506 | 7,530–10,120 |
+| ubah 1 dari 10.000 (tanpa memo) | 20,285–30,372 | 21,914–26,180 |
+| ubah 1 dari 10.000 (dengan memo) | 8,396–9,507 | 3,075–4,166 |
+| append 1 ke 10.000 | 21,894–33,149 | 17,532–27,399 |
+| prepend 1 ke 10.000 | 21,087–33,116 | 22,836–27,978 |
+| hapus 1 dari tengah 10.000 | 25,041–34,140 | 21,895–27,567 |
+| tukar 2 baris dari 10.000 | 26,028–29,272 | 26,798–29,353 |
+| balik urutan 1.000 | 1,200–1,222 | 0,996–1,935 |
+| ubah 1 dari 10.000 (komponen/baris) | — | 0,001–0,002 |
+| sinyal → 1 subscriber (1.000 komp.) | — | 0,000–0,001 |
+| sinyal → 100 subscriber (1.000 komp.) | — | 0,039–0,064 |
+| sinyal → 1000 subscriber (1.000 komp.) | — | 0,443–0,591 |
+
+Jumlah patch:
+
+| Skenario (10.000 baris kecuali disebut) | Patch pra-Fase 1 | Patch Fase 1 | Append/InsertBefore pra → Fase 1 |
+|---|---|---|---|
+| append 1 | 7 | 7 | 3 → 3 |
+| prepend 1 | 10.007 | 7 | 10.003 → 3 |
+| sisip 1 di tengah | 5.007 | 7 | 5.003 → 3 |
+| hapus 1 dari tengah | 1 | 1 | 0 → 0 |
+| tukar 2 baris | 9.990 | 2 | 9.990 → 2 |
+| balik urutan 1.000 | 1.000 | 999 | 1.000 → 999 |
+
+Waktu penerapan patch di browser tidak diukur di sini; pengurangan `Append` ke
+`InsertBefore` mengurangi operasi DOM, bukan waktu diff Rust (known issue C14).
 
 ## Pra-Fase 1 (2026-12-04)
 
@@ -58,6 +103,5 @@ Mesin: Intel(R) Xeon(R) Processor @ 2.30GHz, 4 core, VM bersama. rustc 1.97.0 (2
 * README versi 0.1 menyebut 11,6 ms → 3,2 ms untuk "ubah 1 dari 10.000". Angka itu
   berasal dari benchmark lama dengan data string dan tanpa warm-up/statistik, sehingga
   **tidak dapat dibandingkan** dengan tabel di atas. Gunakan tabel ini sebagai baseline.
-* `prepend` dan `hapus dari tengah` mahal karena protokol patch hanya punya `Append`
-  (pindah ke akhir). Elemen setelah titik perubahan semuanya dipindah. Perbaikannya
-  memerlukan patch `InsertBefore` (perubahan protokol wire, P1 — lihat known issues).
+* (Pra-Fase 1) `prepend` dan `hapus dari tengah` mahal di sisi DOM karena protokol v1
+  hanya punya `Append`. Diselesaikan di Fase 1 dengan `InsertBefore` (ADR-012).

@@ -2,8 +2,8 @@
 
 | ADR | Judul | Status |
 |---|---|---|
-| [001](001-reactivity.md) | Model reaktivitas | Proposed (bagian P0 Accepted) |
-| [002](002-component-lifecycle.md) | Lifecycle & ownership komponen | Proposed |
+| [001](001-reactivity.md) | Model reaktivitas | Superseded oleh 011 (opsi 3 dipilih) |
+| [002](002-component-lifecycle.md) | Lifecycle & ownership komponen | Superseded oleh 011 |
 | [003](003-nodeid-patch-order.md) | NodeId dan urutan patch | Accepted |
 | [004](004-task-cancel-panic.md) | Pembatalan task dan kebijakan panic | Accepted |
 | [005](005-renderer-contract.md) | Kontrak renderer | Proposed |
@@ -12,5 +12,7 @@
 | [008](008-capabilities.md) | Capability API dan izin | Proposed (bagian P0 Accepted) |
 | [009](009-storage.md) | Konsistensi storage | Accepted |
 | [010](010-api-stability.md) | Stabilitas API publik | Accepted |
+| [011](011-fine-grained-reactivity.md) | Reaktivitas granular hibrida, owner, lifecycle | Accepted (Fase 1) |
+| [012](012-insert-before-protocol-v2.md) | `Patch::InsertBefore` dan protokol v2 | Accepted (Fase 1) |
 
 **Proposed** = perlu persetujuan pemilik proyek sebelum diimplementasikan.
