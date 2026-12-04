@@ -23,10 +23,17 @@ pre { background: #f2eee8; padding: 10px; border-radius: 8px; white-space: pre-w
 ";
 
 fn main() {
-    let config = Config::new("Nusa Showcase").app_id("dev.nusa.showcase").size(600.0, 720.0).css(CSS);
+    let config = Config::new("Nusa Showcase")
+        .app_id("dev.nusa.showcase")
+        .size(600.0, 720.0)
+        .css(CSS);
     nusa::launch(config, || {
         // State yang tersimpan permanen: dibaca saat aplikasi mulai.
-        let klik = Signal::new(storage::get("klik").and_then(|v| v.parse().ok()).unwrap_or(0i32));
+        let klik = Signal::new(
+            storage::get("klik")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0i32),
+        );
         let url = Signal::new(String::from("https://api.github.com/zen"));
         let respons = Signal::new(String::new());
         let memuat = Signal::new(false);
@@ -101,7 +108,11 @@ fn data(url: &Signal<String>, respons: &Signal<String>, memuat: &Signal<bool>) -
         spawn(async move {
             time::sleep(300).await; // tunjukkan indikator memuat
             let teks = match http::get(&url.get()).await {
-                Ok(r) => format!("HTTP {}\n{}", r.status, r.body.chars().take(400).collect::<String>()),
+                Ok(r) => format!(
+                    "HTTP {}\n{}",
+                    r.status,
+                    r.body.chars().take(400).collect::<String>()
+                ),
                 Err(e) => format!("Gagal: {e}"),
             };
             respons.set(teks);
@@ -127,7 +138,8 @@ fn perangkat(info: &Signal<String>) -> Node {
     let ukuran = move || {
         let i = i1.clone();
         spawn(async move {
-            let r = js::eval("return [window.innerWidth, window.innerHeight, navigator.language]").await;
+            let r = js::eval("return [window.innerWidth, window.innerHeight, navigator.language]")
+                .await;
             i.set(match r {
                 Ok(v) => format!("Layar & bahasa (via jembatan JS): {v}"),
                 Err(e) => format!("Error: {e}"),

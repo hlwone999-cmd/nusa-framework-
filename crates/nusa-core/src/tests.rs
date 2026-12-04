@@ -10,7 +10,11 @@ fn counter_app() -> (Signal<i32>, Runtime) {
         div()
             .class("counter")
             .child(h1().child(format!("Nilai: {}", c.get())))
-            .child(button().on_click(move || c2.update(|n| *n += 1)).child("+1"))
+            .child(
+                button()
+                    .on_click(move || c2.update(|n| *n += 1))
+                    .child("+1"),
+            )
             .into()
     });
     (count, rt)
@@ -20,25 +24,60 @@ fn counter_app() -> (Signal<i32>, Runtime) {
 fn mount_builds_tree() {
     let (_, mut rt) = counter_app();
     let p = rt.mount();
-    assert_eq!(p[0], CreateElement { id: 1, tag: "div".into() });
-    assert!(p.contains(&Listen { id: 4, event: "click".into() }));
-    assert_eq!(p.last(), Some(&Append { parent: 0, child: 1 }));
+    assert_eq!(
+        p[0],
+        CreateElement {
+            id: 1,
+            tag: "div".into()
+        }
+    );
+    assert!(p.contains(&Listen {
+        id: 4,
+        event: "click".into()
+    }));
+    assert_eq!(
+        p.last(),
+        Some(&Append {
+            parent: 0,
+            child: 1
+        })
+    );
 }
 
 #[test]
 fn click_produces_minimal_patch() {
     let (count, mut rt) = counter_app();
     rt.mount();
-    let p = rt.dispatch(4, Event { name: "click".into(), ..Default::default() });
+    let p = rt.dispatch(
+        4,
+        Event {
+            name: "click".into(),
+            ..Default::default()
+        },
+    );
     assert_eq!(count.get(), 1);
-    assert_eq!(p, vec![SetText { id: 3, text: "Nilai: 1".into() }]);
+    assert_eq!(
+        p,
+        vec![SetText {
+            id: 3,
+            text: "Nilai: 1".into()
+        }]
+    );
 }
 
 #[test]
 fn no_change_no_patch() {
     let (_, mut rt) = counter_app();
     rt.mount();
-    assert!(rt.dispatch(99, Event { name: "click".into(), ..Default::default() }).is_empty());
+    assert!(rt
+        .dispatch(
+            99,
+            Event {
+                name: "click".into(),
+                ..Default::default()
+            }
+        )
+        .is_empty());
     assert!(rt.update_if_dirty().is_empty());
 }
 
@@ -48,7 +87,11 @@ fn attrs_and_listeners_diff() {
     let o = on.clone();
     let mut rt = Runtime::new(move || {
         let b = button().class_if("aktif", o.get());
-        if o.get() { b.on_click(|| {}).into() } else { b.into() }
+        if o.get() {
+            b.on_click(|| {}).into()
+        } else {
+            b.into()
+        }
     });
     rt.mount();
     on.set(false);
@@ -56,8 +99,14 @@ fn attrs_and_listeners_diff() {
     assert_eq!(
         p,
         vec![
-            RemoveAttr { id: 1, name: "class".into() },
-            Unlisten { id: 1, event: "click".into() }
+            RemoveAttr {
+                id: 1,
+                name: "class".into()
+            },
+            Unlisten {
+                id: 1,
+                event: "click".into()
+            }
         ]
     );
 }
@@ -67,7 +116,13 @@ fn tag_change_replaces() {
     let flag = Signal::new(true);
     let f = flag.clone();
     let mut rt = Runtime::new(move || {
-        div().child(if f.get() { p().child("a") } else { span().child("a") }).into()
+        div()
+            .child(if f.get() {
+                p().child("a")
+            } else {
+                span().child("a")
+            })
+            .into()
     });
     rt.mount();
     flag.set(false);
@@ -79,11 +134,17 @@ fn tag_change_replaces() {
 fn unkeyed_list_grow_and_shrink() {
     let items = Signal::new(vec![1, 2]);
     let i = items.clone();
-    let mut rt = Runtime::new(move || ul().children(i.get().into_iter().map(|n| li().child(n))).into());
+    let mut rt = Runtime::new(move || {
+        ul().children(i.get().into_iter().map(|n| li().child(n)))
+            .into()
+    });
     rt.mount();
     items.set(vec![1, 2, 3]);
     let p = rt.update_if_dirty();
-    assert!(p.contains(&Append { parent: 1, child: 6 }));
+    assert!(p.contains(&Append {
+        parent: 1,
+        child: 6
+    }));
     items.set(vec![1]);
     let p = rt.update_if_dirty();
     assert_eq!(p.iter().filter(|x| matches!(x, Remove { .. })).count(), 2);
@@ -94,20 +155,40 @@ fn keyed_list_reorders_without_recreating() {
     let items = Signal::new(vec!["a", "b", "c"]);
     let i = items.clone();
     let mut rt = Runtime::new(move || {
-        ul().children(i.get().into_iter().map(|s| li().key(s).child(s))).into()
+        ul().children(i.get().into_iter().map(|s| li().key(s).child(s)))
+            .into()
     });
     rt.mount(); // ul=1, li a=2 (txt 3), b=4 (5), c=6 (7)
     items.set(vec!["c", "a"]);
     let p = rt.update_if_dirty();
     assert!(!p.iter().any(|x| matches!(x, CreateElement { .. })));
     assert!(p.contains(&Remove { id: 4 }));
-    let moves: Vec<_> = p.iter().filter(|x| matches!(x, Append { .. })).cloned().collect();
-    assert_eq!(moves, vec![Append { parent: 1, child: 6 }, Append { parent: 1, child: 2 }]);
+    let moves: Vec<_> = p
+        .iter()
+        .filter(|x| matches!(x, Append { .. }))
+        .cloned()
+        .collect();
+    assert_eq!(
+        moves,
+        vec![
+            Append {
+                parent: 1,
+                child: 6
+            },
+            Append {
+                parent: 1,
+                child: 2
+            }
+        ]
+    );
 
     // Menambah di akhir tidak memindahkan yang lama.
     items.set(vec!["c", "a", "d"]);
     let p = rt.update_if_dirty();
-    let moves: Vec<_> = p.iter().filter(|x| matches!(x, Append { parent: 1, .. })).collect();
+    let moves: Vec<_> = p
+        .iter()
+        .filter(|x| matches!(x, Append { parent: 1, .. }))
+        .collect();
     assert_eq!(moves.len(), 1);
 }
 
@@ -127,13 +208,28 @@ fn ssr_escapes() {
 #[test]
 fn wire_roundtrip() {
     let json = wire::patches_to_json(&[
-        CreateElement { id: 1, tag: "div".into() },
-        SetText { id: 2, text: "a\"</script>\n".into() },
-        Append { parent: 0, child: 1 },
+        CreateElement {
+            id: 1,
+            tag: "div".into(),
+        },
+        SetText {
+            id: 2,
+            text: "a\"</script>\n".into(),
+        },
+        Append {
+            parent: 0,
+            child: 1,
+        },
     ]);
-    assert_eq!(json, "[[\"el\",1,\"div\"],[\"st\",2,\"a\\\"\\u003c/script>\\n\"],[\"ap\",0,1]]");
+    assert_eq!(
+        json,
+        "[[\"el\",1,\"div\"],[\"st\",2,\"a\\\"\\u003c/script>\\n\"],[\"ap\",0,1]]"
+    );
     let (id, e) = wire::decode_event("7\x1finput\x1f0\x1f\x1fhalo\x1fdunia").unwrap();
-    assert_eq!((id, e.name.as_str(), e.value.as_str(), e.checked), (7, "input", "halo\x1fdunia", false));
+    assert_eq!(
+        (id, e.name.as_str(), e.value.as_str(), e.checked),
+        (7, "input", "halo\x1fdunia", false)
+    );
     assert!(wire::decode_event("x").is_none());
 }
 
@@ -162,11 +258,23 @@ fn memo_skips_render_when_deps_same() {
     other.set(5);
     let p = rt.update_if_dirty();
     assert_eq!(calls.get(), 1, "memo tidak boleh dirender ulang");
-    assert_eq!(p, vec![SetText { id: 2, text: "5".into() }]);
+    assert_eq!(
+        p,
+        vec![SetText {
+            id: 2,
+            text: "5".into()
+        }]
+    );
     label.set("b".into());
     let p = rt.update_if_dirty();
     assert_eq!(calls.get(), 2);
-    assert_eq!(p, vec![SetText { id: 4, text: "b".into() }]);
+    assert_eq!(
+        p,
+        vec![SetText {
+            id: 4,
+            text: "b".into()
+        }]
+    );
 }
 
 #[test]
@@ -184,19 +292,38 @@ fn memo_keeps_handlers_and_removal_cleans_them() {
     });
     rt.mount();
     assert_eq!(rt.handler_count(), 1);
-    rt.dispatch(2, Event { name: "click".into(), ..Default::default() });
-    rt.dispatch(2, Event { name: "click".into(), ..Default::default() });
+    rt.dispatch(
+        2,
+        Event {
+            name: "click".into(),
+            ..Default::default()
+        },
+    );
+    rt.dispatch(
+        2,
+        Event {
+            name: "click".into(),
+            ..Default::default()
+        },
+    );
     assert_eq!(clicked.get(), 2, "handler tetap hidup walau memo dilewati");
     show.set(false);
     rt.update_if_dirty();
-    assert_eq!(rt.handler_count(), 0, "handler subtree yang dihapus dibersihkan");
+    assert_eq!(
+        rt.handler_count(),
+        0,
+        "handler subtree yang dihapus dibersihkan"
+    );
 }
 
 #[test]
 fn router_matches_and_navigates() {
     use crate::router::{self, match_path};
     assert_eq!(match_path("/user/:id", "/user/7").unwrap().get("id"), "7");
-    assert_eq!(match_path("/user/:id", "/user/7?tab=a").unwrap().get("id"), "7");
+    assert_eq!(
+        match_path("/user/:id", "/user/7?tab=a").unwrap().get("id"),
+        "7"
+    );
     assert!(match_path("/user/:id", "/user").is_none());
     assert!(match_path("/", "/x").is_none());
     assert_eq!(match_path("/file/*", "/file/a/b").unwrap().get("*"), "a/b");
@@ -210,14 +337,35 @@ fn router_matches_and_navigates() {
     });
     rt.mount();
     // Dari platform (klik link / tombol back)
-    let p = rt.dispatch(0, Event { name: "route".into(), value: "/u/3".into(), ..Default::default() });
-    assert_eq!(p, vec![SetText { id: 1, text: "user 3".into() }]);
+    let p = rt.dispatch(
+        0,
+        Event {
+            name: "route".into(),
+            value: "/u/3".into(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        p,
+        vec![SetText {
+            id: 1,
+            text: "user 3".into()
+        }]
+    );
     // Dari Rust
     router::navigate("/zzz");
     let p = rt.update_if_dirty();
     assert_eq!(
         p,
-        vec![SetText { id: 1, text: "404".into() }, Navigate { path: "/zzz".into() }]
+        vec![
+            SetText {
+                id: 1,
+                text: "404".into()
+            },
+            Navigate {
+                path: "/zzz".into()
+            }
+        ]
     );
     router::navigate("/");
     rt.update_if_dirty();
@@ -236,14 +384,29 @@ fn spawn_and_js_eval_roundtrip() {
     });
     crate::task::run_ready();
     let p = rt.update_if_dirty();
-    let Some(Eval { id, code }) = p.last().cloned() else { panic!("{p:?}") };
+    let Some(Eval { id, code }) = p.last().cloned() else {
+        panic!("{p:?}")
+    };
     assert_eq!(code, "return 1 + 1");
     // Interpreter membalas
-    let p = rt.dispatch(0, Event { name: "eval".into(), value: format!("{id}\x1eok\x1e2"), ..Default::default() });
+    let p = rt.dispatch(
+        0,
+        Event {
+            name: "eval".into(),
+            value: format!("{id}\x1eok\x1e2"),
+            ..Default::default()
+        },
+    );
     assert!(p.is_empty(), "task belum dipoll");
     crate::task::run_ready();
     let p = rt.update_if_dirty();
-    assert_eq!(p, vec![SetText { id: 1, text: "Ok(\"2\")".into() }]);
+    assert_eq!(
+        p,
+        vec![SetText {
+            id: 1,
+            text: "Ok(\"2\")".into()
+        }]
+    );
 }
 
 #[test]
@@ -284,8 +447,12 @@ impl FakeDom {
         self.nodes.entry(0).or_default();
         for p in patches {
             match p {
-                CreateElement { id, tag } => { self.nodes.insert(*id, (tag.clone(), vec![])); }
-                CreateText { id, text } => { self.nodes.insert(*id, (format!("#{text}"), vec![])); }
+                CreateElement { id, tag } => {
+                    self.nodes.insert(*id, (tag.clone(), vec![]));
+                }
+                CreateText { id, text } => {
+                    self.nodes.insert(*id, (format!("#{text}"), vec![]));
+                }
                 SetText { id, text } => self.nodes.get_mut(id).unwrap().0 = format!("#{text}"),
                 Append { parent, child } => {
                     self.detach(*child);
@@ -340,16 +507,33 @@ fn randomized_keyed_list_diff_matches_expected() {
         let mut next = 100;
         for _ in 0..500 {
             items.update(|v| match rnd(5) {
-                0 if !v.is_empty() => { let j = rnd(v.len()); v.remove(j); }
-                1 => { let j = rnd(v.len() + 1); v.insert(j, next); next += 1; }
-                2 if v.len() > 1 => { let (a, b) = (rnd(v.len()), rnd(v.len())); v.swap(a, b); }
+                0 if !v.is_empty() => {
+                    let j = rnd(v.len());
+                    v.remove(j);
+                }
+                1 => {
+                    let j = rnd(v.len() + 1);
+                    v.insert(j, next);
+                    next += 1;
+                }
+                2 if v.len() > 1 => {
+                    let (a, b) = (rnd(v.len()), rnd(v.len()));
+                    v.swap(a, b);
+                }
                 3 => v.reverse(),
-                _ => { v.push(next); next += 1; }
+                _ => {
+                    v.push(next);
+                    next += 1;
+                }
             });
             dom.apply(&rt.update_if_dirty());
             let expected: Vec<String> = items.get().iter().map(|k| format!("li(#{k}())")).collect();
             let root = dom.nodes[&0].1[0];
-            assert_eq!(dom.render(root), format!("ul({})", expected.join(",")), "memo={use_memo}");
+            assert_eq!(
+                dom.render(root),
+                format!("ul({})", expected.join(",")),
+                "memo={use_memo}"
+            );
         }
     }
 }

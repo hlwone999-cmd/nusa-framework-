@@ -34,7 +34,10 @@ pub async fn eval(code: &str) -> Result<String, String> {
         p.1.insert(id, tx);
         id
     });
-    push_command(Patch::Eval { id, code: code.into() });
+    push_command(Patch::Eval {
+        id,
+        code: code.into(),
+    });
     rx.await
 }
 
@@ -67,6 +70,10 @@ pub(crate) fn resolve(msg: &str) {
     let Ok(id) = id.parse::<u32>() else { return };
     let result = result.unwrap_or_default().to_string();
     if let Some(tx) = PENDING.with(|p| p.borrow_mut().1.remove(&id)) {
-        tx.send(if status == "ok" { Ok(result) } else { Err(result) });
+        tx.send(if status == "ok" {
+            Ok(result)
+        } else {
+            Err(result)
+        });
     }
 }

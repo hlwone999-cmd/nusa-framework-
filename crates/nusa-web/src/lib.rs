@@ -29,7 +29,9 @@ impl App {
         }
         let json = wire::patches_to_json(&patches);
         let arr = JSON::parse(&json).expect("patch JSON tidak valid");
-        self.apply.call1(&self.nusa, &arr).expect("gagal menerapkan patch");
+        self.apply
+            .call1(&self.nusa, &arr)
+            .expect("gagal menerapkan patch");
     }
 
     fn with_runtime(&self, f: impl FnOnce(&mut Runtime) -> Vec<Patch>) {
@@ -52,7 +54,10 @@ fn schedule_wake() {
         if let Some(f) = &*f.borrow() {
             let _ = web_sys::window()
                 .unwrap()
-                .set_timeout_with_callback_and_timeout_and_arguments_0(f.as_ref().unchecked_ref(), 0);
+                .set_timeout_with_callback_and_timeout_and_arguments_0(
+                    f.as_ref().unchecked_ref(),
+                    0,
+                );
         }
     });
 }
@@ -95,7 +100,11 @@ pub async fn sleep(ms: u32) {
 
 fn js_err(e: JsValue) -> String {
     e.as_string()
-        .or_else(|| Reflect::get(&e, &"message".into()).ok().and_then(|m| m.as_string()))
+        .or_else(|| {
+            Reflect::get(&e, &"message".into())
+                .ok()
+                .and_then(|m| m.as_string())
+        })
         .unwrap_or_else(|| format!("{e:?}"))
 }
 
@@ -112,13 +121,19 @@ pub async fn fetch(req: Request) -> Result<Response, String> {
     }
     init.set_headers(&headers);
     let request = web_sys::Request::new_with_str_and_init(&req.url, &init).map_err(js_err)?;
-    let resp: web_sys::Response = JsFuture::from(web_sys::window().unwrap().fetch_with_request(&request))
+    let resp: web_sys::Response =
+        JsFuture::from(web_sys::window().unwrap().fetch_with_request(&request))
+            .await
+            .map_err(js_err)?
+            .dyn_into()
+            .map_err(js_err)?;
+    let text = JsFuture::from(resp.text().map_err(js_err)?)
         .await
-        .map_err(js_err)?
-        .dyn_into()
         .map_err(js_err)?;
-    let text = JsFuture::from(resp.text().map_err(js_err)?).await.map_err(js_err)?;
-    Ok(Response { status: resp.status(), body: text.as_string().unwrap_or_default() })
+    Ok(Response {
+        status: resp.status(),
+        body: text.as_string().unwrap_or_default(),
+    })
 }
 
 /// Buka URL di tab baru.
@@ -156,7 +171,10 @@ where
         .expect("gagal memuat interpreter");
     let nusa = Reflect::get(&window, &"nusa".into()).unwrap();
     let method = |name: &str| -> Function {
-        Reflect::get(&nusa, &name.into()).unwrap().dyn_into().unwrap()
+        Reflect::get(&nusa, &name.into())
+            .unwrap()
+            .dyn_into()
+            .unwrap()
     };
 
     let root: web_sys::Element = match doc.get_element_by_id("app") {

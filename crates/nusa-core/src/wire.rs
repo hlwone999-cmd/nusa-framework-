@@ -78,5 +78,13 @@ pub fn decode_event(msg: &str) -> Option<(NodeId, Event)> {
     let checked = parts.next() == Some("1");
     let key = parts.next().unwrap_or_default().to_string();
     let value = parts.next().unwrap_or_default().to_string();
-    Some((id, Event { name, value, checked, key }))
+    Some((
+        id,
+        Event {
+            name,
+            value,
+            checked,
+            key,
+        },
+    ))
 }

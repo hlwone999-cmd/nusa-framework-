@@ -57,7 +57,11 @@ pub fn memo(deps: impl std::hash::Hash, f: impl Fn() -> Node + 'static) -> Memo 
     use std::hash::Hasher;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     deps.hash(&mut h);
-    Memo { hash: h.finish(), key: None, render: Rc::new(f) }
+    Memo {
+        hash: h.finish(),
+        key: None,
+        render: Rc::new(f),
+    }
 }
 
 /// Elemen dengan tag, atribut, listener event, dan anak.

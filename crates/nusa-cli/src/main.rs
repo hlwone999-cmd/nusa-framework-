@@ -25,7 +25,12 @@ const USAGE: &str = "Penggunaan:
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
+    let flag = |name: &str| {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
     let result = match args.first().map(String::as_str) {
         Some("new") => match args.get(1) {
             Some(name) => new_project(name),
@@ -43,7 +48,11 @@ fn main() {
             build_web(flag("-p"), args.iter().any(|a| a == "--release"))
         }
         Some("serve") => {
-            let dir = args.get(1).filter(|a| !a.starts_with('-')).cloned().unwrap_or("dist".into());
+            let dir = args
+                .get(1)
+                .filter(|a| !a.starts_with('-'))
+                .cloned()
+                .unwrap_or("dist".into());
             let port = flag("--port").unwrap_or("8080".into());
             serve(PathBuf::from(dir), &port, None)
         }
@@ -63,7 +72,9 @@ fn main() {
 }
 
 fn run(cmd: &mut Command) -> Result<(), String> {
-    let status = cmd.status().map_err(|e| format!("gagal menjalankan {cmd:?}: {e}"))?;
+    let status = cmd
+        .status()
+        .map_err(|e| format!("gagal menjalankan {cmd:?}: {e}"))?;
     if status.success() {
         Ok(())
     } else {
@@ -124,10 +135,17 @@ fn package_name(pkg: &Option<String>) -> Result<String, String> {
     if let Some(p) = pkg {
         return Ok(p.clone());
     }
-    let toml = fs::read_to_string("Cargo.toml").map_err(|_| "Cargo.toml tidak ditemukan; pakai -p <paket>")?;
+    let toml = fs::read_to_string("Cargo.toml")
+        .map_err(|_| "Cargo.toml tidak ditemukan; pakai -p <paket>")?;
     toml.lines()
         .skip_while(|l| l.trim() != "[package]")
-        .find_map(|l| l.trim().strip_prefix("name").map(|r| r.trim_start_matches([' ', '=']).trim_matches('"').to_string()))
+        .find_map(|l| {
+            l.trim().strip_prefix("name").map(|r| {
+                r.trim_start_matches([' ', '='])
+                    .trim_matches('"')
+                    .to_string()
+            })
+        })
         .ok_or_else(|| "nama paket tidak ditemukan; pakai -p <paket>".into())
 }
 
@@ -158,11 +176,21 @@ fn build_web(pkg: Option<String>, release: bool) -> Result<(), String> {
         .join("wasm32-unknown-unknown")
         .join(profile)
         .join(format!("{}.wasm", name.replace('-', "_")));
-    let wasm = if wasm.exists() { wasm } else { wasm.with_file_name(format!("{name}.wasm")) };
+    let wasm = if wasm.exists() {
+        wasm
+    } else {
+        wasm.with_file_name(format!("{name}.wasm"))
+    };
     fs::create_dir_all("dist").map_err(|e| e.to_string())?;
-    run(Command::new("wasm-bindgen")
-        .arg(&wasm)
-        .args(["--target", "web", "--no-typescript", "--out-dir", "dist", "--out-name", "app"]))
+    run(Command::new("wasm-bindgen").arg(&wasm).args([
+        "--target",
+        "web",
+        "--no-typescript",
+        "--out-dir",
+        "dist",
+        "--out-name",
+        "app",
+    ]))
     .map_err(|e| format!("{e}\nPasang dulu: cargo install wasm-bindgen-cli"))?;
     fs::write(
         "dist/index.html",
@@ -192,14 +220,24 @@ fn serve(dir: PathBuf, port: &str, version: Option<Arc<AtomicU64>>) -> Result<()
         if reader.read_line(&mut line).is_err() {
             continue;
         }
-        let path = line.split_whitespace().nth(1).unwrap_or("/").split('?').next().unwrap_or("/");
+        let path = line
+            .split_whitespace()
+            .nth(1)
+            .unwrap_or("/")
+            .split('?')
+            .next()
+            .unwrap_or("/");
         let mut stream_w = &stream;
         if let (Some(v), "/__nusa/version") = (&version, path) {
             let body = v.load(Ordering::SeqCst).to_string();
             let _ = write!(stream_w, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             continue;
         }
-        let rel = if path == "/" { "index.html" } else { path.trim_start_matches('/') };
+        let rel = if path == "/" {
+            "index.html"
+        } else {
+            path.trim_start_matches('/')
+        };
         let file = dir.join(rel);
         let mut stream = stream_w;
         let safe = !rel.split('/').any(|p| p == "..");
@@ -219,7 +257,10 @@ fn serve(dir: PathBuf, port: &str, version: Option<Arc<AtomicU64>>) -> Result<()
                 let _ = stream.write_all(&body);
             }
             None => {
-                let _ = write!(stream, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
             }
         }
     }
@@ -229,7 +270,9 @@ fn serve(dir: PathBuf, port: &str, version: Option<Arc<AtomicU64>>) -> Result<()
 /// Waktu modifikasi terbaru dari file sumber di bawah `dir`.
 fn latest_change(dir: &Path) -> SystemTime {
     let mut latest = SystemTime::UNIX_EPOCH;
-    let Ok(entries) = fs::read_dir(dir) else { return latest };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return latest;
+    };
     for e in entries.flatten() {
         let path = e.path();
         let name = e.file_name();
@@ -239,8 +282,13 @@ fn latest_change(dir: &Path) -> SystemTime {
         }
         let t = if path.is_dir() {
             latest_change(&path)
-        } else if matches!(path.extension().and_then(|x| x.to_str()), Some("rs" | "toml" | "css" | "html" | "js")) {
-            e.metadata().and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH)
+        } else if matches!(
+            path.extension().and_then(|x| x.to_str()),
+            Some("rs" | "toml" | "css" | "html" | "js")
+        ) {
+            e.metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(SystemTime::UNIX_EPOCH)
         } else {
             continue;
         };
@@ -273,7 +321,9 @@ fn dev_desktop(pkg: Option<String>) -> Result<(), String> {
                 let _ = c.kill();
                 let _ = c.wait();
             }
-            let exe = target_dir().join("debug").join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            let exe = target_dir()
+                .join("debug")
+                .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
             match Command::new(&exe).spawn() {
                 Ok(c) => {
                     println!("[nusa dev] berjalan. Simpan file untuk memuat ulang (Ctrl+C untuk berhenti).");
@@ -282,7 +332,9 @@ fn dev_desktop(pkg: Option<String>) -> Result<(), String> {
                 Err(e) => eprintln!("[nusa dev] gagal menjalankan {}: {e}", exe.display()),
             }
         } else {
-            eprintln!("[nusa dev] build gagal; aplikasi lama tetap berjalan. Perbaiki lalu simpan lagi.");
+            eprintln!(
+                "[nusa dev] build gagal; aplikasi lama tetap berjalan. Perbaiki lalu simpan lagi."
+            );
         }
         stamp = wait_for_change(stamp);
     }

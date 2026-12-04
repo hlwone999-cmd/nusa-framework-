@@ -75,8 +75,21 @@ fn events_work_through_runtime() {
         }
     });
     rt.mount();
-    rt.dispatch(2, Event { name: "click".into(), ..Default::default() });
-    rt.dispatch(4, Event { name: "input".into(), value: "hai".into(), ..Default::default() });
+    rt.dispatch(
+        2,
+        Event {
+            name: "click".into(),
+            ..Default::default()
+        },
+    );
+    rt.dispatch(
+        4,
+        Event {
+            name: "input".into(),
+            value: "hai".into(),
+            ..Default::default()
+        },
+    );
     assert_eq!((count.get(), teks.get().as_str()), (1, "hai"));
 }
 

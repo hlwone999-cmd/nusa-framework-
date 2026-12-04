@@ -17,21 +17,56 @@ pub type NodeId = u32;
 /// Satu instruksi untuk platform.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Patch {
-    CreateElement { id: NodeId, tag: String },
-    CreateText { id: NodeId, text: String },
-    SetAttr { id: NodeId, name: String, value: String },
-    RemoveAttr { id: NodeId, name: String },
-    SetText { id: NodeId, text: String },
+    CreateElement {
+        id: NodeId,
+        tag: String,
+    },
+    CreateText {
+        id: NodeId,
+        text: String,
+    },
+    SetAttr {
+        id: NodeId,
+        name: String,
+        value: String,
+    },
+    RemoveAttr {
+        id: NodeId,
+        name: String,
+    },
+    SetText {
+        id: NodeId,
+        text: String,
+    },
     /// Tambahkan (atau pindahkan) `child` ke akhir `parent`.
-    Append { parent: NodeId, child: NodeId },
-    Replace { old: NodeId, new: NodeId },
-    Remove { id: NodeId },
-    Listen { id: NodeId, event: String },
-    Unlisten { id: NodeId, event: String },
+    Append {
+        parent: NodeId,
+        child: NodeId,
+    },
+    Replace {
+        old: NodeId,
+        new: NodeId,
+    },
+    Remove {
+        id: NodeId,
+    },
+    Listen {
+        id: NodeId,
+        event: String,
+    },
+    Unlisten {
+        id: NodeId,
+        event: String,
+    },
     /// Ubah URL hash (router).
-    Navigate { path: String },
+    Navigate {
+        path: String,
+    },
     /// Jalankan JavaScript dan kirim hasilnya kembali (lihat [`crate::js`]).
-    Eval { id: u32, code: String },
+    Eval {
+        id: u32,
+        code: String,
+    },
 }
 
 thread_local! {
@@ -99,7 +134,12 @@ impl Runtime {
     /// `render` dipanggil setiap kali state berubah dan harus mengembalikan
     /// pohon UI lengkap. Gunakan [`crate::memo`] untuk bagian yang mahal.
     pub fn new(render: impl FnMut() -> Node + 'static) -> Self {
-        Runtime { render: Box::new(render), root: None, handlers: HashMap::new(), next_id: 1 }
+        Runtime {
+            render: Box::new(render),
+            root: None,
+            handlers: HashMap::new(),
+            next_id: 1,
+        }
     }
 
     /// Render pertama: menghasilkan patch untuk membangun seluruh UI di root (id 0).
@@ -108,7 +148,10 @@ impl Runtime {
         let mut patches = Vec::new();
         let tree = (self.render)();
         let mounted = self.create(tree, &mut patches);
-        patches.push(Patch::Append { parent: 0, child: mounted.id() });
+        patches.push(Patch::Append {
+            parent: 0,
+            child: mounted.id(),
+        });
         self.root = Some(mounted);
         self.flush(patches)
     }
@@ -146,7 +189,10 @@ impl Runtime {
             Some(old) => self.diff(old, tree, &mut patches),
             None => {
                 let m = self.create(tree, &mut patches);
-                patches.push(Patch::Append { parent: 0, child: m.id() });
+                patches.push(Patch::Append {
+                    parent: 0,
+                    child: m.id(),
+                });
                 m
             }
         };
@@ -174,7 +220,12 @@ impl Runtime {
     /// Hapus handler milik subtree yang dibuang.
     fn forget(&mut self, m: &Mounted) {
         match m {
-            Mounted::Element { id, events, children, .. } => {
+            Mounted::Element {
+                id,
+                events,
+                children,
+                ..
+            } => {
                 for e in events {
                     self.handlers.remove(&(*id, e.clone()));
                 }
@@ -191,23 +242,40 @@ impl Runtime {
         match node {
             Node::Memo(m) => {
                 let inner = self.create((m.render)(), out);
-                Mounted::Memo { hash: m.hash, key: m.key, inner: Box::new(inner) }
+                Mounted::Memo {
+                    hash: m.hash,
+                    key: m.key,
+                    inner: Box::new(inner),
+                }
             }
             Node::Text(text) => {
                 let id = self.alloc();
-                out.push(Patch::CreateText { id, text: text.clone() });
+                out.push(Patch::CreateText {
+                    id,
+                    text: text.clone(),
+                });
                 Mounted::Text { id, text }
             }
             Node::Element(e) => {
                 let id = self.alloc();
-                out.push(Patch::CreateElement { id, tag: e.tag.clone() });
+                out.push(Patch::CreateElement {
+                    id,
+                    tag: e.tag.clone(),
+                });
                 for (name, value) in &e.attrs {
-                    out.push(Patch::SetAttr { id, name: name.clone(), value: value.clone() });
+                    out.push(Patch::SetAttr {
+                        id,
+                        name: name.clone(),
+                        value: value.clone(),
+                    });
                 }
                 let mut events = Vec::new();
                 for (name, h) in e.listeners {
                     if !events.contains(&name) {
-                        out.push(Patch::Listen { id, event: name.clone() });
+                        out.push(Patch::Listen {
+                            id,
+                            event: name.clone(),
+                        });
                         events.push(name.clone());
                     }
                     self.handlers.insert((id, name), h);
@@ -215,10 +283,20 @@ impl Runtime {
                 let mut children = Vec::with_capacity(e.children.len());
                 for c in e.children {
                     let m = self.create(c, out);
-                    out.push(Patch::Append { parent: id, child: m.id() });
+                    out.push(Patch::Append {
+                        parent: id,
+                        child: m.id(),
+                    });
                     children.push(m);
                 }
-                Mounted::Element { id, tag: e.tag, key: e.key, attrs: e.attrs, events, children }
+                Mounted::Element {
+                    id,
+                    tag: e.tag,
+                    key: e.key,
+                    attrs: e.attrs,
+                    events,
+                    children,
+                }
             }
         }
     }
@@ -231,7 +309,11 @@ impl Runtime {
                     Mounted::Memo { hash, key, inner }
                 } else {
                     let inner = self.diff(*inner, (m.render)(), out);
-                    Mounted::Memo { hash: m.hash, key, inner: Box::new(inner) }
+                    Mounted::Memo {
+                        hash: m.hash,
+                        key,
+                        inner: Box::new(inner),
+                    }
                 }
             }
             (Mounted::Memo { inner, .. }, new @ (Node::Element(_) | Node::Text(_))) => {
@@ -239,25 +321,47 @@ impl Runtime {
             }
             (old @ (Mounted::Element { .. } | Mounted::Text { .. }), Node::Memo(m)) => {
                 let inner = self.diff(old, (m.render)(), out);
-                Mounted::Memo { hash: m.hash, key: m.key, inner: Box::new(inner) }
+                Mounted::Memo {
+                    hash: m.hash,
+                    key: m.key,
+                    inner: Box::new(inner),
+                }
             }
             (Mounted::Text { id, text }, Node::Text(new_text)) => {
                 if text != new_text {
-                    out.push(Patch::SetText { id, text: new_text.clone() });
+                    out.push(Patch::SetText {
+                        id,
+                        text: new_text.clone(),
+                    });
                 }
                 Mounted::Text { id, text: new_text }
             }
-            (Mounted::Element { id, tag, key, attrs, events, children }, Node::Element(e))
-                if tag == e.tag && key == e.key =>
-            {
+            (
+                Mounted::Element {
+                    id,
+                    tag,
+                    key,
+                    attrs,
+                    events,
+                    children,
+                },
+                Node::Element(e),
+            ) if tag == e.tag && key == e.key => {
                 for (name, value) in &e.attrs {
                     if !attrs.iter().any(|(n, v)| n == name && v == value) {
-                        out.push(Patch::SetAttr { id, name: name.clone(), value: value.clone() });
+                        out.push(Patch::SetAttr {
+                            id,
+                            name: name.clone(),
+                            value: value.clone(),
+                        });
                     }
                 }
                 for (name, _) in &attrs {
                     if !e.attrs.iter().any(|(n, _)| n == name) {
-                        out.push(Patch::RemoveAttr { id, name: name.clone() });
+                        out.push(Patch::RemoveAttr {
+                            id,
+                            name: name.clone(),
+                        });
                     }
                 }
                 // Closure baru selalu menggantikan yang lama.
@@ -265,7 +369,10 @@ impl Runtime {
                 for (name, h) in e.listeners {
                     if !new_events.contains(&name) {
                         if !events.contains(&name) {
-                            out.push(Patch::Listen { id, event: name.clone() });
+                            out.push(Patch::Listen {
+                                id,
+                                event: name.clone(),
+                            });
                         }
                         new_events.push(name.clone());
                     }
@@ -278,12 +385,22 @@ impl Runtime {
                     }
                 }
                 let children = self.diff_children(id, children, e.children, out);
-                Mounted::Element { id, tag, key, attrs: e.attrs, events: new_events, children }
+                Mounted::Element {
+                    id,
+                    tag,
+                    key,
+                    attrs: e.attrs,
+                    events: new_events,
+                    children,
+                }
             }
             (old, new) => {
                 self.forget(&old);
                 let m = self.create(new, out);
-                out.push(Patch::Replace { old: old.id(), new: m.id() });
+                out.push(Patch::Replace {
+                    old: old.id(),
+                    new: m.id(),
+                });
                 m
             }
         }
@@ -313,7 +430,10 @@ impl Runtime {
                     Some(o) => result.push(self.diff(o, n, out)),
                     None => {
                         let m = self.create(n, out);
-                        out.push(Patch::Append { parent, child: m.id() });
+                        out.push(Patch::Append {
+                            parent,
+                            child: m.id(),
+                        });
                         result.push(m);
                     }
                 }
@@ -345,7 +465,10 @@ impl Runtime {
         if old_rest.is_empty() {
             for n in new_rest {
                 let m = self.create(n, out);
-                out.push(Patch::Append { parent, child: m.id() });
+                out.push(Patch::Append {
+                    parent,
+                    child: m.id(),
+                });
                 result.push(m);
             }
             return result;
@@ -366,8 +489,10 @@ impl Runtime {
     ) -> Vec<Mounted> {
         // Diff berdasarkan key: elemen dengan key sama dipakai ulang dan dipindah.
         let old_order: Vec<NodeId> = old.iter().map(Mounted::id).collect();
-        let mut by_key: HashMap<String, Mounted> =
-            old.into_iter().map(|m| (m.key().unwrap().to_string(), m)).collect();
+        let mut by_key: HashMap<String, Mounted> = old
+            .into_iter()
+            .map(|m| (m.key().unwrap().to_string(), m))
+            .collect();
         let mut result = Vec::with_capacity(new.len());
         let mut fresh = std::collections::HashSet::new();
         for n in new {
@@ -386,16 +511,27 @@ impl Runtime {
         }
         // Bila elemen lama tetap berurutan dan elemen baru hanya di akhir,
         // cukup tambahkan yang baru. Selain itu, susun ulang semuanya.
-        let kept: Vec<NodeId> =
-            result.iter().map(Mounted::id).filter(|id| !fresh.contains(id)).collect();
+        let kept: Vec<NodeId> = result
+            .iter()
+            .map(Mounted::id)
+            .filter(|id| !fresh.contains(id))
+            .collect();
         let kept_set: std::collections::HashSet<_> = kept.iter().copied().collect();
-        let kept_in_old_order: Vec<NodeId> =
-            old_order.into_iter().filter(|id| kept_set.contains(id)).collect();
+        let kept_in_old_order: Vec<NodeId> = old_order
+            .into_iter()
+            .filter(|id| kept_set.contains(id))
+            .collect();
         let appended_only = kept == kept_in_old_order
-            && result.iter().skip(kept.len()).all(|m| fresh.contains(&m.id()));
+            && result
+                .iter()
+                .skip(kept.len())
+                .all(|m| fresh.contains(&m.id()));
         for m in &result {
             if !appended_only || fresh.contains(&m.id()) {
-                out.push(Patch::Append { parent, child: m.id() });
+                out.push(Patch::Append {
+                    parent,
+                    child: m.id(),
+                });
             }
         }
         result

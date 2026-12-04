@@ -57,16 +57,24 @@ pub fn data_dir(app_id: &str) -> PathBuf {
     if let Some(d) = std::env::var_os("NUSA_DATA_DIR") {
         return PathBuf::from(d).join(app_id);
     }
-    let home = || std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    let home = || {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+    };
     if cfg!(target_os = "android") {
         return PathBuf::from(format!("/data/data/{app_id}/files"));
     }
     let base = if cfg!(target_os = "windows") {
-        std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(home)
+        std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(home)
     } else if cfg!(any(target_os = "macos", target_os = "ios")) {
         home().join("Library/Application Support")
     } else {
-        std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/share"))
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home().join(".local/share"))
     };
     base.join(app_id)
 }
@@ -78,7 +86,9 @@ struct FileStorage {
 }
 
 fn esc(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n")
+    s.replace('\\', "\\\\")
+        .replace('\t', "\\t")
+        .replace('\n', "\\n")
 }
 
 fn unesc(s: &str) -> String {
@@ -166,14 +176,21 @@ fn fetch_blocking(req: Request) -> Result<Response, String> {
         .timeout_global(Some(Duration::from_secs(30)))
         .build()
         .into();
-    let mut builder = ureq::http::Request::builder().method(req.method.as_str()).uri(&req.url);
+    let mut builder = ureq::http::Request::builder()
+        .method(req.method.as_str())
+        .uri(&req.url);
     for (k, v) in &req.headers {
         builder = builder.header(k, v);
     }
-    let request = builder.body(req.body.unwrap_or_default()).map_err(|e| e.to_string())?;
+    let request = builder
+        .body(req.body.unwrap_or_default())
+        .map_err(|e| e.to_string())?;
     let mut resp = agent.run(request).map_err(|e| e.to_string())?;
     let status = resp.status().as_u16();
-    let body = resp.body_mut().read_to_string().map_err(|e| e.to_string())?;
+    let body = resp
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| e.to_string())?;
     Ok(Response { status, body })
 }
 
@@ -304,7 +321,10 @@ where
                 task::run_ready();
                 runtime.borrow_mut().update_if_dirty()
             }
-            TaoEvent::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+            TaoEvent::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
                 *control_flow = ControlFlow::Exit;
                 return;
             }

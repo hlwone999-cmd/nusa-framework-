@@ -23,10 +23,12 @@ pub mod storage;
 pub mod task;
 pub mod wire;
 
-pub use node::{el, memo, tags, text, AttrValue, Component, Element, Event, Handler, IntoChildren, Memo, Node};
-pub use task::spawn;
+pub use node::{
+    el, memo, tags, text, AttrValue, Component, Element, Event, Handler, IntoChildren, Memo, Node,
+};
 pub use runtime::{NodeId, Patch, Runtime};
 pub use signal::{interval, mark_dirty, take_intervals, Signal};
+pub use task::spawn;
 
 /// Pengaturan aplikasi yang dipakai semua platform.
 #[derive(Debug, Clone)]
@@ -44,9 +46,21 @@ impl Config {
         let title = title.into();
         let app_id = title
             .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
             .collect();
-        Config { title, width: 900.0, height: 640.0, css: String::new(), app_id }
+        Config {
+            title,
+            width: 900.0,
+            height: 640.0,
+            css: String::new(),
+            app_id,
+        }
     }
 
     /// Ukuran jendela (desktop). Diabaikan di web dan mobile.
@@ -73,7 +87,8 @@ pub mod prelude {
     pub use crate::node::tags::*;
     pub use crate::router::{link, navigate, Params, Router};
     pub use crate::{
-        el, interval, memo, spawn, text, Component, Config, Element, Event, IntoChildren, Memo, Node, Signal,
+        el, interval, memo, spawn, text, Component, Config, Element, Event, IntoChildren, Memo,
+        Node, Signal,
     };
 }
 

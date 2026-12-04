@@ -88,7 +88,12 @@ pub mod http {
 
     /// POST dengan isi JSON (string JSON yang sudah jadi).
     pub async fn post_json(url: &str, json: &str) -> Result<Response, String> {
-        send(Request::new("POST", url).header("Content-Type", "application/json").body(json)).await
+        send(
+            Request::new("POST", url)
+                .header("Content-Type", "application/json")
+                .body(json),
+        )
+        .await
     }
 }
 
@@ -162,12 +167,17 @@ pub mod device {
         )
         .await?;
         let (a, b) = r.split_once(',').ok_or("format lokasi tidak valid")?;
-        Ok((a.parse().map_err(|_| "lintang tidak valid")?, b.parse().map_err(|_| "bujur tidak valid")?))
+        Ok((
+            a.parse().map_err(|_| "lintang tidak valid")?,
+            b.parse().map_err(|_| "bujur tidak valid")?,
+        ))
     }
 
     /// Getarkan perangkat (mobile).
     pub async fn vibrate(ms: u32) -> Result<(), String> {
-        eval(&format!("if (navigator.vibrate) navigator.vibrate({ms});")).await.map(|_| ())
+        eval(&format!("if (navigator.vibrate) navigator.vibrate({ms});"))
+            .await
+            .map(|_| ())
     }
 }
 
