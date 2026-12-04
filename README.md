@@ -36,7 +36,7 @@ fn main() {
 
 * **`view!`**: sintaks mirip JSX, dicek saat kompilasi dengan pesan error yang menunjuk lokasi.
 * **State reaktif** (`Signal`) dengan diff otomatis; hanya bagian yang berubah yang dikirim ke layar.
-* **`memo`**: lewati render dan diff bagian yang tidak berubah (10.000 baris: ±18,5 ms → ±4,8 ms per pembaruan).
+* **`memo`**: lewati render dan diff bagian yang tidak berubah (10.000 baris: ±17–23 ms → ±5–7 ms per pembaruan).
 * **Router** dengan parameter (`/user/:id`), wildcard, 404, tombol *back*, dan URL langsung.
 * **Async**: `spawn`, `time::sleep`, dan klien `http` lintas platform.
 * **Penyimpanan permanen**: `localStorage` di web, file di desktop/mobile.
@@ -182,12 +182,12 @@ ul().children(items.iter().map(|it| {
 
 Masukkan ke `deps` (argumen pertama, harus `Hash`) semua nilai yang dipakai di dalamnya. Beri `key` pada item daftar dinamis agar elemen dipindah, bukan dibuat ulang.
 
-Hasil `cargo run --release -p nusa-core --example bench` (10.000 baris, mengubah 1 baris; median dari 40 iterasi, protokol di [docs/benchmark.md](docs/benchmark.md)):
+Hasil `cargo run --release -p nusa-core --example bench` (10.000 baris, mengubah 1 baris; median dari 40 iterasi, rentang dua run di VM bersama; protokol di [docs/benchmark.md](docs/benchmark.md)):
 
 | | Waktu per pembaruan |
 |---|---|
-| Tanpa memo | 18,5 ms |
-| Dengan memo | 4,8 ms |
+| Tanpa memo | 17,0–22,8 ms |
+| Dengan memo | 5,1–7,4 ms |
 
 Angka ini mengukur sisi Rust (render + diff + serialisasi patch), bukan waktu DOM browser.
 
