@@ -39,6 +39,7 @@ pub async fn eval(code: &str) -> Result<String, String> {
         code: code.into(),
     });
     rx.await
+        .unwrap_or_else(|_| Err("permintaan JavaScript dibatalkan".into()))
 }
 
 /// Ubah string Rust menjadi literal string JavaScript yang aman.

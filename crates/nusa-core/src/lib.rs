@@ -22,14 +22,17 @@ pub mod signal;
 pub mod ssr;
 pub mod storage;
 pub mod task;
+pub mod timer;
 pub mod wire;
 
 pub use node::{
     el, memo, tags, text, AttrValue, Component, Element, Event, Handler, IntoChildren, Memo, Node,
 };
 pub use runtime::{NodeId, Patch, Runtime};
-pub use signal::{interval, mark_dirty, take_intervals, Signal, SignalBusy};
+pub use signal::{mark_dirty, Signal, SignalBusy};
 pub use task::spawn;
+pub use task::{TaskHandle, TaskStatus};
+pub use timer::{interval, IntervalHandle};
 
 /// Pengaturan aplikasi yang dipakai semua platform.
 #[derive(Debug, Clone)]
