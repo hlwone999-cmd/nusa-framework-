@@ -45,6 +45,13 @@ pub enum Patch {
         parent: NodeId,
         child: NodeId,
     },
+    /// Sisipkan (atau pindahkan) `child` ke `parent` tepat sebelum `before`,
+    /// yang harus sudah menjadi anak `parent`. Protokol v2 (ADR-011).
+    InsertBefore {
+        parent: NodeId,
+        child: NodeId,
+        before: NodeId,
+    },
     Replace {
         old: NodeId,
         new: NodeId,
@@ -873,8 +880,9 @@ impl Runtime {
             return result;
         }
 
-        // Jalur cepat: awalan dengan key yang sama dan berurutan di-diff di
-        // tempat tanpa HashMap (kasus paling umum: mengubah satu item).
+        // Jalur cepat: awalan dan akhiran dengan key yang sama di-diff di
+        // tempat tanpa HashMap (kasus paling umum: mengubah, menambah, atau
+        // menghapus satu item). Keduanya tidak perlu dipindah.
         let mut old = old;
         let mut new = new;
         let prefix = old
@@ -882,89 +890,141 @@ impl Runtime {
             .zip(new.iter())
             .take_while(|(o, n)| o.key() == node_key(n))
             .count();
-        let old_rest = old.split_off(prefix);
-        let new_rest = new.split_off(prefix);
-        let mut result: Vec<Mounted> = Vec::with_capacity(prefix + new_rest.len());
+        let max_suffix = old.len().min(new.len()) - prefix;
+        let suffix = old
+            .iter()
+            .rev()
+            .zip(new.iter().rev())
+            .take(max_suffix)
+            .take_while(|(o, n)| o.key() == node_key(n))
+            .count();
+        let old_suffix = old.split_off(old.len() - suffix);
+        let new_suffix = new.split_off(new.len() - suffix);
+        let old_mid = old.split_off(prefix);
+        let new_mid = new.split_off(prefix);
+
+        let mut result: Vec<Mounted> = Vec::with_capacity(prefix + new_mid.len() + suffix);
         for (o, n) in old.into_iter().zip(new) {
             result.push(self.diff(o, n, out));
         }
-        if old_rest.is_empty() && new_rest.is_empty() {
-            return result;
-        }
-        if old_rest.is_empty() {
-            for n in new_rest {
-                let m = self.create(n, out);
-                out.push(Patch::Append {
-                    parent,
-                    child: m.id(),
-                });
-                result.push(m);
-            }
-            return result;
-        }
-        let rest = self.diff_keyed(parent, old_rest, new_rest, out);
-        // Sisa yang tidak berurutan: susun ulang hanya bagian itu (awalan
-        // sudah di posisi yang benar karena Append memindah ke akhir).
-        result.extend(rest);
+        let suffix_result: Vec<Mounted> = old_suffix
+            .into_iter()
+            .zip(new_suffix)
+            .map(|(o, n)| self.diff(o, n, out))
+            .collect();
+        // Titik sisip bagian tengah: elemen pertama akhiran (id setelah diff,
+        // karena diff bisa mengganti node), atau akhir parent.
+        let anchor = suffix_result.first().map(Mounted::id);
+        let mid = self.diff_keyed(parent, old_mid, new_mid, anchor, out);
+        result.extend(mid);
+        result.extend(suffix_result);
         result
     }
 
+    /// `child` ke posisi sebelum `before`, atau ke akhir bila `None`.
+    fn place(parent: NodeId, child: NodeId, before: Option<NodeId>, out: &mut Vec<Patch>) {
+        out.push(match before {
+            Some(before) => Patch::InsertBefore {
+                parent,
+                child,
+                before,
+            },
+            None => Patch::Append { parent, child },
+        });
+    }
+
+    /// Diff bagian tengah daftar berkey. Elemen dengan key sama dipakai
+    /// ulang; hanya elemen di luar *longest increasing subsequence* (urutan
+    /// lama yang dipertahankan) yang dipindah, lewat `InsertBefore`.
     fn diff_keyed(
         &mut self,
         parent: NodeId,
         old: Vec<Mounted>,
         new: Vec<Node>,
+        anchor: Option<NodeId>,
         out: &mut Vec<Patch>,
     ) -> Vec<Mounted> {
-        // Diff berdasarkan key: elemen dengan key sama dipakai ulang dan dipindah.
-        let old_order: Vec<NodeId> = old.iter().map(Mounted::id).collect();
-        let mut by_key: FastMap<String, Mounted> = old
+        if old.is_empty() {
+            let mut result = Vec::with_capacity(new.len());
+            for n in new {
+                let m = self.create(n, out);
+                Self::place(parent, m.id(), anchor, out);
+                result.push(m);
+            }
+            return result;
+        }
+        if new.is_empty() {
+            for o in old {
+                self.remove(o, out);
+            }
+            return Vec::new();
+        }
+
+        let mut by_key: FastMap<String, (usize, Mounted)> = old
             .into_iter()
-            .map(|m| (m.key().unwrap().to_string(), m))
+            .enumerate()
+            .map(|(i, m)| (m.key().unwrap().to_string(), (i, m)))
             .collect();
         let mut result = Vec::with_capacity(new.len());
-        let mut fresh = FastSet::default();
+        // Indeks lama untuk tiap elemen baru; `usize::MAX` = elemen baru.
+        let mut sources = Vec::with_capacity(new.len());
         for n in new {
-            let k = node_key(&n).unwrap().to_string();
-            match by_key.remove(&k) {
-                Some(o) => result.push(self.diff(o, n, out)),
+            match by_key.remove(node_key(&n).unwrap()) {
+                Some((i, o)) => {
+                    result.push(self.diff(o, n, out));
+                    sources.push(i);
+                }
                 None => {
-                    let m = self.create(n, out);
-                    fresh.insert(m.id());
-                    result.push(m);
+                    result.push(self.create(n, out));
+                    sources.push(usize::MAX);
                 }
             }
         }
-        for (_, o) in by_key {
+        for (_, (_, o)) in by_key {
             self.remove(o, out);
         }
-        // Bila elemen lama tetap berurutan dan elemen baru hanya di akhir,
-        // cukup tambahkan yang baru. Selain itu, susun ulang semuanya.
-        let kept: Vec<NodeId> = result
-            .iter()
-            .map(Mounted::id)
-            .filter(|id| !fresh.contains(id))
-            .collect();
-        let kept_set: FastSet<_> = kept.iter().copied().collect();
-        let kept_in_old_order: Vec<NodeId> = old_order
-            .into_iter()
-            .filter(|id| kept_set.contains(id))
-            .collect();
-        let appended_only = kept == kept_in_old_order
-            && result
-                .iter()
-                .skip(kept.len())
-                .all(|m| fresh.contains(&m.id()));
-        for m in &result {
-            if !appended_only || fresh.contains(&m.id()) {
-                out.push(Patch::Append {
-                    parent,
-                    child: m.id(),
-                });
+
+        let stay = lis_mask(&sources);
+        // Dari belakang: setiap elemen ditempatkan sebelum elemen sesudahnya
+        // yang posisinya sudah final.
+        let mut next = anchor;
+        for (i, m) in result.iter().enumerate().rev() {
+            let id = m.id();
+            if !stay[i] {
+                Self::place(parent, id, next, out);
             }
+            next = Some(id);
         }
         result
     }
+}
+
+/// Tandai elemen yang termasuk salah satu *longest increasing subsequence*
+/// dari `seq` (nilai `usize::MAX` diabaikan). O(n log n).
+pub(crate) fn lis_mask(seq: &[usize]) -> Vec<bool> {
+    let mut tails: Vec<usize> = Vec::new(); // indeks ke seq
+    let mut prev = vec![usize::MAX; seq.len()];
+    for (i, &v) in seq.iter().enumerate() {
+        if v == usize::MAX {
+            continue;
+        }
+        let pos = tails.partition_point(|&t| seq[t] < v);
+        if pos > 0 {
+            prev[i] = tails[pos - 1];
+        }
+        if pos == tails.len() {
+            tails.push(i);
+        } else {
+            tails[pos] = i;
+        }
+    }
+    let mut mask = vec![false; seq.len()];
+    let mut cur = tails.last().copied();
+    while let Some(i) = cur {
+        mask[i] = true;
+        cur = (prev[i] != usize::MAX).then_some(prev[i]);
+    }
+    mask
 }
 
 impl Drop for Runtime {

@@ -679,3 +679,184 @@ fn interval_callback_runs_in_its_owner_and_stops_after_unmount() {
     (timers[0].callback)(); // renderer yang terlambat: tidak berpengaruh
     assert_eq!(ticks.get(), 1);
 }
+
+// ---------------------------------------------------------------------------
+// Patch::InsertBefore dan keyed diff berbasis LIS (protokol v2)
+// ---------------------------------------------------------------------------
+
+fn keyed_app(init: Vec<u32>) -> (Signal<Vec<u32>>, Runtime) {
+    let items = Signal::new(init);
+    let i = items.clone();
+    let rt = Runtime::new(move || {
+        ul().children(i.get().into_iter().map(|k| li().key(k).child(k)))
+            .into()
+    });
+    (items, rt)
+}
+
+/// Jumlah patch penempatan (Append/InsertBefore) untuk anak `parent`.
+fn placements(p: &[Patch], parent: u32) -> usize {
+    p.iter()
+        .filter(|x| {
+            matches!(x, Append { parent: q, .. } | InsertBefore { parent: q, .. } if *q == parent)
+        })
+        .count()
+}
+
+fn expected_list(v: &[u32]) -> String {
+    let lis: Vec<String> = v.iter().map(|k| format!("li(#{k}())")).collect();
+    format!("(ul({}))", lis.join(","))
+}
+
+#[test]
+fn lis_mask_marks_a_longest_increasing_subsequence() {
+    use crate::runtime::lis_mask;
+    let none = usize::MAX;
+    assert_eq!(lis_mask(&[]), Vec::<bool>::new());
+    assert_eq!(lis_mask(&[0, 1, 2]), vec![true, true, true]);
+    assert_eq!(lis_mask(&[2, 1, 0]).iter().filter(|b| **b).count(), 1);
+    assert_eq!(
+        lis_mask(&[none, 0, none, 1]),
+        vec![false, true, false, true]
+    );
+    let m = lis_mask(&[3, 0, 4, 1, 2]);
+    assert_eq!(m, vec![false, true, false, true, true]);
+}
+
+#[test]
+fn keyed_diff_moves_are_minimal() {
+    let (items, mut rt) = keyed_app((0..1000).collect());
+    let mut dom = FakeDom::default();
+    dom.apply(&rt.mount());
+    let mut check = |rt: &mut Runtime, v: Vec<u32>, want_places: usize, what: &str| {
+        items.set(v.clone());
+        let p = rt.update_if_dirty();
+        dom.apply(&p);
+        assert_eq!(dom.render(0), expected_list(&v), "{what}");
+        assert_eq!(placements(&p, 1), want_places, "{what}: {p:?}");
+    };
+    // Prepend: satu InsertBefore, tidak ada elemen lama yang dipindah.
+    let mut v: Vec<u32> = std::iter::once(5000).chain(0..1000).collect();
+    check(&mut rt, v.clone(), 1, "prepend");
+    // Hapus dari tengah: tidak ada penempatan sama sekali.
+    v.remove(500);
+    check(&mut rt, v.clone(), 0, "hapus tengah");
+    // Sisip di tengah: satu InsertBefore.
+    v.insert(300, 6000);
+    check(&mut rt, v.clone(), 1, "sisip tengah");
+    // Tukar dua elemen yang berjauhan: dua perpindahan.
+    v.swap(10, 900);
+    check(&mut rt, v.clone(), 2, "tukar");
+    // Pindah satu elemen dari depan ke belakang: satu perpindahan.
+    let first = v.remove(0);
+    v.push(first);
+    check(&mut rt, v.clone(), 1, "rotasi");
+    // Balik urutan: n-1 perpindahan.
+    v.reverse();
+    let n = v.len();
+    check(&mut rt, v, n - 1, "balik");
+}
+
+#[test]
+fn insert_before_patch_is_encoded_on_the_wire() {
+    let json = crate::wire::patches_to_json(&[InsertBefore {
+        parent: 1,
+        child: 7,
+        before: 3,
+    }]);
+    assert_eq!(json, r#"[["ib",1,7,3]]"#);
+    assert_eq!(crate::wire::PROTOCOL_VERSION, 2);
+    assert!(crate::wire::INTERPRETER_JS.contains("version: 2"));
+    assert!(crate::wire::INTERPRETER_JS.contains(r#"case "ib""#));
+}
+
+#[test]
+fn anchor_survives_replacement_of_the_following_node() {
+    // Elemen akhiran berganti tag (Replace → id baru) bersamaan dengan
+    // sisipan di depannya; InsertBefore harus memakai id yang baru.
+    let items: Signal<Vec<(u32, bool)>> = Signal::new(vec![(1, false), (2, false), (3, false)]);
+    let i = items.clone();
+    let mut rt = Runtime::new(move || {
+        ul().children(i.get().into_iter().map(|(k, big)| -> Node {
+            if big {
+                h1().key(k).child(k).into()
+            } else {
+                li().key(k).child(k).into()
+            }
+        }))
+        .into()
+    });
+    let mut dom = FakeDom::default();
+    dom.apply(&rt.mount());
+    items.set(vec![(1, false), (9, false), (2, true), (3, false)]);
+    dom.apply(&rt.update_if_dirty());
+    assert_eq!(dom.render(0), "(ul(li(#1()),li(#9()),h1(#2()),li(#3())))");
+}
+
+#[test]
+fn randomized_keyed_diff_matches_dom_with_optimal_moves() {
+    let mut seed = 0xB1A5u64;
+    let mut rnd = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    // LIS O(n²) sebagai pembanding independen.
+    fn lis_len(seq: &[usize]) -> usize {
+        let mut best = vec![1usize; seq.len()];
+        for i in 0..seq.len() {
+            for j in 0..i {
+                if seq[j] < seq[i] {
+                    best[i] = best[i].max(best[j] + 1);
+                }
+            }
+        }
+        best.into_iter().max().unwrap_or(0)
+    }
+    let (items, mut rt) = keyed_app((0..20).collect());
+    let mut dom = FakeDom::default();
+    dom.apply(&rt.mount());
+    let mut next = 100u32;
+    for step in 0..500 {
+        let old = items.get_untracked();
+        let mut v = old.clone();
+        for _ in 0..=rnd(4) {
+            match rnd(4) {
+                0 => {
+                    v.insert(rnd(v.len() + 1), next);
+                    next += 1;
+                }
+                1 if !v.is_empty() => {
+                    v.remove(rnd(v.len()));
+                }
+                _ if v.len() > 1 => {
+                    let x = v.remove(rnd(v.len()));
+                    v.insert(rnd(v.len() + 1), x);
+                }
+                _ => {}
+            }
+        }
+        if rnd(20) == 0 {
+            v = (0..rnd(6) as u32).map(|k| k + next).collect();
+            next += 10;
+        }
+        items.set(v.clone());
+        let p = rt.update_if_dirty();
+        dom.apply(&p);
+        assert_eq!(dom.render(0), expected_list(&v), "langkah {step}");
+        // Optimal: elemen baru + elemen lama di luar LIS.
+        let kept: Vec<usize> = v
+            .iter()
+            .filter_map(|k| old.iter().position(|o| o == k))
+            .collect();
+        let fresh = v.len() - kept.len();
+        if !v.is_empty() {
+            assert_eq!(
+                placements(&p, 1),
+                fresh + kept.len() - lis_len(&kept),
+                "langkah {step}: {old:?} -> {v:?}"
+            );
+        }
+    }
+}

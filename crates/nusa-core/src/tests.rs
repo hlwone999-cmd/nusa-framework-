@@ -165,21 +165,17 @@ fn keyed_list_reorders_without_recreating() {
     assert!(p.contains(&Remove { id: 4 }));
     let moves: Vec<_> = p
         .iter()
-        .filter(|x| matches!(x, Append { .. }))
+        .filter(|x| matches!(x, Append { .. } | InsertBefore { .. }))
         .cloned()
         .collect();
+    // Protokol v2: cukup satu perpindahan ("a" tetap, "c" disisipkan sebelumnya).
     assert_eq!(
         moves,
-        vec![
-            Append {
-                parent: 1,
-                child: 6
-            },
-            Append {
-                parent: 1,
-                child: 2
-            }
-        ]
+        vec![InsertBefore {
+            parent: 1,
+            child: 6,
+            before: 2
+        }]
     );
 
     // Menambah di akhir tidak memindahkan yang lama.
@@ -457,6 +453,20 @@ impl FakeDom {
                 Append { parent, child } => {
                     self.detach(*child);
                     self.nodes.get_mut(parent).unwrap().1.push(*child);
+                    self.parent.insert(*child, *parent);
+                }
+                InsertBefore {
+                    parent,
+                    child,
+                    before,
+                } => {
+                    self.detach(*child);
+                    let kids = &mut self.nodes.get_mut(parent).unwrap().1;
+                    let i = kids
+                        .iter()
+                        .position(|c| c == before)
+                        .expect("InsertBefore: `before` bukan anak parent");
+                    kids.insert(i, *child);
                     self.parent.insert(*child, *parent);
                 }
                 Replace { old, new } => {

@@ -9,7 +9,7 @@ use crate::runtime::{NodeId, Patch};
 
 /// Versi protokol patch/event. Harus sama dengan `nusa.version` di
 /// interpreter; renderer menolak interpreter dengan versi berbeda (ADR-010).
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// Interpreter patch yang dipakai di browser, desktop, dan mobile.
 pub const INTERPRETER_JS: &str = include_str!("js/nusa.js");
@@ -55,6 +55,14 @@ pub fn patches_to_json(patches: &[Patch]) -> String {
             Patch::Eval { id, code } => ("ev", *id, Some(code), None),
             Patch::Append { parent, child } => {
                 out.push_str(&format!("\"ap\",{parent},{child}]"));
+                continue;
+            }
+            Patch::InsertBefore {
+                parent,
+                child,
+                before,
+            } => {
+                out.push_str(&format!("\"ib\",{parent},{child},{before}]"));
                 continue;
             }
             Patch::Replace { old, new } => {

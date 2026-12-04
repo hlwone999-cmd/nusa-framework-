@@ -88,6 +88,23 @@ test("lifecycle: dispose menghentikan interval, melepas DOM, dan bisa mount ulan
   await pg.click("#btn");
   assert.equal(await pg.textContent("#btn"), "1");
 
+  // Protokol v2: keyed reorder lewat InsertBefore; node DOM dan state
+  // komponen tiap baris bertahan, on_mount berjalan sekali per baris baru.
+  const rows = () => pg.$$eval("#list li", (ls) => ls.map((l) => l.textContent));
+  assert.deepEqual(await rows(), ["1:0", "2:0", "3:0"]);
+  assert.equal(await pg.textContent("#mounts"), "3");
+  await pg.click("#row2");
+  await pg.evaluate(() => { for (const l of document.querySelectorAll("#list li")) l.__tanda = l.id; });
+  await pg.click("#rev");
+  assert.deepEqual(await rows(), ["3:0", "2:1", "1:0"]);
+  await pg.click("#pre");
+  assert.deepEqual(await rows(), ["4:0", "3:0", "2:1", "1:0"]);
+  await pg.click("#mid");
+  assert.deepEqual(await rows(), ["4:0", "3:0", "1:0"]);
+  assert.equal(await pg.textContent("#mounts"), "4");
+  assert.equal(await pg.evaluate(() => [...document.querySelectorAll("#list li")]
+    .filter((l) => l.id !== "row4").every((l) => l.__tanda === l.id)), true, "node DOM dipakai ulang");
+
   assert.equal(await pg.evaluate(() => window.__nusaMount()), "aplikasi Nusa sudah terpasang");
   assert.equal(await pg.evaluate(() => window.__nusaDispose()), "ok");
   assert.equal(await pg.$("#lc"), null, "DOM aplikasi dihapus");
@@ -102,6 +119,7 @@ test("lifecycle: dispose menghentikan interval, melepas DOM, dan bisa mount ulan
   assert.equal(await pg.textContent("#btn"), "0", "state baru");
   await pg.click("#btn");
   assert.equal(await pg.textContent("#btn"), "1", "event setelah mount ulang");
+  assert.equal(await pg.textContent("#mounts"), "3", "state daftar baru");
   await pg.waitForFunction(() => Number(document.querySelector("#ticks").textContent) >= 3);
   assert.deepEqual(errors, []);
   close();

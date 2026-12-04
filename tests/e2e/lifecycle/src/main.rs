@@ -57,14 +57,42 @@ fn app() -> impl FnMut() -> Node {
     let t = ticks.clone();
     interval(20, move || t.update(|n| *n += 1));
     let c = clicks.clone();
+    // Daftar ber-key berisi komponen (Fase 1): urutan diubah lewat
+    // Patch::InsertBefore, state dan node DOM tiap baris harus bertahan.
+    let rows = Signal::new(vec![1u32, 2, 3]);
+    let mounts = Signal::new(0u32);
     move || {
         let c = c.clone();
-        view! {
-            <div id="lc">
-                <span id="ticks">{ticks.get()}</span>
-                <button id="btn" on:click={move || c.update(|n| *n += 1)}>{clicks.get()}</button>
-                <a id="bad" href="javascript:alert(1)">"x"</a>
-            </div>
-        }
+        let (r1, r2, r3) = (rows.clone(), rows.clone(), rows.clone());
+        let list = ul().id("list").children(rows.get().into_iter().map(|k| {
+            let m = mounts.clone();
+            component((), move |_| {
+                let n = Signal::new(0u32);
+                on_mount(move || m.update(|x| *x += 1));
+                move || {
+                    let n2 = n.clone();
+                    li().id(format!("row{k}"))
+                        .on_click(move || n2.update(|x| *x += 1))
+                        .child(format!("{k}:{}", n.get()))
+                        .into()
+                }
+            })
+            .key(k)
+        }));
+        div()
+            .id("lc")
+            .child(view! {
+                <div>
+                    <span id="ticks">{ticks.get()}</span>
+                    <button id="btn" on:click={move || c.update(|n| *n += 1)}>{clicks.get()}</button>
+                    <a id="bad" href="javascript:alert(1)">"x"</a>
+                    <span id="mounts">{mounts.get()}</span>
+                    <button id="rev" on:click={move || r1.update(|v| v.reverse())}>"balik"</button>
+                    <button id="pre" on:click={move || r2.update(|v| v.insert(0, v.len() as u32 + 1))}>"depan"</button>
+                    <button id="mid" on:click={move || r3.update(|v| { if v.len() > 2 { v.remove(v.len() / 2); } })}>"hapus tengah"</button>
+                </div>
+            })
+            .child(list)
+            .into()
     }
 }

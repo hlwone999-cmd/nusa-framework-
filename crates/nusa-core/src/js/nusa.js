@@ -76,7 +76,7 @@
   }
 
   const nusa = {
-    version: 1, // harus sama dengan wire::PROTOCOL_VERSION
+    version: 2, // harus sama dengan wire::PROTOCOL_VERSION
     send: function () {},
     // Cerminkan route ke URL/riwayat browser. Dimatikan di webview native:
     // halaman dimuat dari HTML langsung dan WebKitGTK bisa macet pada pushState.
@@ -133,6 +133,7 @@
       case "ra": removeAttr(nodes.get(id), a); break;
       case "st": nodes.get(id).nodeValue = a; break;
       case "ap": nodes.get(id).appendChild(nodes.get(a)); break;
+      case "ib": nodes.get(id).insertBefore(nodes.get(a), nodes.get(b)); break;
       case "rp": { const old = nodes.get(id); old.replaceWith(nodes.get(a)); forget(old); break; }
       case "rm": { const n = nodes.get(id); n.remove(); forget(n); break; }
       case "nav": if (current !== a) { current = a; setUrl(a); } break;
