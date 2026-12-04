@@ -1,0 +1,11 @@
+[package]
+name = "nusa-native"
+description = "Renderer native (Windows, macOS, Linux, Android, iOS) untuk framework Nusa"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nusa-core.workspace = true
+tao = "0.38"
+wry = "0.58"
