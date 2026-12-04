@@ -423,9 +423,9 @@ fn oneshot_from_other_thread() {
 
 #[test]
 fn storage_memory_backend() {
-    crate::storage::set("a", "1");
+    crate::storage::set("a", "1").unwrap();
     assert_eq!(crate::storage::get("a").as_deref(), Some("1"));
-    crate::storage::remove("a");
+    crate::storage::remove("a").unwrap();
     assert_eq!(crate::storage::get("a"), None);
 }
 
@@ -1186,4 +1186,31 @@ mod policy_p0 {
             .iter()
             .any(|p| matches!(p, Patch::RemoveAttr { name, .. } if name == "href")));
     }
+}
+
+#[test]
+fn app_id_validation() {
+    use crate::{validate_app_id, Config};
+    for ok in [
+        "com.contoh.todo",
+        "todo-nusa",
+        "a",
+        "dev.nusa.showcase",
+        "app_1",
+    ] {
+        assert!(validate_app_id(ok).is_ok(), "{ok}");
+    }
+    for bad in [
+        "", "..", "../etc", "a/b", "a\\b", ".a", "a.", "a..b", "-a", "a b", "a:b", "%2e%2e", "é",
+        "C:",
+    ] {
+        assert!(validate_app_id(bad).is_err(), "{bad:?}");
+    }
+    assert!(validate_app_id(&"a".repeat(129)).is_err());
+    // app_id turunan dari judul selalu valid.
+    for title in ["Todo Nusa", "--", "", "Aplikasi ✨ Keren", "../../x"] {
+        let c = Config::new(title);
+        assert!(c.validate().is_ok(), "{title:?} -> {:?}", c.app_id);
+    }
+    assert_eq!(Config::new("Todo Nusa").app_id, "todo-nusa");
 }

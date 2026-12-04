@@ -24,6 +24,12 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets
       - run: cargo test --workspace
+      - name: E2E desktop (tutup jendela)
+        run: |
+          sudo apt-get install -y xvfb
+          pip install python-xlib
+          cargo build -p nusa-e2e-lifecycle
+          python3 tests/e2e/desktop-close.py target/debug/nusa-e2e-lifecycle
 
   web:
     name: Web (wasm32 + E2E Chromium)
