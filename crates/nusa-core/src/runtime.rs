@@ -122,6 +122,51 @@ fn node_key(n: &Node) -> Option<&str> {
     }
 }
 
+/// Hasher FNV-1a: jauh lebih murah daripada SipHash untuk key pendek dan
+/// ID numerik. Tidak tahan HashDoS, tetapi key berasal dari kode aplikasi.
+#[derive(Default, Clone, Copy)]
+struct Fnv(u64);
+
+impl std::hash::Hasher for Fnv {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = if self.0 == 0 {
+            0xcbf29ce484222325
+        } else {
+            self.0
+        };
+        for b in bytes {
+            h ^= *b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        self.0 = h;
+    }
+}
+
+type FastBuild = std::hash::BuildHasherDefault<Fnv>;
+type FastMap<K, V> = HashMap<K, V, FastBuild>;
+type FastSet<K> = std::collections::HashSet<K, FastBuild>;
+
+/// Periksa keunikan key di antara saudara. Key ganda dilaporkan (untuk
+/// pohon baru) dan membuat anak-anak di-diff berdasarkan posisi (ADR-003).
+fn unique_keys<'a>(parent: NodeId, keys: impl Iterator<Item = &'a str>, report: bool) -> bool {
+    let mut seen = FastSet::default();
+    for k in keys {
+        if !seen.insert(k) {
+            if report {
+                crate::diag::warn(format!(
+                    "key ganda {k:?} di antara anak node #{parent}. Key harus unik di antara \
+                     saudara; anak-anak ini di-diff berdasarkan posisi."
+                ));
+            }
+            return false;
+        }
+    }
+    true
+}
+
 /// Mesin UI yang tidak bergantung platform.
 ///
 /// Setiap runtime memiliki *scope* sendiri: sinyal yang dibuat selama setup
@@ -132,6 +177,12 @@ pub struct Runtime {
     root: Option<Mounted>,
     handlers: HashMap<(NodeId, String), Handler>,
     next_id: NodeId,
+    /// ID yang bisa dipakai ulang (dilepas di batch sebelumnya).
+    free_ids: Vec<NodeId>,
+    /// ID yang dilepas di batch ini; baru bebas setelah batch dikirim (ADR-003).
+    released_ids: Vec<NodeId>,
+    /// Node yang anak-anaknya terakhir di-diff dengan key unik.
+    unique_keyed: FastSet<NodeId>,
     scope: ScopeFlag,
     seen_epoch: u64,
 }
@@ -148,6 +199,9 @@ impl Runtime {
             root: None,
             handlers: HashMap::new(),
             next_id: 1,
+            free_ids: Vec::new(),
+            released_ids: Vec::new(),
+            unique_keyed: FastSet::default(),
             scope: Default::default(),
             seen_epoch: detached_epoch(),
         }
@@ -248,18 +302,39 @@ impl Runtime {
         self.handlers.len()
     }
 
-    fn flush(&self, mut patches: Vec<Patch>) -> Vec<Patch> {
+    fn flush(&mut self, mut patches: Vec<Patch>) -> Vec<Patch> {
         OUTBOX.with(|o| patches.append(&mut o.borrow_mut()));
+        // Batch ini selesai: ID yang dilepas di dalamnya boleh dipakai lagi.
+        self.free_ids.append(&mut self.released_ids);
         patches
     }
 
+    /// Jumlah ID node yang pernah dialokasikan (untuk diagnosis/tes).
+    pub fn allocated_ids(&self) -> u32 {
+        self.next_id - 1
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_next_id_for_test(&mut self, id: NodeId) {
+        self.next_id = id;
+    }
+
     fn alloc(&mut self) -> NodeId {
+        if let Some(id) = self.free_ids.pop() {
+            return id;
+        }
         let id = self.next_id;
-        self.next_id += 1;
+        self.next_id = self.next_id.checked_add(1).unwrap_or_else(|| {
+            panic!(
+                "Nusa: NodeId habis ({} node hidup sekaligus). Ini menandakan pohon UI \
+                 yang terus membesar tanpa node yang dihapus.",
+                u32::MAX
+            )
+        });
         id
     }
 
-    /// Hapus handler milik subtree yang dibuang.
+    /// Hapus handler milik subtree yang dibuang dan lepas ID-nya.
     fn forget(&mut self, m: &Mounted) {
         match m {
             Mounted::Element {
@@ -271,12 +346,14 @@ impl Runtime {
                 for e in events {
                     self.handlers.remove(&(*id, e.clone()));
                 }
+                self.released_ids.push(*id);
+                self.unique_keyed.remove(id);
                 for c in children {
                     self.forget(c);
                 }
             }
             Mounted::Memo { inner, .. } => self.forget(inner),
-            Mounted::Text { .. } => {}
+            Mounted::Text { id, .. } => self.released_ids.push(*id),
         }
     }
 
@@ -453,6 +530,38 @@ impl Runtime {
         out.push(Patch::Remove { id: m.id() });
     }
 
+    /// Apakah key lama dan baru sama-sama unik. Menghindari pemeriksaan penuh
+    /// bila daftar lama sudah terbukti unik dan key-nya tidak berubah.
+    fn keys_unique(&self, parent: NodeId, old: &[Mounted], new: &[Node]) -> bool {
+        let prev_unique = self.unique_keyed.contains(&parent);
+        if prev_unique {
+            let prefix = old
+                .iter()
+                .zip(new)
+                .take_while(|(o, n)| o.key() == node_key(n))
+                .count();
+            if prefix == old.len() {
+                if prefix == new.len() {
+                    return true; // key identik dengan daftar lama yang unik
+                }
+                // Hanya ada tambahan di akhir: cek key baru terhadap semua key.
+                let added: Vec<&str> = new[prefix..].iter().filter_map(node_key).collect();
+                let added_set: FastSet<&str> = added.iter().copied().collect();
+                let clash = added_set.len() != added.len()
+                    || old
+                        .iter()
+                        .filter_map(Mounted::key)
+                        .any(|k| added_set.contains(k));
+                if !clash {
+                    return true;
+                }
+                return unique_keys(parent, new.iter().filter_map(node_key), true);
+            }
+        }
+        unique_keys(parent, new.iter().filter_map(node_key), true)
+            && (prev_unique || unique_keys(parent, old.iter().filter_map(Mounted::key), false))
+    }
+
     fn diff_children(
         &mut self,
         parent: NodeId,
@@ -462,7 +571,13 @@ impl Runtime {
     ) -> Vec<Mounted> {
         let keyed = !new.is_empty()
             && new.iter().all(|n| node_key(n).is_some())
-            && old.iter().all(|m| m.key().is_some());
+            && old.iter().all(|m| m.key().is_some())
+            && self.keys_unique(parent, &old, &new);
+        if keyed {
+            self.unique_keyed.insert(parent);
+        } else {
+            self.unique_keyed.remove(&parent);
+        }
 
         if !keyed {
             let mut result = Vec::with_capacity(new.len());
@@ -531,12 +646,12 @@ impl Runtime {
     ) -> Vec<Mounted> {
         // Diff berdasarkan key: elemen dengan key sama dipakai ulang dan dipindah.
         let old_order: Vec<NodeId> = old.iter().map(Mounted::id).collect();
-        let mut by_key: HashMap<String, Mounted> = old
+        let mut by_key: FastMap<String, Mounted> = old
             .into_iter()
             .map(|m| (m.key().unwrap().to_string(), m))
             .collect();
         let mut result = Vec::with_capacity(new.len());
-        let mut fresh = std::collections::HashSet::new();
+        let mut fresh = FastSet::default();
         for n in new {
             let k = node_key(&n).unwrap().to_string();
             match by_key.remove(&k) {
@@ -558,7 +673,7 @@ impl Runtime {
             .map(Mounted::id)
             .filter(|id| !fresh.contains(id))
             .collect();
-        let kept_set: std::collections::HashSet<_> = kept.iter().copied().collect();
+        let kept_set: FastSet<_> = kept.iter().copied().collect();
         let kept_in_old_order: Vec<NodeId> = old_order
             .into_iter()
             .filter(|id| kept_set.contains(id))

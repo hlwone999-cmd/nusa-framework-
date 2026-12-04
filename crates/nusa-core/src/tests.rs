@@ -644,3 +644,243 @@ fn try_set_reports_busy() {
     assert_eq!(s.try_update(|v| *v = 3), Ok(()));
     assert_eq!(s.get(), 3);
 }
+
+// --- P0 VDOM: key ganda, NodeId reuse, urutan patch (ADR-003) ---
+
+fn capture_diag() -> std::rc::Rc<std::cell::RefCell<Vec<String>>> {
+    let log: std::rc::Rc<std::cell::RefCell<Vec<String>>> = Default::default();
+    let l = log.clone();
+    crate::diag::set_sink(move |_, m| l.borrow_mut().push(m.to_string()));
+    log
+}
+
+/// Bentuk pohon yang diharapkan, dalam format yang sama dengan FakeDom::render.
+fn expected(n: &Node) -> String {
+    match n {
+        Node::Text(t) => format!("#{t}()"),
+        Node::Memo(m) => expected(&(m.render)()),
+        Node::Element(e) => {
+            let kids: Vec<String> = e.children.iter().map(expected).collect();
+            format!("{}({})", e.tag, kids.join(","))
+        }
+    }
+}
+
+#[test]
+fn duplicate_keys_are_reported_and_still_correct() {
+    let log = capture_diag();
+    let items = Signal::new(vec!["a", "b"]);
+    let i = items.clone();
+    let view = move || -> Node {
+        ul().children(i.get().into_iter().map(|s| li().key(s).child(s)))
+            .into()
+    };
+    let v2 = view.clone();
+    let mut rt = Runtime::new(view);
+    let mut dom = FakeDom::default();
+    dom.apply(&rt.mount());
+    items.set(vec!["a", "a", "b"]);
+    dom.apply(&rt.update_if_dirty());
+    assert!(
+        log.borrow().iter().any(|m| m.contains("key ganda \"a\"")),
+        "{:?}",
+        log.borrow()
+    );
+    let root = dom.nodes[&0].1[0];
+    assert_eq!(dom.render(root), expected(&v2()));
+    // Kembali ke key unik: tidak ada node yang hilang/ganda.
+    items.set(vec!["b", "a"]);
+    dom.apply(&rt.update_if_dirty());
+    assert_eq!(dom.render(root), expected(&v2()));
+}
+
+#[test]
+fn node_ids_are_reused_after_batch() {
+    let flag = Signal::new(true);
+    let f = flag.clone();
+    let mut rt = Runtime::new(move || {
+        div()
+            .child(if f.get() {
+                p().child("a")
+            } else {
+                span().child("b")
+            })
+            .into()
+    });
+    let mut dom = FakeDom::default();
+    dom.apply(&rt.mount());
+    for i in 0..10_000 {
+        flag.set(i % 2 == 0);
+        let patches = rt.update_if_dirty();
+        // Di dalam satu batch, ID baru tidak boleh sama dengan ID yang dilepas.
+        let created: Vec<u32> = patches
+            .iter()
+            .filter_map(|p| match p {
+                CreateElement { id, .. } | CreateText { id, .. } => Some(*id),
+                _ => None,
+            })
+            .collect();
+        if let Some(Replace { old, .. }) = patches.iter().find(|p| matches!(p, Replace { .. })) {
+            assert!(
+                !created.contains(old),
+                "ID {old} dipakai ulang di batch yang sama"
+            );
+        }
+        dom.apply(&patches);
+    }
+    assert!(
+        rt.allocated_ids() <= 8,
+        "ID terus bertambah: {}",
+        rt.allocated_ids()
+    );
+    let root = dom.nodes[&0].1[0];
+    assert_eq!(dom.render(root), "div(span(#b()))");
+}
+
+#[test]
+#[should_panic(expected = "NodeId habis")]
+fn node_id_overflow_panics_explicitly() {
+    let mut rt = Runtime::new(|| div().child("a").into());
+    rt.set_next_id_for_test(u32::MAX - 1);
+    rt.mount();
+}
+
+#[test]
+fn patch_order_children_complete_before_attach() {
+    let mut rt = Runtime::new(|| {
+        div()
+            .attr("id", "x")
+            .on_click(|| {})
+            .child(span().child("t"))
+            .into()
+    });
+    let p = rt.mount();
+    assert_eq!(
+        p,
+        vec![
+            CreateElement {
+                id: 1,
+                tag: "div".into()
+            },
+            SetAttr {
+                id: 1,
+                name: "id".into(),
+                value: "x".into()
+            },
+            Listen {
+                id: 1,
+                event: "click".into()
+            },
+            CreateElement {
+                id: 2,
+                tag: "span".into()
+            },
+            CreateText {
+                id: 3,
+                text: "t".into()
+            },
+            Append {
+                parent: 2,
+                child: 3
+            },
+            Append {
+                parent: 1,
+                child: 2
+            },
+            Append {
+                parent: 0,
+                child: 1
+            },
+        ]
+    );
+}
+
+#[test]
+fn randomized_nested_tree_with_replacements() {
+    // Seed dicatat agar kegagalan bisa direproduksi.
+    for seed in [1u64, 42, 2026, 987654321] {
+        let mut s = seed;
+        let mut rnd = move |n: usize| {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            (s % n as u64) as usize
+        };
+        let data: Signal<Vec<(u32, u32)>> = Signal::new((0..6).map(|k| (k, 0)).collect());
+        let d = data.clone();
+        let view = move || -> Node {
+            section()
+                .children(d.get().into_iter().map(|(k, v)| -> Node {
+                    // Nilai ganjil → <p>, genap → <div>: memicu Replace saat berubah.
+                    let body: Node = if v % 2 == 1 {
+                        p().child(format!("{k}:{v}")).into()
+                    } else {
+                        div().child(span().child(k)).child(v).into()
+                    };
+                    if k % 3 == 0 {
+                        memo((k, v), move || body.clone()).key(k).into()
+                    } else {
+                        li().key(k).child(body).into()
+                    }
+                }))
+                .into()
+        };
+        let v2 = view.clone();
+        let mut rt = Runtime::new(view);
+        let mut dom = FakeDom::default();
+        dom.apply(&rt.mount());
+        let mut next = 100;
+        for step in 0..400 {
+            data.update(|v| match rnd(6) {
+                0 if !v.is_empty() => {
+                    let j = rnd(v.len());
+                    v.remove(j);
+                }
+                1 => {
+                    let j = rnd(v.len() + 1);
+                    v.insert(j, (next, 0));
+                    next += 1;
+                }
+                2 if v.len() > 1 => {
+                    let (a, b) = (rnd(v.len()), rnd(v.len()));
+                    v.swap(a, b);
+                }
+                3 => v.reverse(),
+                _ if !v.is_empty() => {
+                    let j = rnd(v.len());
+                    v[j].1 += 1 + rnd(2) as u32;
+                }
+                _ => v.push((next, 1)),
+            });
+            dom.apply(&rt.update_if_dirty());
+            let root = dom.nodes[&0].1[0];
+            assert_eq!(
+                dom.render(root),
+                expected(&v2()),
+                "seed={seed} langkah={step}"
+            );
+        }
+    }
+}
+
+#[test]
+fn duplicate_key_appended_at_end_is_detected() {
+    let log = capture_diag();
+    let items = Signal::new(vec!["a", "b"]);
+    let i = items.clone();
+    let view = move || -> Node {
+        ul().children(i.get().into_iter().map(|s| li().key(s).child(s)))
+            .into()
+    };
+    let v2 = view.clone();
+    let mut rt = Runtime::new(view);
+    let mut dom = FakeDom::default();
+    dom.apply(&rt.mount());
+    items.set(vec!["a", "b", "c"]); // menandai daftar sebagai unik
+    dom.apply(&rt.update_if_dirty());
+    items.set(vec!["a", "b", "c", "a"]); // jalur cepat append dengan key bentrok
+    dom.apply(&rt.update_if_dirty());
+    assert!(log.borrow().iter().any(|m| m.contains("key ganda \"a\"")));
+    let root = dom.nodes[&0].1[0];
+    assert_eq!(dom.render(root), expected(&v2()));
+}

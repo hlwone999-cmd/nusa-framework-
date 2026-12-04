@@ -19,6 +19,13 @@ cargo run --release -p nusa-core --example bench
 Skenario "reactive update 1/100/1.000 subscriber" dari handoff belum bisa diukur
 karena dependency tracking per-sinyal belum ada (ADR-001, P1).
 
+## Setelah P0 VDOM (deteksi key ganda + hasher FNV)
+
+Lihat riwayat git untuk angka lengkap; ringkasnya pada mesin yang sama: ubah 1 dari
+10.000 tanpa memo 18,5 ms, dengan memo 4,7 ms, append 13,9 ms, prepend 19,1 ms (median).
+Versi pertama pemeriksaan key ganda memakai HashSet penuh setiap pembaruan dan sempat
+menaikkan median memo menjadi 13,0 ms; sudah diperbaiki sebelum merge.
+
 ## Baseline 2026-12-04
 
     Lingkungan: linux x86_64 | profil: release

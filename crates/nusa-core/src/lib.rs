@@ -12,6 +12,7 @@
 //! * [`js`]: jembatan ke Web API (kamera, clipboard, dll.).
 //! * [`storage`]: penyimpanan persisten.
 
+pub mod diag;
 pub mod http;
 pub mod js;
 pub mod node;
