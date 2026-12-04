@@ -18,7 +18,10 @@ use quote::{quote, quote_spanned};
 /// ```
 #[proc_macro]
 pub fn view(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
-    let mut p = Parser { tokens: TokenStream::from(input).into_iter().collect(), pos: 0 };
+    let mut p = Parser {
+        tokens: TokenStream::from(input).into_iter().collect(),
+        pos: 0,
+    };
     match p.nodes(None) {
         Ok(nodes) => {
             let out = match nodes.len() {
@@ -155,7 +158,10 @@ impl Parser {
                         self.pos += 2;
                         let (name, span) = self.name(false)?;
                         if name != tag {
-                            return Err((span, format!("view!: diharapkan `</{tag}>`, ditemukan `</{name}>`")));
+                            return Err((
+                                span,
+                                format!("view!: diharapkan `</{tag}>`, ditemukan `</{name}>`"),
+                            ));
                         }
                         self.expect_punct('>')?;
                         return Ok(out);
@@ -163,17 +169,22 @@ impl Parser {
                     out.push(self.element()?);
                 }
                 Some(TokenTree::Literal(_)) => {
-                    let Some(TokenTree::Literal(l)) = self.next() else { unreachable!() };
+                    let Some(TokenTree::Literal(l)) = self.next() else {
+                        unreachable!()
+                    };
                     out.push(ViewNode::Text(l));
                 }
                 Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
-                    let Some(TokenTree::Group(g)) = self.next() else { unreachable!() };
+                    let Some(TokenTree::Group(g)) = self.next() else {
+                        unreachable!()
+                    };
                     out.push(ViewNode::Expr(g));
                 }
                 Some(t) => {
                     return Err((
                         t.span(),
-                        "view!: teks harus dalam tanda kutip (\"...\") dan ekspresi dalam {...}".into(),
+                        "view!: teks harus dalam tanda kutip (\"...\") dan ekspresi dalam {...}"
+                            .into(),
                     ))
                 }
             }
@@ -192,7 +203,10 @@ impl Parser {
                 let inner = g.stream();
                 Ok(Some(quote!({ #inner })))
             }
-            _ => Err((span, "view!: nilai atribut harus \"teks\" atau {ekspresi}".into())),
+            _ => Err((
+                span,
+                "view!: nilai atribut harus \"teks\" atau {ekspresi}".into(),
+            )),
         }
     }
 
@@ -225,7 +239,11 @@ impl Parser {
             self.pos += 1;
         }
         self.expect_punct('>')?;
-        let children = if self_closing { Vec::new() } else { self.nodes(Some(&tag))? };
+        let children = if self_closing {
+            Vec::new()
+        } else {
+            self.nodes(Some(&tag))?
+        };
 
         if is_component {
             let ty = Ident::new(&tag, tag_span);
@@ -279,7 +297,10 @@ fn element_attr(name: &str, span: Span, value: Option<TokenStream>) -> Result<To
         return Ok(quote_spanned!(span=> .class_if(#class, #cond)));
     }
     if name.contains(':') {
-        return Err((span, format!("view!: awalan atribut `{name}` tidak dikenal (pakai on: atau class:)")));
+        return Err((
+            span,
+            format!("view!: awalan atribut `{name}` tidak dikenal (pakai on: atau class:)"),
+        ));
     }
     Ok(match (name, value) {
         ("key", v) => {

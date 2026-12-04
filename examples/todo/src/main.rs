@@ -48,13 +48,20 @@ fn todo_item(todo: &Todo, todos: &Signal<Vec<Todo>>) -> Element {
                 .attr("type", "checkbox")
                 .flag("checked", todo.done)
                 .on_toggle(move |on| {
-                    t1.update(|v| v.iter_mut().filter(|t| t.id == id).for_each(|t| t.done = on))
+                    t1.update(|v| {
+                        v.iter_mut()
+                            .filter(|t| t.id == id)
+                            .for_each(|t| t.done = on)
+                    })
                 }),
         )
         .child(span().child(&todo.title))
-        .child(button().attr("title", "Hapus").child("✕").on_click(move || {
-            t2.update(|v| v.retain(|t| t.id != id))
-        }))
+        .child(
+            button()
+                .attr("title", "Hapus")
+                .child("✕")
+                .on_click(move || t2.update(|v| v.retain(|t| t.id != id))),
+        )
 }
 
 fn filter_button(label: &str, value: Filter, filter: &Signal<Filter>) -> Element {
@@ -68,8 +75,16 @@ fn filter_button(label: &str, value: Filter, filter: &Signal<Filter>) -> Element
 fn main() {
     nusa::launch(Config::new("Todo Nusa").size(520.0, 640.0).css(CSS), || {
         let todos = Signal::new(vec![
-            Todo { id: 1, title: "Belajar Rust".into(), done: true },
-            Todo { id: 2, title: "Bangun aplikasi dengan Nusa".into(), done: false },
+            Todo {
+                id: 1,
+                title: "Belajar Rust".into(),
+                done: true,
+            },
+            Todo {
+                id: 2,
+                title: "Bangun aplikasi dengan Nusa".into(),
+                done: false,
+            },
         ]);
         let draft = Signal::new(String::new());
         let filter = Signal::new(Filter::All);
@@ -84,7 +99,13 @@ fn main() {
                 }
                 let id = n.get();
                 n.set(id + 1);
-                t.update(|v| v.push(Todo { id, title, done: false }));
+                t.update(|v| {
+                    v.push(Todo {
+                        id,
+                        title,
+                        done: false,
+                    })
+                });
                 d2.set(String::new());
             };
 
@@ -127,9 +148,11 @@ fn main() {
                         .child(filter_button("Semua", Filter::All, &filter))
                         .child(filter_button("Aktif", Filter::Active, &filter))
                         .child(filter_button("Selesai", Filter::Done, &filter))
-                        .child(button().child("Hapus selesai").on_click(move || {
-                            tc.update(|v| v.retain(|t| !t.done))
-                        })),
+                        .child(
+                            button()
+                                .child("Hapus selesai")
+                                .on_click(move || tc.update(|v| v.retain(|t| !t.done))),
+                        ),
                 )
                 .into()
         }

@@ -13,28 +13,49 @@ button.sekunder { background: #e7e1d7; color: #222; }
 ";
 
 fn main() {
-    nusa::launch(Config::new("Penghitung Nusa").size(400.0, 420.0).css(CSS), || {
-        let count = Signal::new(0);
-        let seconds = Signal::new(0u32);
+    nusa::launch(
+        Config::new("Penghitung Nusa").size(400.0, 420.0).css(CSS),
+        || {
+            let count = Signal::new(0);
+            let seconds = Signal::new(0u32);
 
-        let s = seconds.clone();
-        interval(1000, move || s.update(|n| *n += 1));
+            let s = seconds.clone();
+            interval(1000, move || s.update(|n| *n += 1));
 
-        move || {
-            let (inc, dec, reset) = (count.clone(), count.clone(), count.clone());
-            div()
-                .class("kartu")
-                .child(h2().child("Penghitung"))
-                .child(div().class("nilai").id("nilai").child(count.get()))
-                .child(
-                    div()
-                        .class("tombol")
-                        .child(button().id("kurang").child("−").on_click(move || dec.update(|n| *n -= 1)))
-                        .child(button().id("tambah").child("+").on_click(move || inc.update(|n| *n += 1)))
-                        .child(button().class("sekunder").child("Reset").on_click(move || reset.set(0))),
-                )
-                .child(p().class("detik").child(format!("Aplikasi berjalan {} detik", seconds.get())))
-                .into()
-        }
-    });
+            move || {
+                let (inc, dec, reset) = (count.clone(), count.clone(), count.clone());
+                div()
+                    .class("kartu")
+                    .child(h2().child("Penghitung"))
+                    .child(div().class("nilai").id("nilai").child(count.get()))
+                    .child(
+                        div()
+                            .class("tombol")
+                            .child(
+                                button()
+                                    .id("kurang")
+                                    .child("−")
+                                    .on_click(move || dec.update(|n| *n -= 1)),
+                            )
+                            .child(
+                                button()
+                                    .id("tambah")
+                                    .child("+")
+                                    .on_click(move || inc.update(|n| *n += 1)),
+                            )
+                            .child(
+                                button()
+                                    .class("sekunder")
+                                    .child("Reset")
+                                    .on_click(move || reset.set(0)),
+                            ),
+                    )
+                    .child(
+                        p().class("detik")
+                            .child(format!("Aplikasi berjalan {} detik", seconds.get())),
+                    )
+                    .into()
+            }
+        },
+    );
 }

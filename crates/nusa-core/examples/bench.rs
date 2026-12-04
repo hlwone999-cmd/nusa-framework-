@@ -29,7 +29,11 @@ fn stats(mut xs: Vec<f64>) -> Stats {
         median: xs[xs.len() / 2],
         p95: xs[((xs.len() as f64 * 0.95).ceil() as usize - 1).min(xs.len() - 1)],
         min: xs[0],
-        cv: if mean > 0.0 { var.sqrt() / mean * 100.0 } else { 0.0 },
+        cv: if mean > 0.0 {
+            var.sqrt() / mean * 100.0
+        } else {
+            0.0
+        },
     }
 }
 
@@ -97,11 +101,25 @@ fn measure_mount(n: usize) -> Vec<f64> {
 }
 
 fn main() {
-    println!("Lingkungan: {} {} | profil: {}", std::env::consts::OS, std::env::consts::ARCH,
-        if cfg!(debug_assertions) { "debug (JANGAN dipakai untuk perbandingan)" } else { "release" });
+    println!(
+        "Lingkungan: {} {} | profil: {}",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        if cfg!(debug_assertions) {
+            "debug (JANGAN dipakai untuk perbandingan)"
+        } else {
+            "release"
+        }
+    );
     println!("Warm-up {WARMUP}, iterasi terukur {ITERS}. Satuan: milidetik.\n");
-    println!("| {:<38} | {:>9} | {:>9} | {:>9} | {:>6} |", "Skenario", "median", "p95", "min", "CV");
-    println!("|{:-<40}|{:->11}|{:->11}|{:->11}|{:->8}|", "", "", "", "", "");
+    println!(
+        "| {:<38} | {:>9} | {:>9} | {:>9} | {:>6} |",
+        "Skenario", "median", "p95", "min", "CV"
+    );
+    println!(
+        "|{:-<40}|{:->11}|{:->11}|{:->11}|{:->8}|",
+        "", "", "", "", ""
+    );
 
     for n in [100, 1_000, 10_000] {
         report(&format!("render awal {n} baris"), measure_mount(n));
@@ -111,17 +129,38 @@ fn main() {
         let j = (i * 7919) % v.len();
         v[j] = 1_000_000 + i as u32;
     };
-    report("ubah 1 dari 10.000 (tanpa memo)", measure_update(n, false, change_one));
-    report("ubah 1 dari 10.000 (dengan memo)", measure_update(n, true, change_one));
-    report("append 1 ke 10.000", measure_update(n, false, |v, i| v.push(2_000_000 + i as u32)));
-    report("prepend 1 ke 10.000", measure_update(n, false, |v, i| v.insert(0, 3_000_000 + i as u32)));
-    report("hapus 1 dari tengah 10.000", measure_update(n, false, |v, _| {
-        let m = v.len() / 2;
-        v.remove(m);
-    }));
-    report("tukar 2 baris dari 10.000", measure_update(n, false, |v, i| {
-        let (a, b) = (i % v.len(), v.len() - 1 - i % v.len());
-        v.swap(a, b);
-    }));
-    report("balik urutan 1.000", measure_update(1_000, false, |v, _| v.reverse()));
+    report(
+        "ubah 1 dari 10.000 (tanpa memo)",
+        measure_update(n, false, change_one),
+    );
+    report(
+        "ubah 1 dari 10.000 (dengan memo)",
+        measure_update(n, true, change_one),
+    );
+    report(
+        "append 1 ke 10.000",
+        measure_update(n, false, |v, i| v.push(2_000_000 + i as u32)),
+    );
+    report(
+        "prepend 1 ke 10.000",
+        measure_update(n, false, |v, i| v.insert(0, 3_000_000 + i as u32)),
+    );
+    report(
+        "hapus 1 dari tengah 10.000",
+        measure_update(n, false, |v, _| {
+            let m = v.len() / 2;
+            v.remove(m);
+        }),
+    );
+    report(
+        "tukar 2 baris dari 10.000",
+        measure_update(n, false, |v, i| {
+            let (a, b) = (i % v.len(), v.len() - 1 - i % v.len());
+            v.swap(a, b);
+        }),
+    );
+    report(
+        "balik urutan 1.000",
+        measure_update(1_000, false, |v, _| v.reverse()),
+    );
 }

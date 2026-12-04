@@ -96,8 +96,15 @@ pub fn run_ready() -> bool {
                 continue;
             };
             ran = true;
-            let waker = Waker::from(Arc::new(TaskWaker { id, shared: shared.clone() }));
-            if task.as_mut().poll(&mut Context::from_waker(&waker)).is_pending() {
+            let waker = Waker::from(Arc::new(TaskWaker {
+                id,
+                shared: shared.clone(),
+            }));
+            if task
+                .as_mut()
+                .poll(&mut Context::from_waker(&waker))
+                .is_pending()
+            {
                 EXEC.with(|e| e.borrow_mut().tasks.insert(id, task));
             }
         }
@@ -107,7 +114,10 @@ pub fn run_ready() -> bool {
 /// Kanal satu kali: dipakai untuk menyerahkan hasil dari thread lain
 /// (mis. permintaan HTTP) ke task async.
 pub fn oneshot<T>() -> (Sender<T>, Receiver<T>) {
-    let s = Arc::new(Mutex::new(Slot { value: None, waker: None }));
+    let s = Arc::new(Mutex::new(Slot {
+        value: None,
+        waker: None,
+    }));
     (Sender(s.clone()), Receiver(s))
 }
 

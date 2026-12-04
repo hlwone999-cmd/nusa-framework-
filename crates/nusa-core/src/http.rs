@@ -12,7 +12,11 @@ pub struct Request {
 
 impl Request {
     pub fn new(method: &str, url: &str) -> Self {
-        Request { method: method.into(), url: url.into(), ..Default::default() }
+        Request {
+            method: method.into(),
+            url: url.into(),
+            ..Default::default()
+        }
     }
     pub fn header(mut self, name: &str, value: &str) -> Self {
         self.headers.push((name.into(), value.into()));
