@@ -31,6 +31,7 @@ pub fn render_to_string(node: &Node) -> String {
 fn write(node: &Node, out: &mut String) {
     match node {
         Node::Text(t) => escape(t, out),
+        Node::Memo(m) => write(&(m.render)(), out),
         Node::Element(e) => {
             out.push('<');
             out.push_str(&e.tag);

@@ -132,7 +132,224 @@ fn wire_roundtrip() {
         Append { parent: 0, child: 1 },
     ]);
     assert_eq!(json, "[[\"el\",1,\"div\"],[\"st\",2,\"a\\\"\\u003c/script>\\n\"],[\"ap\",0,1]]");
-    let (id, e) = wire::decode_event("7\x1finput\x1fhalo\x1f0\x1f").unwrap();
-    assert_eq!((id, e.name.as_str(), e.value.as_str(), e.checked), (7, "input", "halo", false));
+    let (id, e) = wire::decode_event("7\x1finput\x1f0\x1f\x1fhalo\x1fdunia").unwrap();
+    assert_eq!((id, e.name.as_str(), e.value.as_str(), e.checked), (7, "input", "halo\x1fdunia", false));
     assert!(wire::decode_event("x").is_none());
+}
+
+#[test]
+fn memo_skips_render_when_deps_same() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let calls = Rc::new(Cell::new(0));
+    let other = Signal::new(0);
+    let label = Signal::new("a".to_string());
+    let (c, o, l) = (calls.clone(), other.clone(), label.clone());
+    let mut rt = Runtime::new(move || {
+        let calls = c.clone();
+        let text = l.get();
+        let t2 = text.clone();
+        div()
+            .child(o.get())
+            .child(memo(&text, move || {
+                calls.set(calls.get() + 1);
+                span().child(t2.clone()).into()
+            }))
+            .into()
+    });
+    rt.mount();
+    assert_eq!(calls.get(), 1);
+    other.set(5);
+    let p = rt.update_if_dirty();
+    assert_eq!(calls.get(), 1, "memo tidak boleh dirender ulang");
+    assert_eq!(p, vec![SetText { id: 2, text: "5".into() }]);
+    label.set("b".into());
+    let p = rt.update_if_dirty();
+    assert_eq!(calls.get(), 2);
+    assert_eq!(p, vec![SetText { id: 4, text: "b".into() }]);
+}
+
+#[test]
+fn memo_keeps_handlers_and_removal_cleans_them() {
+    let clicked = Signal::new(0);
+    let show = Signal::new(true);
+    let (c, s) = (clicked.clone(), show.clone());
+    let mut rt = Runtime::new(move || {
+        let c = c.clone();
+        let btn = memo((), move || {
+            let c = c.clone();
+            button().on_click(move || c.update(|n| *n += 1)).into()
+        });
+        div().child(if s.get() { Some(btn) } else { None }).into()
+    });
+    rt.mount();
+    assert_eq!(rt.handler_count(), 1);
+    rt.dispatch(2, Event { name: "click".into(), ..Default::default() });
+    rt.dispatch(2, Event { name: "click".into(), ..Default::default() });
+    assert_eq!(clicked.get(), 2, "handler tetap hidup walau memo dilewati");
+    show.set(false);
+    rt.update_if_dirty();
+    assert_eq!(rt.handler_count(), 0, "handler subtree yang dihapus dibersihkan");
+}
+
+#[test]
+fn router_matches_and_navigates() {
+    use crate::router::{self, match_path};
+    assert_eq!(match_path("/user/:id", "/user/7").unwrap().get("id"), "7");
+    assert_eq!(match_path("/user/:id", "/user/7?tab=a").unwrap().get("id"), "7");
+    assert!(match_path("/user/:id", "/user").is_none());
+    assert!(match_path("/", "/x").is_none());
+    assert_eq!(match_path("/file/*", "/file/a/b").unwrap().get("*"), "a/b");
+
+    let mut rt = Runtime::new(|| {
+        Router::new()
+            .route("/", |_| text("home"))
+            .route("/u/:id", |p| text(format!("user {}", p.get("id"))))
+            .fallback(|| text("404"))
+            .view()
+    });
+    rt.mount();
+    // Dari platform (klik link / tombol back)
+    let p = rt.dispatch(0, Event { name: "route".into(), value: "/u/3".into(), ..Default::default() });
+    assert_eq!(p, vec![SetText { id: 1, text: "user 3".into() }]);
+    // Dari Rust
+    router::navigate("/zzz");
+    let p = rt.update_if_dirty();
+    assert_eq!(
+        p,
+        vec![SetText { id: 1, text: "404".into() }, Navigate { path: "/zzz".into() }]
+    );
+    router::navigate("/");
+    rt.update_if_dirty();
+}
+
+#[test]
+fn spawn_and_js_eval_roundtrip() {
+    let result = Signal::new(String::new());
+    let r = result.clone();
+    let mut rt = Runtime::new(move || text(r.get()));
+    rt.mount();
+    let r = result.clone();
+    crate::spawn(async move {
+        let v = crate::js::eval("return 1 + 1").await;
+        r.set(format!("{v:?}"));
+    });
+    crate::task::run_ready();
+    let p = rt.update_if_dirty();
+    let Some(Eval { id, code }) = p.last().cloned() else { panic!("{p:?}") };
+    assert_eq!(code, "return 1 + 1");
+    // Interpreter membalas
+    let p = rt.dispatch(0, Event { name: "eval".into(), value: format!("{id}\x1eok\x1e2"), ..Default::default() });
+    assert!(p.is_empty(), "task belum dipoll");
+    crate::task::run_ready();
+    let p = rt.update_if_dirty();
+    assert_eq!(p, vec![SetText { id: 1, text: "Ok(\"2\")".into() }]);
+}
+
+#[test]
+fn oneshot_from_other_thread() {
+    let done = Signal::new(0);
+    let d = done.clone();
+    let (tx, rx) = crate::task::oneshot::<i32>();
+    crate::spawn(async move { d.set(rx.await) });
+    crate::task::run_ready();
+    std::thread::spawn(move || tx.send(42)).join().unwrap();
+    crate::task::run_ready();
+    assert_eq!(done.get(), 42);
+}
+
+#[test]
+fn storage_memory_backend() {
+    crate::storage::set("a", "1");
+    assert_eq!(crate::storage::get("a").as_deref(), Some("1"));
+    crate::storage::remove("a");
+    assert_eq!(crate::storage::get("a"), None);
+}
+
+/// DOM tiruan untuk memverifikasi patch.
+#[derive(Default)]
+struct FakeDom {
+    nodes: std::collections::HashMap<u32, (String, Vec<u32>)>, // tag/teks, anak
+    parent: std::collections::HashMap<u32, u32>,
+}
+
+impl FakeDom {
+    fn detach(&mut self, id: u32) {
+        if let Some(p) = self.parent.remove(&id) {
+            self.nodes.get_mut(&p).unwrap().1.retain(|c| *c != id);
+        }
+    }
+    fn apply(&mut self, patches: &[crate::Patch]) {
+        use crate::Patch::*;
+        self.nodes.entry(0).or_default();
+        for p in patches {
+            match p {
+                CreateElement { id, tag } => { self.nodes.insert(*id, (tag.clone(), vec![])); }
+                CreateText { id, text } => { self.nodes.insert(*id, (format!("#{text}"), vec![])); }
+                SetText { id, text } => self.nodes.get_mut(id).unwrap().0 = format!("#{text}"),
+                Append { parent, child } => {
+                    self.detach(*child);
+                    self.nodes.get_mut(parent).unwrap().1.push(*child);
+                    self.parent.insert(*child, *parent);
+                }
+                Replace { old, new } => {
+                    let p = self.parent[old];
+                    let kids = &mut self.nodes.get_mut(&p).unwrap().1;
+                    let i = kids.iter().position(|c| c == old).unwrap();
+                    kids[i] = *new;
+                    self.parent.remove(old);
+                    self.parent.insert(*new, p);
+                }
+                Remove { id } => self.detach(*id),
+                _ => {}
+            }
+        }
+    }
+    fn render(&self, id: u32) -> String {
+        let (label, kids) = &self.nodes[&id];
+        let inner: Vec<String> = kids.iter().map(|k| self.render(*k)).collect();
+        format!("{label}({})", inner.join(","))
+    }
+}
+
+#[test]
+fn randomized_keyed_list_diff_matches_expected() {
+    // Generator acak sederhana (deterministik).
+    let mut seed = 12345u64;
+    let mut rnd = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as usize
+    };
+    for use_memo in [false, true] {
+        let items = Signal::new((0..8).collect::<Vec<u32>>());
+        let i = items.clone();
+        let mut rt = Runtime::new(move || {
+            ul().children(i.get().into_iter().map(|k| -> Node {
+                if use_memo {
+                    memo(k, move || li().child(k).into()).key(k).into()
+                } else {
+                    li().key(k).child(k).into()
+                }
+            }))
+            .into()
+        });
+        let mut dom = FakeDom::default();
+        dom.apply(&rt.mount());
+        let mut next = 100;
+        for _ in 0..500 {
+            items.update(|v| match rnd(5) {
+                0 if !v.is_empty() => { let j = rnd(v.len()); v.remove(j); }
+                1 => { let j = rnd(v.len() + 1); v.insert(j, next); next += 1; }
+                2 if v.len() > 1 => { let (a, b) = (rnd(v.len()), rnd(v.len())); v.swap(a, b); }
+                3 => v.reverse(),
+                _ => { v.push(next); next += 1; }
+            });
+            dom.apply(&rt.update_if_dirty());
+            let expected: Vec<String> = items.get().iter().map(|k| format!("li(#{k}())")).collect();
+            let root = dom.nodes[&0].1[0];
+            assert_eq!(dom.render(root), format!("ul({})", expected.join(",")), "memo={use_memo}");
+        }
+    }
 }

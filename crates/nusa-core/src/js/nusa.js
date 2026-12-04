@@ -7,6 +7,11 @@
   const handlers = new Map(); // id -> { event: fn }
   const SEP = "\x1f";
 
+  // Format pesan: id␟nama␟checked␟key␟value
+  function emit(id, name, value, checked, key) {
+    nusa.send([id, name, checked ? "1" : "0", key || "", value].join(SEP));
+  }
+
   function forget(node) {
     const walker = document.createTreeWalker(node, NodeFilter.SHOW_ALL);
     let n = node;
@@ -29,9 +34,51 @@
     el.removeAttribute(name);
   }
 
+  // Route aktif disimpan sendiri; URL hanya dicerminkan bila webview mengizinkan
+  // (halaman native dimuat dari HTML langsung sehingga hash tidak selalu berfungsi).
+  let current = location.hash.slice(1) || "/";
+  function route() { return current; }
+  function setUrl(path) {
+    if (!nusa.urlSync) return;
+    try { if ((location.hash.slice(1) || "/") !== path) history.pushState(null, "", "#" + path); } catch (e) {}
+  }
+  function go(path, fromUrl) {
+    if (path === current) return;
+    current = path;
+    if (!fromUrl) setUrl(path);
+    emit(0, "route", path, false, "");
+  }
+
+  function evaluate(id, code) {
+    let p;
+    try { p = Promise.resolve(new Function("return (async () => {" + code + "\n})()")()); }
+    catch (e) { p = Promise.reject(e); }
+    p.then(
+      (r) => emit(0, "eval", id + "\x1eok\x1e" + (r === undefined || r === null ? "" : typeof r === "string" ? r : JSON.stringify(r)), false, ""),
+      (e) => emit(0, "eval", id + "\x1eerr\x1e" + (e && e.message ? e.message : String(e)), false, ""),
+    );
+  }
+
   const nusa = {
     send: function () {},
+    // Cerminkan route ke URL/riwayat browser. Dimatikan di webview native:
+    // halaman dimuat dari HTML langsung dan WebKitGTK bisa macet pada pushState.
+    urlSync: true,
     mount(root) { nodes.set(0, root); ids.set(root, 0); },
+    // Dipanggil setelah `send` terpasang.
+    start() {
+      const fromUrl = () => go(location.hash.slice(1) || "/", true);
+      window.addEventListener("hashchange", fromUrl);
+      window.addEventListener("popstate", fromUrl);
+      // Tangani klik tautan internal sendiri agar bekerja sama di semua webview.
+      document.addEventListener("click", (e) => {
+        const a = e.target.closest && e.target.closest('a[href^="#/"]');
+        if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+        e.preventDefault();
+        go(a.getAttribute("href").slice(1), false);
+      });
+      if (current !== "/") emit(0, "route", current, false, "");
+    },
     apply(patches) {
       for (const p of patches) {
         const [op, id, a, b] = p;
@@ -44,13 +91,15 @@
           case "ap": nodes.get(id).appendChild(nodes.get(a)); break;
           case "rp": { const old = nodes.get(id); old.replaceWith(nodes.get(a)); forget(old); break; }
           case "rm": { const n = nodes.get(id); n.remove(); forget(n); break; }
+          case "nav": if (current !== a) { current = a; setUrl(a); } break;
+          case "ev": evaluate(id, a); break;
           case "on": {
             const el = nodes.get(id);
             const fn = (ev) => {
               if (a === "submit") ev.preventDefault();
               const t = ev.currentTarget;
               const value = t.value !== undefined && t.value !== null ? String(t.value) : "";
-              nusa.send([id, a, value, t.checked ? "1" : "0", ev.key || ""].join(SEP));
+              emit(id, a, value, t.checked, ev.key);
             };
             let h = handlers.get(id);
             if (!h) { h = {}; handlers.set(id, h); }

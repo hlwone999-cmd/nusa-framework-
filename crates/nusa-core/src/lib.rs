@@ -7,14 +7,24 @@
 //! * [`Runtime`]: menjalankan render, diff, dan menghasilkan [`Patch`].
 //! * [`ssr`]: render ke string HTML.
 //! * [`wire`]: format pertukaran data dengan interpreter JS.
+//! * [`router`]: routing berbasis hash.
+//! * [`task`]: executor async ([`spawn`]).
+//! * [`js`]: jembatan ke Web API (kamera, clipboard, dll.).
+//! * [`storage`]: penyimpanan persisten.
 
+pub mod http;
+pub mod js;
 pub mod node;
+pub mod router;
 pub mod runtime;
 pub mod signal;
 pub mod ssr;
+pub mod storage;
+pub mod task;
 pub mod wire;
 
-pub use node::{el, tags, text, Element, Event, Handler, IntoChildren, Node};
+pub use node::{el, memo, tags, text, AttrValue, Component, Element, Event, Handler, IntoChildren, Memo, Node};
+pub use task::spawn;
 pub use runtime::{NodeId, Patch, Runtime};
 pub use signal::{interval, mark_dirty, take_intervals, Signal};
 
@@ -25,17 +35,29 @@ pub struct Config {
     pub width: f64,
     pub height: f64,
     pub css: String,
+    /// Pengenal aplikasi, mis. `"com.contoh.todo"`. Dipakai untuk nama folder data.
+    pub app_id: String,
 }
 
 impl Config {
     pub fn new(title: impl Into<String>) -> Self {
-        Config { title: title.into(), width: 900.0, height: 640.0, css: String::new() }
+        let title = title.into();
+        let app_id = title
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+            .collect();
+        Config { title, width: 900.0, height: 640.0, css: String::new(), app_id }
     }
 
     /// Ukuran jendela (desktop). Diabaikan di web dan mobile.
     pub fn size(mut self, width: f64, height: f64) -> Self {
         self.width = width;
         self.height = height;
+        self
+    }
+
+    pub fn app_id(mut self, id: impl Into<String>) -> Self {
+        self.app_id = id.into();
         self
     }
 
@@ -49,7 +71,10 @@ impl Config {
 /// Impor semua yang biasa dibutuhkan: `use nusa::prelude::*;`
 pub mod prelude {
     pub use crate::node::tags::*;
-    pub use crate::{el, interval, text, Config, Element, Event, IntoChildren, Node, Signal};
+    pub use crate::router::{link, navigate, Params, Router};
+    pub use crate::{
+        el, interval, memo, spawn, text, Component, Config, Element, Event, IntoChildren, Memo, Node, Signal,
+    };
 }
 
 #[cfg(test)]

@@ -1,7 +1,8 @@
 //! Format pertukaran data antara Rust dan interpreter JavaScript (`nusa.js`).
 //!
 //! * Patch → JSON array ringkas, mis. `[["el",1,"div"],["ap",0,1]]`.
-//! * Event → string dipisah karakter `\x1f`: `id␟nama␟value␟checked␟key`.
+//! * Event → string dipisah karakter `\x1f`: `id␟nama␟checked␟key␟value`
+//!   (value terakhir sehingga boleh berisi karakter apa pun).
 
 use crate::node::Event;
 use crate::runtime::{NodeId, Patch};
@@ -46,6 +47,8 @@ pub fn patches_to_json(patches: &[Patch]) -> String {
             Patch::Remove { id } => ("rm", *id, None, None),
             Patch::Listen { id, event } => ("on", *id, Some(event), None),
             Patch::Unlisten { id, event } => ("off", *id, Some(event), None),
+            Patch::Navigate { path } => ("nav", 0, Some(path), None),
+            Patch::Eval { id, code } => ("ev", *id, Some(code), None),
             Patch::Append { parent, child } => {
                 out.push_str(&format!("\"ap\",{parent},{child}]"));
                 continue;
@@ -69,11 +72,11 @@ pub fn patches_to_json(patches: &[Patch]) -> String {
 
 /// Urai pesan event dari interpreter JS. Mengembalikan `None` jika rusak.
 pub fn decode_event(msg: &str) -> Option<(NodeId, Event)> {
-    let mut parts = msg.split('\u{1f}');
+    let mut parts = msg.splitn(5, '\u{1f}');
     let id = parts.next()?.parse().ok()?;
     let name = parts.next()?.to_string();
-    let value = parts.next().unwrap_or_default().to_string();
     let checked = parts.next() == Some("1");
     let key = parts.next().unwrap_or_default().to_string();
+    let value = parts.next().unwrap_or_default().to_string();
     Some((id, Event { name, value, checked, key }))
 }

@@ -4,15 +4,17 @@
 //! Runtime tidak tahu apa pun tentang browser, desktop, atau mobile. Itulah
 //! yang membuat satu kode aplikasi bisa berjalan di semua platform.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 
 use crate::node::{Event, Handler, Node};
 use crate::signal::take_dirty;
 
-/// ID simpul di sisi platform. `0` adalah wadah root.
+/// ID simpul di sisi platform. `0` adalah wadah root sekaligus alamat
+/// event sistem (route, balasan JS).
 pub type NodeId = u32;
 
-/// Satu instruksi perubahan DOM.
+/// Satu instruksi untuk platform.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Patch {
     CreateElement { id: NodeId, tag: String },
@@ -26,10 +28,22 @@ pub enum Patch {
     Remove { id: NodeId },
     Listen { id: NodeId, event: String },
     Unlisten { id: NodeId, event: String },
+    /// Ubah URL hash (router).
+    Navigate { path: String },
+    /// Jalankan JavaScript dan kirim hasilnya kembali (lihat [`crate::js`]).
+    Eval { id: u32, code: String },
+}
+
+thread_local! {
+    static OUTBOX: RefCell<Vec<Patch>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Antrikan perintah non-DOM; dikirim bersama patch berikutnya.
+pub(crate) fn push_command(p: Patch) {
+    OUTBOX.with(|o| o.borrow_mut().push(p));
 }
 
 /// Simpul yang sudah terpasang di platform, beserta ID-nya.
-#[derive(Debug)]
 enum Mounted {
     Element {
         id: NodeId,
@@ -43,17 +57,23 @@ enum Mounted {
         id: NodeId,
         text: String,
     },
+    Memo {
+        hash: u64,
+        key: Option<String>,
+        inner: Box<Mounted>,
+    },
 }
 
 impl Mounted {
     fn id(&self) -> NodeId {
         match self {
             Mounted::Element { id, .. } | Mounted::Text { id, .. } => *id,
+            Mounted::Memo { inner, .. } => inner.id(),
         }
     }
     fn key(&self) -> Option<&str> {
         match self {
-            Mounted::Element { key, .. } => key.as_deref(),
+            Mounted::Element { key, .. } | Mounted::Memo { key, .. } => key.as_deref(),
             Mounted::Text { .. } => None,
         }
     }
@@ -62,6 +82,7 @@ impl Mounted {
 fn node_key(n: &Node) -> Option<&str> {
     match n {
         Node::Element(e) => e.key.as_deref(),
+        Node::Memo(m) => m.key.as_deref(),
         Node::Text(_) => None,
     }
 }
@@ -76,50 +97,50 @@ pub struct Runtime {
 
 impl Runtime {
     /// `render` dipanggil setiap kali state berubah dan harus mengembalikan
-    /// pohon UI lengkap.
+    /// pohon UI lengkap. Gunakan [`crate::memo`] untuk bagian yang mahal.
     pub fn new(render: impl FnMut() -> Node + 'static) -> Self {
-        Runtime {
-            render: Box::new(render),
-            root: None,
-            handlers: HashMap::new(),
-            next_id: 1,
-        }
+        Runtime { render: Box::new(render), root: None, handlers: HashMap::new(), next_id: 1 }
     }
 
     /// Render pertama: menghasilkan patch untuk membangun seluruh UI di root (id 0).
     pub fn mount(&mut self) -> Vec<Patch> {
         take_dirty();
         let mut patches = Vec::new();
-        self.handlers.clear();
         let tree = (self.render)();
         let mounted = self.create(tree, &mut patches);
         patches.push(Patch::Append { parent: 0, child: mounted.id() });
         self.root = Some(mounted);
-        patches
+        self.flush(patches)
     }
 
     /// Teruskan event dari platform ke handler, lalu kembalikan patch
     /// jika state berubah.
     pub fn dispatch(&mut self, id: NodeId, event: Event) -> Vec<Patch> {
-        if let Some(h) = self.handlers.get(&(id, event.name.clone())).cloned() {
+        if id == 0 {
+            match event.name.as_str() {
+                "route" => crate::router::set(&event.value),
+                "eval" => crate::js::resolve(&event.value),
+                _ => {}
+            }
+        } else if let Some(h) = self.handlers.get(&(id, event.name.clone())).cloned() {
             h(event);
         }
         self.update_if_dirty()
     }
 
-    /// Render ulang hanya jika ada sinyal yang berubah (mis. dari timer).
+    /// Render ulang hanya jika ada sinyal yang berubah (mis. dari timer atau
+    /// task async), dan kirim perintah yang tertunda.
     pub fn update_if_dirty(&mut self) -> Vec<Patch> {
         if take_dirty() {
             self.rerender()
         } else {
-            Vec::new()
+            self.flush(Vec::new())
         }
     }
 
     /// Paksa render ulang dan diff.
     pub fn rerender(&mut self) -> Vec<Patch> {
         let mut patches = Vec::new();
-        self.handlers.clear();
         let tree = (self.render)();
         let root = match self.root.take() {
             Some(old) => self.diff(old, tree, &mut patches),
@@ -130,8 +151,17 @@ impl Runtime {
             }
         };
         self.root = Some(root);
-        // Handler bisa mengubah sinyal lagi saat render; itu sudah tercakup.
         take_dirty();
+        self.flush(patches)
+    }
+
+    /// Jumlah handler event yang terdaftar (untuk diagnosis/tes).
+    pub fn handler_count(&self) -> usize {
+        self.handlers.len()
+    }
+
+    fn flush(&self, mut patches: Vec<Patch>) -> Vec<Patch> {
+        OUTBOX.with(|o| patches.append(&mut o.borrow_mut()));
         patches
     }
 
@@ -141,14 +171,35 @@ impl Runtime {
         id
     }
 
+    /// Hapus handler milik subtree yang dibuang.
+    fn forget(&mut self, m: &Mounted) {
+        match m {
+            Mounted::Element { id, events, children, .. } => {
+                for e in events {
+                    self.handlers.remove(&(*id, e.clone()));
+                }
+                for c in children {
+                    self.forget(c);
+                }
+            }
+            Mounted::Memo { inner, .. } => self.forget(inner),
+            Mounted::Text { .. } => {}
+        }
+    }
+
     fn create(&mut self, node: Node, out: &mut Vec<Patch>) -> Mounted {
-        let id = self.alloc();
         match node {
+            Node::Memo(m) => {
+                let inner = self.create((m.render)(), out);
+                Mounted::Memo { hash: m.hash, key: m.key, inner: Box::new(inner) }
+            }
             Node::Text(text) => {
+                let id = self.alloc();
                 out.push(Patch::CreateText { id, text: text.clone() });
                 Mounted::Text { id, text }
             }
             Node::Element(e) => {
+                let id = self.alloc();
                 out.push(Patch::CreateElement { id, tag: e.tag.clone() });
                 for (name, value) in &e.attrs {
                     out.push(Patch::SetAttr { id, name: name.clone(), value: value.clone() });
@@ -174,20 +225,33 @@ impl Runtime {
 
     fn diff(&mut self, old: Mounted, new: Node, out: &mut Vec<Patch>) -> Mounted {
         match (old, new) {
+            // Memo: dependensi sama → lewati render dan diff sepenuhnya.
+            (Mounted::Memo { hash, key, inner }, Node::Memo(m)) if key == m.key => {
+                if hash == m.hash {
+                    Mounted::Memo { hash, key, inner }
+                } else {
+                    let inner = self.diff(*inner, (m.render)(), out);
+                    Mounted::Memo { hash: m.hash, key, inner: Box::new(inner) }
+                }
+            }
+            (Mounted::Memo { inner, .. }, new @ (Node::Element(_) | Node::Text(_))) => {
+                self.diff(*inner, new, out)
+            }
+            (old @ (Mounted::Element { .. } | Mounted::Text { .. }), Node::Memo(m)) => {
+                let inner = self.diff(old, (m.render)(), out);
+                Mounted::Memo { hash: m.hash, key: m.key, inner: Box::new(inner) }
+            }
             (Mounted::Text { id, text }, Node::Text(new_text)) => {
                 if text != new_text {
                     out.push(Patch::SetText { id, text: new_text.clone() });
                 }
                 Mounted::Text { id, text: new_text }
             }
-            (
-                Mounted::Element { id, tag, key, attrs, events, children },
-                Node::Element(e),
-            ) if tag == e.tag && key == e.key => {
-                // Atribut
+            (Mounted::Element { id, tag, key, attrs, events, children }, Node::Element(e))
+                if tag == e.tag && key == e.key =>
+            {
                 for (name, value) in &e.attrs {
-                    let same = attrs.iter().any(|(n, v)| n == name && v == value);
-                    if !same {
+                    if !attrs.iter().any(|(n, v)| n == name && v == value) {
                         out.push(Patch::SetAttr { id, name: name.clone(), value: value.clone() });
                     }
                 }
@@ -196,7 +260,7 @@ impl Runtime {
                         out.push(Patch::RemoveAttr { id, name: name.clone() });
                     }
                 }
-                // Event: closure baru selalu menggantikan yang lama.
+                // Closure baru selalu menggantikan yang lama.
                 let mut new_events = Vec::new();
                 for (name, h) in e.listeners {
                     if !new_events.contains(&name) {
@@ -209,25 +273,25 @@ impl Runtime {
                 }
                 for name in events {
                     if !new_events.contains(&name) {
+                        self.handlers.remove(&(id, name.clone()));
                         out.push(Patch::Unlisten { id, event: name });
                     }
                 }
                 let children = self.diff_children(id, children, e.children, out);
-                Mounted::Element {
-                    id,
-                    tag,
-                    key,
-                    attrs: e.attrs,
-                    events: new_events,
-                    children,
-                }
+                Mounted::Element { id, tag, key, attrs: e.attrs, events: new_events, children }
             }
             (old, new) => {
+                self.forget(&old);
                 let m = self.create(new, out);
                 out.push(Patch::Replace { old: old.id(), new: m.id() });
                 m
             }
         }
+    }
+
+    fn remove(&mut self, m: Mounted, out: &mut Vec<Patch>) {
+        self.forget(&m);
+        out.push(Patch::Remove { id: m.id() });
     }
 
     fn diff_children(
@@ -242,7 +306,6 @@ impl Runtime {
             && old.iter().all(|m| m.key().is_some());
 
         if !keyed {
-            // Diff berdasarkan posisi.
             let mut result = Vec::with_capacity(new.len());
             let mut old_iter = old.into_iter();
             for n in new {
@@ -256,38 +319,78 @@ impl Runtime {
                 }
             }
             for o in old_iter {
-                out.push(Patch::Remove { id: o.id() });
+                self.remove(o, out);
             }
             return result;
         }
 
+        // Jalur cepat: awalan dengan key yang sama dan berurutan di-diff di
+        // tempat tanpa HashMap (kasus paling umum: mengubah satu item).
+        let mut old = old;
+        let mut new = new;
+        let prefix = old
+            .iter()
+            .zip(new.iter())
+            .take_while(|(o, n)| o.key() == node_key(n))
+            .count();
+        let old_rest = old.split_off(prefix);
+        let new_rest = new.split_off(prefix);
+        let mut result: Vec<Mounted> = Vec::with_capacity(prefix + new_rest.len());
+        for (o, n) in old.into_iter().zip(new) {
+            result.push(self.diff(o, n, out));
+        }
+        if old_rest.is_empty() && new_rest.is_empty() {
+            return result;
+        }
+        if old_rest.is_empty() {
+            for n in new_rest {
+                let m = self.create(n, out);
+                out.push(Patch::Append { parent, child: m.id() });
+                result.push(m);
+            }
+            return result;
+        }
+        let rest = self.diff_keyed(parent, old_rest, new_rest, out);
+        // Sisa yang tidak berurutan: susun ulang hanya bagian itu (awalan
+        // sudah di posisi yang benar karena Append memindah ke akhir).
+        result.extend(rest);
+        result
+    }
+
+    fn diff_keyed(
+        &mut self,
+        parent: NodeId,
+        old: Vec<Mounted>,
+        new: Vec<Node>,
+        out: &mut Vec<Patch>,
+    ) -> Vec<Mounted> {
         // Diff berdasarkan key: elemen dengan key sama dipakai ulang dan dipindah.
         let old_order: Vec<NodeId> = old.iter().map(Mounted::id).collect();
-        let mut by_key: HashMap<String, Mounted> = old
-            .into_iter()
-            .map(|m| (m.key().unwrap().to_string(), m))
-            .collect();
+        let mut by_key: HashMap<String, Mounted> =
+            old.into_iter().map(|m| (m.key().unwrap().to_string(), m)).collect();
         let mut result = Vec::with_capacity(new.len());
-        let mut fresh = Vec::new();
+        let mut fresh = std::collections::HashSet::new();
         for n in new {
             let k = node_key(&n).unwrap().to_string();
             match by_key.remove(&k) {
                 Some(o) => result.push(self.diff(o, n, out)),
                 None => {
                     let m = self.create(n, out);
-                    fresh.push(m.id());
+                    fresh.insert(m.id());
                     result.push(m);
                 }
             }
         }
         for (_, o) in by_key {
-            out.push(Patch::Remove { id: o.id() });
+            self.remove(o, out);
         }
-        // Jika urutan elemen lama yang tersisa berubah, susun ulang semuanya;
-        // jika tidak, cukup tambahkan elemen baru di tempatnya.
-        let kept: Vec<NodeId> = result.iter().map(Mounted::id).filter(|id| !fresh.contains(id)).collect();
+        // Bila elemen lama tetap berurutan dan elemen baru hanya di akhir,
+        // cukup tambahkan yang baru. Selain itu, susun ulang semuanya.
+        let kept: Vec<NodeId> =
+            result.iter().map(Mounted::id).filter(|id| !fresh.contains(id)).collect();
+        let kept_set: std::collections::HashSet<_> = kept.iter().copied().collect();
         let kept_in_old_order: Vec<NodeId> =
-            old_order.into_iter().filter(|id| kept.contains(id)).collect();
+            old_order.into_iter().filter(|id| kept_set.contains(id)).collect();
         let appended_only = kept == kept_in_old_order
             && result.iter().skip(kept.len()).all(|m| fresh.contains(&m.id()));
         for m in &result {

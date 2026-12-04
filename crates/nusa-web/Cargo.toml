@@ -8,5 +8,9 @@ license.workspace = true
 [dependencies]
 nusa-core.workspace = true
 wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
 js-sys = "0.3.107"
-web-sys = { version = "0.3.107", features = ["Window", "Document", "Element", "HtmlElement", "HtmlHeadElement", "Node"] }
+web-sys = { version = "0.3.107", features = [
+    "Window", "Document", "Element", "HtmlElement", "HtmlHeadElement", "Node", "Storage",
+    "Request", "RequestInit", "Response", "Headers",
+] }

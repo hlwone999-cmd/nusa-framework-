@@ -23,6 +23,41 @@ pub type Handler = Rc<dyn Fn(Event)>;
 pub enum Node {
     Element(Element),
     Text(String),
+    /// Subtree yang hanya dirender ulang bila dependensinya berubah.
+    Memo(Memo),
+}
+
+/// Lihat [`memo`].
+#[derive(Clone)]
+pub struct Memo {
+    pub hash: u64,
+    pub key: Option<String>,
+    pub render: Rc<dyn Fn() -> Node>,
+}
+
+impl Memo {
+    /// Key untuk daftar dinamis (lihat [`Element::key`]).
+    pub fn key(mut self, k: impl ToString) -> Self {
+        self.key = Some(k.to_string());
+        self
+    }
+}
+
+/// Bungkus bagian UI agar **tidak dirender dan tidak di-diff ulang** selama
+/// `deps` sama dengan render sebelumnya. Masukkan ke `deps` semua nilai yang
+/// dipakai `f`.
+///
+/// ```
+/// use nusa_core::prelude::*;
+/// let nama = String::from("Ani");
+/// let n = nama.clone();
+/// let baris = memo(&nama, move || li().child(n.clone()).into());
+/// ```
+pub fn memo(deps: impl std::hash::Hash, f: impl Fn() -> Node + 'static) -> Memo {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    deps.hash(&mut h);
+    Memo { hash: h.finish(), key: None, render: Rc::new(f) }
 }
 
 /// Elemen dengan tag, atribut, listener event, dan anak.
@@ -39,6 +74,7 @@ impl fmt::Debug for Node {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Node::Text(t) => write!(f, "{t:?}"),
+            Node::Memo(m) => write!(f, "Memo({:x})", m.hash),
             Node::Element(e) => {
                 let events: Vec<_> = e.listeners.iter().map(|(n, _)| n).collect();
                 f.debug_struct(&e.tag)
@@ -85,6 +121,15 @@ impl Element {
             self.attr(name, "")
         } else {
             self
+        }
+    }
+
+    /// Set atribut dari nilai apa pun: teks/angka → atribut biasa,
+    /// `bool` → atribut boolean (ada/tidak ada), `Option` → ada bila `Some`.
+    pub fn attr_value(self, name: impl Into<String>, v: impl AttrValue) -> Self {
+        match v.into_attr() {
+            Some(v) => self.attr(name, v),
+            None => self,
         }
     }
 
@@ -200,6 +245,17 @@ pub trait IntoChildren {
     fn push_into(self, out: &mut Vec<Node>);
 }
 
+impl From<Memo> for Node {
+    fn from(m: Memo) -> Self {
+        Node::Memo(m)
+    }
+}
+impl IntoChildren for Memo {
+    fn push_into(self, out: &mut Vec<Node>) {
+        out.push(Node::Memo(self))
+    }
+}
+
 impl IntoChildren for Node {
     fn push_into(self, out: &mut Vec<Node>) {
         out.push(self)
@@ -272,4 +328,63 @@ pub mod tags {
         br => "br", hr => "hr",
         table => "table", thead => "thead", tbody => "tbody", tr => "tr", th => "th", td => "td",
     }
+}
+
+/// Nilai yang bisa dipakai sebagai atribut. Dipakai oleh macro `view!`.
+pub trait AttrValue {
+    fn into_attr(self) -> Option<String>;
+}
+impl AttrValue for bool {
+    fn into_attr(self) -> Option<String> {
+        self.then(String::new)
+    }
+}
+impl AttrValue for &str {
+    fn into_attr(self) -> Option<String> {
+        Some(self.into())
+    }
+}
+impl AttrValue for String {
+    fn into_attr(self) -> Option<String> {
+        Some(self)
+    }
+}
+impl AttrValue for &String {
+    fn into_attr(self) -> Option<String> {
+        Some(self.clone())
+    }
+}
+impl<T: AttrValue> AttrValue for Option<T> {
+    fn into_attr(self) -> Option<String> {
+        self.and_then(AttrValue::into_attr)
+    }
+}
+macro_rules! num_attr {
+    ($($t:ty),*) => {$(
+        impl AttrValue for $t {
+            fn into_attr(self) -> Option<String> { Some(self.to_string()) }
+        }
+    )*};
+}
+num_attr!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize, f32, f64, char);
+
+/// Komponen dengan props, dipakai di `view!` sebagai `<NamaKomponen prop={..} />`.
+///
+/// Struct props harus mengimplementasikan `Default`; field yang tidak diisi
+/// memakai nilai default. Anak (isi tag) diisikan ke field `children: Vec<Node>`.
+///
+/// ```
+/// use nusa_core::prelude::*;
+///
+/// #[derive(Default)]
+/// struct Kartu { judul: String, children: Vec<Node> }
+///
+/// impl Component for Kartu {
+///     fn render(self) -> Node {
+///         div().class("kartu").child(h3().child(self.judul)).children(self.children).into()
+///     }
+/// }
+/// ```
+pub trait Component {
+    fn render(self) -> Node;
 }
