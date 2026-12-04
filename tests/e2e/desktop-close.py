@@ -21,23 +21,45 @@ try:
     WM_DELETE = d.intern_atom("WM_DELETE_WINDOW")
     WM_PROTOCOLS = d.intern_atom("WM_PROTOCOLS")
 
+    NET_WM_NAME = d.intern_atom("_NET_WM_NAME")
+    UTF8 = d.intern_atom("UTF8_STRING")
+    TITLE = "Nusa Lifecycle"
+
+    def title(w):
+        # GTK bisa hanya mengisi _NET_WM_NAME (UTF-8), bukan WM_NAME.
+        try:
+            p = w.get_full_property(NET_WM_NAME, UTF8)
+            if p and p.value:
+                v = p.value
+                return v.decode() if isinstance(v, bytes) else str(v)
+            return w.get_wm_name()
+        except Exception:  # jendela hilang di tengah pencarian
+            return None
+
     def find(w):
-        name = w.get_wm_name()
-        if name == "Nusa Lifecycle":
+        if title(w) == TITLE:
             return w
-        for c in w.query_tree().children:
+        try:
+            children = w.query_tree().children
+        except Exception:
+            return None
+        for c in children:
             r = find(c)
             if r:
                 return r
         return None
 
+    # Runner CI baru bisa lambat memulai proses WebKit: tunggu sampai 60 dtk.
     win = None
-    for _ in range(100):
+    deadline = time.time() + 60
+    while time.time() < deadline:
+        assert app.poll() is None, f"aplikasi keluar sendiri (kode {app.returncode})"
         win = find(root)
         if win:
             break
-        time.sleep(0.1)
-    assert win, "jendela tidak muncul"
+        time.sleep(0.25)
+    assert win, "jendela tidak muncul dalam 60 dtk"
+    print(f"jendela muncul setelah {60 - (deadline - time.time()):.1f} dtk")
     time.sleep(1.5)  # biarkan interval berjalan
     assert app.poll() is None, "aplikasi keluar sebelum ditutup"
     ev = protocol.event.ClientMessage(window=win, client_type=WM_PROTOCOLS,
