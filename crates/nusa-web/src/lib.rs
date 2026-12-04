@@ -183,10 +183,10 @@ where
     };
     method("mount").call1(&nusa, &root).unwrap();
 
-    let render = setup();
+    let runtime = Runtime::with_setup(setup);
     let timers = take_intervals();
     let app = Rc::new(App {
-        runtime: RefCell::new(Runtime::new(render)),
+        runtime: RefCell::new(runtime),
         apply: method("apply"),
         nusa: nusa.clone(),
     });

@@ -537,3 +537,110 @@ fn randomized_keyed_list_diff_matches_expected() {
         }
     }
 }
+
+// --- P0 reactive: isolasi runtime & aturan borrow (ADR-001) ---
+
+#[test]
+fn runtimes_are_isolated() {
+    let mut s1 = None;
+    let mut rt1 = Runtime::with_setup(|| {
+        let s = Signal::new(0);
+        s1 = Some(s.clone());
+        move || text(s.get().to_string())
+    });
+    let mut s2 = None;
+    let mut rt2 = Runtime::with_setup(|| {
+        let s = Signal::new(0);
+        s2 = Some(s.clone());
+        move || text(s.get().to_string())
+    });
+    rt1.mount();
+    rt2.mount();
+    s1.unwrap().set(5);
+    assert_eq!(
+        rt1.update_if_dirty(),
+        vec![SetText {
+            id: 1,
+            text: "5".into()
+        }]
+    );
+    assert!(
+        rt2.update_if_dirty().is_empty(),
+        "runtime lain tidak boleh ikut dirender"
+    );
+    s2.unwrap().set(9);
+    assert!(rt1.update_if_dirty().is_empty());
+    assert_eq!(
+        rt2.update_if_dirty(),
+        vec![SetText {
+            id: 1,
+            text: "9".into()
+        }]
+    );
+}
+
+#[test]
+fn detached_signal_notifies_all_runtimes() {
+    let shared = Signal::new(1);
+    let (a, b) = (shared.clone(), shared.clone());
+    let mut rt1 = Runtime::with_setup(move || move || text(a.get().to_string()));
+    let mut rt2 = Runtime::with_setup(move || move || text(b.get().to_string()));
+    rt1.mount();
+    rt2.mount();
+    shared.set(2);
+    assert_eq!(rt1.update_if_dirty().len(), 1);
+    assert_eq!(rt2.update_if_dirty().len(), 1);
+}
+
+#[test]
+fn signals_created_in_handlers_belong_to_runtime() {
+    let made: std::rc::Rc<std::cell::RefCell<Option<Signal<i32>>>> = Default::default();
+    let m = made.clone();
+    let mut rt = Runtime::with_setup(move || {
+        move || {
+            let m = m.clone();
+            button()
+                .on_click(move || *m.borrow_mut() = Some(Signal::new(0)))
+                .into()
+        }
+    });
+    let mut other = Runtime::with_setup(|| || text("x"));
+    rt.mount();
+    other.mount();
+    rt.dispatch(
+        1,
+        Event {
+            name: "click".into(),
+            ..Default::default()
+        },
+    );
+    made.borrow().as_ref().unwrap().set(1);
+    assert!(other.update_if_dirty().is_empty());
+}
+
+#[test]
+#[should_panic(expected = "sinyal diubah (set/update) ketika nilainya sedang dibaca")]
+fn set_inside_with_panics_with_clear_message() {
+    let s = Signal::new(1);
+    s.with(|_| s.set(2));
+}
+
+#[test]
+#[should_panic(expected = "sinyal dibaca (get/with) di dalam closure `Signal::update`")]
+fn get_inside_update_panics_with_clear_message() {
+    let s = Signal::new(1);
+    let s2 = s.clone();
+    s.update(|_| {
+        s2.get();
+    });
+}
+
+#[test]
+fn try_set_reports_busy() {
+    let s = Signal::new(1);
+    let r = s.with(|_| s.try_set(2));
+    assert_eq!(r, Err(crate::signal::SignalBusy));
+    assert_eq!(s.get(), 1);
+    assert_eq!(s.try_update(|v| *v = 3), Ok(()));
+    assert_eq!(s.get(), 3);
+}
