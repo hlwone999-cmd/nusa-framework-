@@ -1,4 +1,63 @@
-# Baseline audit — 2026-12-04
+# Baseline audit
+
+Dokumen ini mencatat keadaan proyek yang terverifikasi pada titik tertentu. Bagian terbaru
+di atas; bagian lama dipertahankan sebagai riwayat.
+
+## Pra-Fase 1 — 2026-12-04 (commit e9e709e)
+
+```
+rustc 1.97.0 (2d8144b78 2026-07-07) · Linux x86_64 · Intel Xeon @ 2.30GHz, 4 core (VM bersama)
+```
+
+### Tes (`cargo test --workspace`)
+
+| Target | Lulus |
+|---|---|
+| nusa-core (unit) | 42 |
+| nusa-cli (unit) | 5 |
+| nusa-native (unit) | 4 |
+| nusa (tests/view.rs) | 4 |
+| Doc-test nusa | 2 |
+| Doc-test nusa_core | 6 |
+| Doc-test nusa_macros | 0 (1 ignored) |
+| **Total** | **63 lulus, 0 gagal** |
+
+Ditambah uji E2E di luar `cargo test`: `tests/e2e/web.mjs` (2 skenario, Chromium) dan
+`tests/e2e/desktop-close.py` (1 skenario, Xvfb). CI GitHub run 47318511044: kelima job
+lulus (Linux, Web, Windows, macOS, benchmark).
+
+> Catatan sinkronisasi: bagian "Fase 0" di bawah mencatat keadaan **sebelum** P0
+> (16 tes unit nusa-core, total 28 termasuk doc-test). Pekerjaan P0 menambah 35 tes.
+> Angka yang berlaku untuk source pra-Fase 1 adalah tabel di atas (63).
+
+### Benchmark (`cargo run --release -p nusa-core --example bench`)
+
+Dua run berturut-turut pada mesin yang sama, untuk menunjukkan noise VM:
+
+| Skenario | median run 1 (ms) | median run 2 (ms) |
+|---|---|---|
+| render awal 100 baris | 0.049 | 0.048 |
+| render awal 1000 baris | 0.800 | 0.859 |
+| render awal 10000 baris | 8.334 | 7.812 |
+| ubah 1 dari 10.000 (tanpa memo) | 22.823 | 17.023 |
+| ubah 1 dari 10.000 (dengan memo) | 7.354 | 5.088 |
+| append 1 ke 10.000 | 14.287 | 14.865 |
+| prepend 1 ke 10.000 | 17.315 | 18.148 |
+| hapus 1 dari tengah 10.000 | 22.642 | 16.966 |
+| tukar 2 baris dari 10.000 | 23.771 | 17.980 |
+| balik urutan 1.000 | 0.955 | 0.947 |
+
+Selisih antar-run hingga ±25% pada skenario "ubah 1 dari 10.000", jadi perbandingan
+sebelum/sesudah Fase 1 memakai beberapa run dan melihat rentang, bukan satu angka.
+
+### Cross-target
+wasm32 OK · x86_64-pc-windows-gnu OK (CI: test + build release di windows-latest) ·
+macOS build OK di CI · Android tanpa fitur http: `cargo check` OK; dengan http: gagal
+(clang NDK) · iOS: tidak diverifikasi.
+
+---
+
+## Fase 0 — audit awal 2026-12-04
 
 ```
 rustc 1.97.0 (2d8144b78 2026-07-07)

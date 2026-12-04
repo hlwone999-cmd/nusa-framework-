@@ -19,6 +19,13 @@ cargo run --release -p nusa-core --example bench
 Skenario "reactive update 1/100/1.000 subscriber" dari handoff belum bisa diukur
 karena dependency tracking per-sinyal belum ada (ADR-001, P1).
 
+## Pra-Fase 1 (2026-12-04)
+
+Angka lengkap dua run ada di [audit/baseline.md](audit/baseline.md#pra-fase-1--2026-12-04-commit-e9e709e).
+Ringkasnya (median, rentang dua run): ubah 1 dari 10.000 tanpa memo 17,0–22,8 ms, dengan
+memo 5,1–7,4 ms, append 14,3–14,9 ms, prepend 17,3–18,1 ms, hapus tengah 17,0–22,6 ms.
+Angka ini yang dipakai di [known-issues.md](known-issues.md).
+
 ## Setelah P0 VDOM (deteksi key ganda + hasher FNV)
 
 Lihat riwayat git untuk angka lengkap; ringkasnya pada mesin yang sama: ubah 1 dari
