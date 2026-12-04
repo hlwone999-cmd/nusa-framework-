@@ -10,6 +10,7 @@ members = [
     "examples/counter",
     "examples/todo",
     "examples/showcase",
+    "tests/e2e/lifecycle",
 ]
 
 [workspace.package]

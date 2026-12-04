@@ -38,6 +38,9 @@ jobs:
       - name: Build showcase (release)
         working-directory: examples/showcase
         run: ../../target/debug/nusa build web --release
+      - name: Build fixture lifecycle
+        working-directory: tests/e2e/lifecycle
+        run: ../../../target/debug/nusa build web
       - uses: actions/setup-node@v4
         with:
           node-version: 22

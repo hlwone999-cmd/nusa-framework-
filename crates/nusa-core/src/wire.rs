@@ -7,6 +7,10 @@
 use crate::node::Event;
 use crate::runtime::{NodeId, Patch};
 
+/// Versi protokol patch/event. Harus sama dengan `nusa.version` di
+/// interpreter; renderer menolak interpreter dengan versi berbeda (ADR-010).
+pub const PROTOCOL_VERSION: u32 = 1;
+
 /// Interpreter patch yang dipakai di browser, desktop, dan mobile.
 pub const INTERPRETER_JS: &str = include_str!("js/nusa.js");
 

@@ -1,0 +1,7 @@
+{
+  "name": "nusa-e2e",
+  "private": true,
+  "type": "module",
+  "description": "Uji end-to-end Nusa di browser sungguhan (Chromium)",
+  "dependencies": { "playwright": "^1.50.0" }
+}
