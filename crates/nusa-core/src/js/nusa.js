@@ -22,7 +22,17 @@
     }
   }
 
+  // Lapis kedua kebijakan keamanan (lapis utama ada di Rust, policy.rs).
+  const URL_ATTRS = /^(href|src|action|formaction|xlink:href|poster|data|background|cite|longdesc|manifest|ping|codebase)$/i;
+  function unsafeAttr(name, value) {
+    if (/^on/i.test(name) || /^srcdoc$/i.test(name)) return true;
+    if (!URL_ATTRS.test(name)) return false;
+    const v = String(value).replace(/[\s\x00-\x1f\x7f]/g, "").toLowerCase();
+    return /^(javascript:|vbscript:|data:text\/html)/.test(v);
+  }
+
   function setAttr(el, name, value) {
+    if (unsafeAttr(name, value)) { console.warn("[nusa] atribut ditolak:", name); return; }
     if (name === "value") { if (el.value !== value) el.value = value; }
     else if (name === "checked") el.checked = true;
     el.setAttribute(name, value);
@@ -83,7 +93,7 @@
       for (const p of patches) {
         const [op, id, a, b] = p;
         switch (op) {
-          case "el": { const e = document.createElement(a); nodes.set(id, e); ids.set(e, id); break; }
+          case "el": { const e = document.createElement(/^script$/i.test(a) ? "nusa-blocked" : a); nodes.set(id, e); ids.set(e, id); break; }
           case "tx": { const t = document.createTextNode(a); nodes.set(id, t); ids.set(t, id); break; }
           case "at": setAttr(nodes.get(id), a, b); break;
           case "ra": removeAttr(nodes.get(id), a); break;

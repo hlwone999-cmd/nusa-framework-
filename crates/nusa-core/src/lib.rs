@@ -16,6 +16,7 @@ pub mod diag;
 pub mod http;
 pub mod js;
 pub mod node;
+pub mod policy;
 pub mod router;
 pub mod runtime;
 pub mod signal;

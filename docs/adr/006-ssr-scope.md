@@ -10,3 +10,13 @@ Status: **Accepted**
   `try_render_to_string` mengembalikan error pada pelanggaran pertama.
 * Tidak ada API HTML mentah. CSS yang dikirim lewat `Config::css`/`render_page` dianggap
   kode aplikasi tepercaya; urutan `</style` di-escape agar tidak menutup tag style.
+
+## Implementasi (P0)
+
+* `nusa_core::policy` — `check_tag`, `check_attr`, `Violation`. Juga menolak tag
+  `script`, atribut `srcdoc`, serta skema `vbscript:` dan `data:text/html`. Spasi dan
+  karakter kontrol dibuang sebelum skema dicek (`java\tscript:` tetap ditolak).
+* Jalur DOM: `Runtime` menyaring setiap elemen sebelum create/diff; elemen ditolak
+  diganti `<nusa-blocked>` tanpa anak. Interpreter JS punya lapis pengaman kedua.
+* Diagnostik dilaporkan sekali per pesan (`diag::warn_once`).
+* Uji regresi: `tests.rs::policy_p0`. Benchmark tidak berubah (lihat docs/benchmark.md).

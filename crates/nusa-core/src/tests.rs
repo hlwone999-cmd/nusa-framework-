@@ -1047,3 +1047,143 @@ mod async_p0 {
         assert!(before.is_cancelled());
     }
 }
+
+mod policy_p0 {
+    use super::capture_diag;
+    use crate::policy::{check_attr, check_tag, Violation};
+    use crate::prelude::*;
+    use crate::runtime::Patch;
+    use crate::{ssr, Runtime};
+
+    #[test]
+    fn tag_and_attr_validation() {
+        assert!(check_tag("div").is_ok());
+        assert!(check_tag("my-widget").is_ok());
+        for bad in ["", "1a", "a b", "a>b", "img/", "<x"] {
+            assert!(
+                matches!(check_tag(bad), Err(Violation::InvalidTag(_))),
+                "{bad}"
+            );
+        }
+        assert!(matches!(
+            check_tag("SCRIPT"),
+            Err(Violation::ForbiddenTag(_))
+        ));
+        assert!(check_attr("class", "x").is_ok());
+        assert!(check_attr("data-id", "1").is_ok());
+        assert!(check_attr("aria-label", "x").is_ok());
+        assert!(check_attr("href", "https://contoh.id").is_ok());
+        assert!(check_attr("href", "#/tentang").is_ok());
+        assert!(matches!(
+            check_attr("onclick", "x()"),
+            Err(Violation::EventAttr(_))
+        ));
+        assert!(matches!(
+            check_attr("OnLoad", "x()"),
+            Err(Violation::EventAttr(_))
+        ));
+        assert!(matches!(
+            check_attr("srcdoc", "<b>"),
+            Err(Violation::RawHtmlAttr(_))
+        ));
+        for bad in ["x\"y", "a b", "a=b", "", "a>"] {
+            assert!(
+                matches!(check_attr(bad, ""), Err(Violation::InvalidAttrName(_))),
+                "{bad}"
+            );
+        }
+        for url in [
+            "javascript:alert(1)",
+            " JavaScript:alert(1)",
+            "java\tscript:alert(1)",
+            "jav\u{0}ascript:x",
+            "vbscript:x",
+            "data:text/html,<b>",
+        ] {
+            assert!(
+                matches!(check_attr("href", url), Err(Violation::UnsafeUrl { .. })),
+                "{url:?}"
+            );
+            assert!(check_attr("src", url).is_err());
+            assert!(check_attr("formaction", url).is_err());
+        }
+        // Atribut non-URL boleh berisi teks apa pun (di-escape saat render).
+        assert!(check_attr("title", "javascript:ok").is_ok());
+        assert!(check_attr("src", "data:image/png;base64,AAAA").is_ok());
+    }
+
+    #[test]
+    fn ssr_escapes_and_drops_unsafe() {
+        let log = capture_diag();
+        let n: Node = div()
+            .attr("title", "\"><script>")
+            .attr("onclick", "alert(1)")
+            .child(a().attr("href", "javascript:alert(1)").child("<b>&"))
+            .child(el("script").child("alert(1)"))
+            .into();
+        let html = ssr::render_to_string(&n);
+        assert_eq!(
+            html,
+            "<div title=\"&quot;&gt;&lt;script&gt;\"><a>&lt;b&gt;&amp;</a>\
+             <nusa-blocked></nusa-blocked></div>"
+        );
+        assert_eq!(log.borrow().len(), 3, "{:?}", log.borrow());
+        assert!(ssr::try_render_to_string(&n).is_err());
+        let ok: Node = p().attr("class", "x").child("aman").into();
+        assert_eq!(
+            ssr::try_render_to_string(&ok).unwrap(),
+            "<p class=\"x\">aman</p>"
+        );
+    }
+
+    #[test]
+    fn ssr_page_style_cannot_escape() {
+        let page = ssr::render_page("<t>", "a{} </style><script>x()</script>", &text("hi"));
+        assert!(!page.contains("</style><script>"));
+        assert_eq!(page.matches("</style>").count(), 1);
+        assert!(page.contains("<title>&lt;t&gt;</title>"));
+    }
+
+    #[test]
+    fn runtime_never_emits_unsafe_patches() {
+        let _log = capture_diag();
+        let bad = Signal::new(true);
+        let b = bad.clone();
+        let mut rt = Runtime::new(move || {
+            let url = if b.get() { "javascript:x()" } else { "/aman" };
+            div()
+                .attr("onmouseover", "x()")
+                .child(a().attr("href", url).child("tautan"))
+                .child(el(if b.get() { "script" } else { "span" }).child("isi"))
+                .into()
+        });
+        let check = |ps: &[Patch]| {
+            for p in ps {
+                match p {
+                    Patch::SetAttr { name, value, .. } => {
+                        assert!(check_attr(name, value).is_ok(), "{p:?}")
+                    }
+                    Patch::CreateElement { tag, .. } => assert!(check_tag(tag).is_ok(), "{p:?}"),
+                    _ => {}
+                }
+            }
+        };
+        let first = rt.mount();
+        check(&first);
+        assert!(!first
+            .iter()
+            .any(|p| matches!(p, Patch::CreateText { text, .. } if text == "isi")));
+        bad.set(false);
+        let second = rt.update_if_dirty();
+        check(&second);
+        assert!(second
+            .iter()
+            .any(|p| matches!(p, Patch::SetAttr { name, value, .. } if name == "href" && value == "/aman")));
+        bad.set(true);
+        let third = rt.update_if_dirty();
+        check(&third);
+        assert!(third
+            .iter()
+            .any(|p| matches!(p, Patch::RemoveAttr { name, .. } if name == "href")));
+    }
+}
