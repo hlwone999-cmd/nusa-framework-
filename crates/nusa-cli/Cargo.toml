@@ -6,3 +6,6 @@ license.workspace = true
 [[bin]]
 name = "nusa"
 path = "src/main.rs"
+
+[dependencies]
+ctrlc = { version = "3.5.3", features = ["termination"] }
