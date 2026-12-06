@@ -62,12 +62,12 @@ impl Watcher {
                 Ok(mut w) => match w.watch(&root, RecursiveMode::Recursive) {
                     Ok(()) => Some(Backend::Notify(w)),
                     Err(e) => {
-                        eprintln!("[transcendence dev] notifikasi filesystem gagal ({e}); memakai polling");
+                        errln!("[transcendence dev] notifikasi filesystem gagal ({e}); memakai polling");
                         None
                     }
                 },
                 Err(e) => {
-                    eprintln!(
+                    errln!(
                         "[transcendence dev] notifikasi filesystem tidak tersedia ({e}); memakai polling"
                     );
                     None

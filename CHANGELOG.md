@@ -31,6 +31,14 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 * Checkout lama (`crates/nusa`) yang diberikan lewat `--transcendence-path`/`NUSA_PATH` ditolak
   dengan saran, bukan menghasilkan dependensi yang rusak.
 * Nama proyek yang sama dengan package framework (`transcendence`, ...) ditolak.
+* CLI tidak lagi panic ("failed printing to stdout: Broken pipe", kode 101) saat stdout atau
+  stderr ditutup pembacanya, mis. `transcendence info | head -1` (KB-14, T11). Hanya
+  `BrokenPipe` yang diabaikan: output yang tidak terbaca dibuang dan perintah keluar dengan
+  kodenya sendiri. Error tulis lain (mis. disk penuh) tidak ditelan: dilaporkan sekali sebagai
+  `error: gagal menulis ke stdout: ...` dan kode keluar 0 menjadi 1 (kode error perintah
+  sendiri tetap). `transcendence dev` tetap berjalan dan tetap menghentikan aplikasi anaknya.
+  Tes regresi `crates/transcendence-cli/tests/broken_pipe.rs` (pipe tertutup; `/dev/full`
+  di Linux) dan unit test `out::tests`.
 
 ### Ditambahkan
 * `scripts/check-distribution.sh` dan job CI "Distribusi": publish dry-run dan build
@@ -41,6 +49,12 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 * **MSRV Rust 1.92** (disetujui pemilik): `rust-version = "1.92"` di `[workspace.package]`,
   diwarisi keenam crate publik. Job CI "MSRV 1.92.0" menjalankan tes workspace dan cek wasm32
   dengan toolchain 1.92.0 di Linux, Windows, dan macOS.
+* Pemeriksaan rantai pasok: `deny.toml` dan workflow CI "Supply chain" (`cargo deny check` +
+  `cargo audit`, juga terjadwal mingguan). Hasil pertama: 0 kerentanan. Lihat
+  [docs/supply-chain.md](docs/supply-chain.md).
+* Lisensi dependensi `MPL-2.0`, `CDLA-Permissive-2.0`, dan `BSL-1.0` disetujui pemilik; kewajiban
+  masing-masing didokumentasikan di docs/supply-chain.md. `deny.toml` kini juga menolak lisensi
+  di daftar izin yang tidak dipakai (`unused-allowed-license = "deny"`).
 * Workflow "Release artifacts" (`release.yml`) dan `scripts/package-cli.sh`: verifikasi
   distribusi, paket `.crate` + `SHA256SUMS`, dan arsip executable `transcendence` untuk
   Linux, Windows, macOS sebagai artefak workflow. **Tidak** mempublikasikan ke crates.io dan

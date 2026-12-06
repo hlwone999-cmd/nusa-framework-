@@ -152,3 +152,4 @@ Checklist sebelum publish sungguhan:
 - [ ] versi workspace dan `=versi` di `[workspace.dependencies]` dinaikkan bersama;
 - [x] crate yang dipublikasikan diputuskan: keenamnya (D11, ADR-022);
 - [x] MSRV disetujui (1.92) dan `rust-version` dideklarasikan; job CI "MSRV 1.92.0" (Linux/Windows/macOS) hijau (ADR-022).
+- [ ] workflow "Supply chain" (`cargo deny` + `cargo audit`) hijau di commit itu ([supply-chain.md](supply-chain.md)).
