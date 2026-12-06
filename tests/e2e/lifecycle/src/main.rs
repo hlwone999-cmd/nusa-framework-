@@ -162,6 +162,32 @@ fn http_panel(result: Signal<String>, hanging: Signal<bool>) -> Node {
         .into()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+const IPC_PROBE: &str = r#"
+const base = "http://127.0.0.1:PORT";
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const before = location.href;
+try { location.href = base + "/nav"; } catch (e) {}
+await wait(700);
+const nav = location.href;
+const f = document.createElement("iframe");
+f.src = base + "/frame";
+document.body.appendChild(f);
+await wait(700);
+let frame;
+try { frame = f.contentWindow.location.href; } catch (e) { frame = "lintas-asal"; }
+f.remove();
+const popup = window.open(base + "/popup");
+const a = document.createElement("a");
+a.href = "https://contoh.invalid/tautan?a=1&b=2";
+a.textContent = "x";
+document.body.appendChild(a);
+a.click();
+a.remove();
+await wait(300);
+return [before, nav, frame, popup === null ? "popup-null" : "popup-ada", location.href].join("|");
+"#;
+
 fn app() -> impl FnMut() -> Node {
     let http_result = Signal::new(String::new());
     let hanging = Signal::new(false);
@@ -179,6 +205,22 @@ fn app() -> impl FnMut() -> Node {
         // 20 interval tambahan: desktop harus tetap memakai satu thread timer.
         for _ in 0..20 {
             interval(50, || {});
+        }
+        // Fase 2 (ADR-014): webview tidak boleh berpindah ke URL lain, memuat
+        // iframe asing, atau membuka jendela baru; tautan eksternal diteruskan
+        // ke open_url.
+        if let Some(port) = std::env::var_os("NUSA_E2E_PROBE_PORT") {
+            let port = port.to_string_lossy().into_owned();
+            on_mount(move || {
+                let code = IPC_PROBE.replace("PORT", &port);
+                spawn(async move {
+                    let r = nusa::js::eval(&code).await;
+                    e2e_log(&format!(
+                        "probe={}",
+                        r.unwrap_or_else(|e| format!("err:{e}"))
+                    ));
+                });
+            });
         }
     }
     let c = clicks.clone();

@@ -195,3 +195,114 @@ fn http_errors_are_structured_and_convert_to_string() {
     }
     assert_eq!(lama().unwrap_err(), "HTTP dibatalkan: x");
 }
+
+// ---- IPC: decode event ketat (ADR-014) ----
+
+#[test]
+fn event_messages_are_strictly_validated() {
+    use crate::wire::{parse_event, MAX_EVENT_BYTES};
+    let ok = |m: &str| parse_event(m).map(|(id, e)| (id, e.name, e.checked, e.key, e.value));
+    assert_eq!(
+        ok("7\x1finput\x1f0\x1f\x1fhalo\x1fdunia").unwrap(),
+        (7, "input".into(), false, "".into(), "halo\x1fdunia".into())
+    );
+    assert_eq!(ok("3\x1fkeydown\x1f1\x1fEnter\x1f").unwrap().3, "Enter");
+    assert!(ok("4\x1fmy:custom-event.x\x1f0\x1f\x1f").is_ok());
+    let rejected = [
+        "",
+        "x",
+        "7\x1fclick\x1f0\x1f",                     // field kurang
+        "-1\x1fclick\x1f0\x1f\x1f",                // id negatif
+        "+7\x1fclick\x1f0\x1f\x1f",                // tanda plus
+        "99999999999\x1fclick\x1f0\x1f\x1f",       // melebihi u32
+        "7\x1f\x1f0\x1f\x1f",                      // nama kosong
+        "7\x1fon click\x1f0\x1f\x1f",              // spasi di nama
+        "7\x1fklik<script>\x1f0\x1f\x1f",          // karakter terlarang
+        "7\x1fclick\x1ftrue\x1f\x1f",              // checked bukan 0/1
+        "7\x1fclick\x1f0\x1fa\nb\x1f",             // kontrol di key
+        "0\x1fhapus-semua\x1f0\x1f\x1f",           // event sistem tak dikenal
+        "0\x1froute\x1f0\x1f\x1fhalaman",          // route tanpa '/'
+        "0\x1froute\x1f0\x1f\x1f/a\nb",            // kontrol di route
+        "0\x1feval\x1f0\x1f\x1fx\x1eok\x1e1",      // id eval bukan angka
+        "0\x1feval\x1f0\x1f\x1f1\x1emungkin\x1e1", // status eval tak dikenal
+    ];
+    for m in rejected {
+        assert!(parse_event(m).is_err(), "harus ditolak: {m:?}");
+    }
+    let long_name = format!("7\x1f{}\x1f0\x1f\x1f", "a".repeat(65));
+    assert!(parse_event(&long_name).is_err());
+    let long_route = format!("0\x1froute\x1f0\x1f\x1f/{}", "a".repeat(2048));
+    assert!(parse_event(&long_route).is_err());
+    let big = format!("7\x1finput\x1f0\x1f\x1f{}", "a".repeat(MAX_EVENT_BYTES));
+    let e = parse_event(&big).unwrap_err();
+    assert_eq!(e.eval_id, None);
+    // Kompatibel: decode_event = parse_event().ok()
+    assert!(crate::wire::decode_event("7\x1fclick\x1ftrue\x1f\x1f").is_none());
+    // Event sistem yang sah.
+    for m in [
+        "0\x1fready\x1f0\x1f\x1f",
+        "0\x1froute\x1f0\x1f\x1f/produk/1",
+        "0\x1feval\x1f0\x1f\x1f12\x1eerr\x1epesan",
+        "0\x1fopen\x1f0\x1f\x1fhttps://contoh.invalid/",
+        "0\x1fjs-error\x1f0\x1f\x1fReferenceError @3",
+    ] {
+        assert!(parse_event(m).is_ok(), "harus diterima: {m:?}");
+    }
+}
+
+#[test]
+fn oversized_eval_result_fails_the_pending_eval_instead_of_hanging() {
+    use crate::runtime::Patch;
+    use crate::wire::{parse_event, MAX_EVENT_BYTES};
+    let out: Rc<RefCell<Option<Result<String, String>>>> = Rc::new(RefCell::new(None));
+    let o = out.clone();
+    let mut rt = crate::Runtime::with_setup(move || {
+        crate::task::spawn(async move {
+            *o.borrow_mut() = Some(crate::js::eval("return 'x'.repeat(2e6)").await);
+        });
+        || crate::node::el("div").into()
+    });
+    let mut patches = rt.mount();
+    task::run_ready();
+    patches.extend(rt.update_if_dirty());
+    let id = patches
+        .iter()
+        .find_map(|p| match p {
+            Patch::Eval { id, .. } => Some(*id),
+            _ => None,
+        })
+        .expect("perintah eval dikirim");
+    let msg = format!(
+        "0\x1feval\x1f0\x1f\x1f{id}\x1eok\x1e{}",
+        "x".repeat(MAX_EVENT_BYTES)
+    );
+    let e = parse_event(&msg).unwrap_err();
+    assert_eq!(e.eval_id, Some(id));
+    let diags = capture_diag();
+    crate::wire::report_event_error(&e);
+    assert!(
+        diags.borrow().iter().any(|d| d.contains("1 MiB")),
+        "{:?}",
+        diags.borrow()
+    );
+    task::run_ready();
+    let r = out
+        .borrow_mut()
+        .take()
+        .expect("eval selesai, tidak menggantung");
+    assert!(r.unwrap_err().contains("1 MiB"));
+}
+
+#[test]
+fn runtime_ignores_unknown_system_events_and_route_still_normalizes() {
+    let route = Rc::new(RefCell::new(String::new()));
+    let r = route.clone();
+    let mut rt = crate::Runtime::new(move || {
+        *r.borrow_mut() = crate::router::current();
+        crate::node::el("div").into()
+    });
+    rt.mount();
+    let (id, ev) = crate::wire::parse_event("0\x1froute\x1f0\x1f\x1f/a/b").unwrap();
+    rt.dispatch(id, ev);
+    assert_eq!(*route.borrow(), "/a/b");
+}

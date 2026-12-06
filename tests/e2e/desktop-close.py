@@ -6,8 +6,28 @@ task yang masih aktif.
 Prasyarat: Xvfb, python-xlib, `cargo build -p nusa-e2e-lifecycle`.
 Jalankan: python3 tests/e2e/desktop-close.py target/debug/nusa-e2e-lifecycle
 """
-import os, subprocess, sys, time
+import http.server, os, subprocess, sys, tempfile, threading, time
 from Xlib import X, display, protocol
+
+# Server yang TIDAK boleh menerima permintaan: navigasi, iframe, dan popup ke
+# sini harus diblokir webview (ADR-014).
+hits = []
+class Probe(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        hits.append(self.path)
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"<html>asing</html>")
+    def log_message(self, *a):
+        pass
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Probe)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+# xdg-open palsu: mencatat URL yang diminta open_url.
+fake_bin = tempfile.mkdtemp()
+OPENED = os.path.join(fake_bin, "opened.txt")
+with open(os.path.join(fake_bin, "xdg-open"), "w") as f:
+    f.write(f'#!/bin/sh\nprintf "%s\\n" "$1" >> {OPENED}\n')
+os.chmod(os.path.join(fake_bin, "xdg-open"), 0o755)
 
 binary = sys.argv[1]
 xvfb = subprocess.Popen(["Xvfb", ":97", "-screen", "0", "800x600x24"],
@@ -16,7 +36,9 @@ time.sleep(1)
 LOG = "/tmp/nusa-e2e-desktop.log"
 if os.path.exists(LOG):
     os.remove(LOG)
-env = dict(os.environ, DISPLAY=":97", NUSA_DATA_DIR="/tmp/nusa-e2e-data", NUSA_E2E_LOG=LOG)
+env = dict(os.environ, DISPLAY=":97", NUSA_DATA_DIR="/tmp/nusa-e2e-data", NUSA_E2E_LOG=LOG,
+           NUSA_E2E_PROBE_PORT=str(srv.server_address[1]),
+           PATH=fake_bin + os.pathsep + os.environ.get("PATH", ""))
 app = subprocess.Popen([binary], env=env)
 try:
     d = display.Display(":97")
@@ -84,6 +106,26 @@ try:
     print(f"thread: {len(names)} total, {timer_threads} nusa-timer")
     assert timer_threads == 1, names
     print("ok    desktop: 21 interval, 1 thread timer")
+    deadline = time.time() + 30
+    probe = None
+    while time.time() < deadline:
+        for line in open(LOG).read().splitlines():
+            if line.startswith("probe="):
+                probe = line[len("probe="):]
+        if probe and os.path.exists(OPENED):
+            break
+        time.sleep(0.1)
+    print(f"probe: {probe}; permintaan ke server asing: {hits}")
+    assert probe, "probe IPC tidak selesai (halaman berpindah?)"
+    before, nav, frame, popup, after = probe.split("|")
+    assert nav == before and after == before, f"halaman berpindah: {probe}"
+    assert frame != "lintas-asal" and "127.0.0.1" not in frame, f"iframe asing dimuat: {frame}"
+    assert popup == "popup-null", "window.open harus ditolak"
+    assert hits == [], f"webview memuat URL asing: {hits}"
+    print("ok    desktop: navigasi, iframe, dan popup asing diblokir")
+    opened = open(OPENED).read().split()
+    assert opened == ["https://contoh.invalid/tautan?a=1&b=2"], opened
+    print("ok    desktop: tautan eksternal diteruskan ke open_url")
     assert app.poll() is None, "aplikasi keluar sebelum ditutup"
     ev = protocol.event.ClientMessage(window=win, client_type=WM_PROTOCOLS,
                                       data=(32, [WM_DELETE, X.CurrentTime, 0, 0, 0]))
@@ -98,3 +140,4 @@ finally:
     if app.poll() is None:
         app.kill()
     xvfb.kill()
+    srv.shutdown()

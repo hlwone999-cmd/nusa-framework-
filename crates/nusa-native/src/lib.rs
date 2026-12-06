@@ -5,6 +5,7 @@
 //! [`wry`]: WebView2 (Windows), WKWebView (macOS/iOS), WebKitGTK (Linux),
 //! dan Android WebView. Rust hanya mengirim patch kecil; webview mengirim event.
 
+mod origin;
 mod timers;
 
 use std::cell::RefCell;
@@ -45,7 +46,7 @@ fn page(config: &Config, initial: &str) -> String {
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">\
 <style>{BASE_CSS}{css}</style></head><body><div id=\"app\"></div><script>{js}\n\
 nusa.mount(document.getElementById('app'));\
-nusa.send=function(m){{window.ipc.postMessage(m)}};nusa.urlSync=false;\
+nusa.send=function(m){{window.ipc.postMessage(m)}};nusa.urlSync=false;nusa.externalLinks=true;\
 window.addEventListener('error',function(e){{nusa.send('0\\x1fjs-error\\x1f0\\x1f\\x1f'+e.message+' @'+e.lineno)}});\
 nusa.apply({initial});nusa.start();nusa.send(\"0\\x1fready\\x1f0\\x1f\\x1f\");</script></body></html>",
         css = config.css.replace("</", "<\\/"),
@@ -594,10 +595,33 @@ where
         }
     }
     let proxy = event_loop.create_proxy();
+    let origin = origin::PageOrigin::default();
+    let nav_origin = origin.clone();
     let builder = WebViewBuilder::new()
         .with_html(html)
         .with_devtools(cfg!(debug_assertions))
+        // Halaman dan iframe tidak boleh pindah ke URL lain. Tautan eksternal
+        // dibuka lewat event sistem "open" (nusa.externalLinks), bukan di sini.
+        .with_navigation_handler(move |url| {
+            let ok = nav_origin.allow_navigation(&url);
+            if !ok {
+                diag::warn(format!("navigasi webview ke {url:?} diblokir"));
+            }
+            ok
+        })
+        .with_new_window_req_handler(|url, _| {
+            diag::warn(format!("jendela baru ke {url:?} diblokir"));
+            wry::NewWindowResponse::Deny
+        })
         .with_ipc_handler(move |req| {
+            let uri = req.uri().to_string();
+            if !origin.allow_ipc(&uri) {
+                // Dipanggil di thread UI; diag aman dipakai.
+                diag::warn_once(format!(
+                    "pesan IPC dari {uri:?} ditolak (bukan asal halaman)"
+                ));
+                return;
+            }
             let _ = proxy.send_event(UserEvent::Ipc(req.into_body()));
         });
 
@@ -650,21 +674,34 @@ where
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         let patches = match event {
-            TaoEvent::UserEvent(UserEvent::Ipc(msg)) => match wire::decode_event(&msg) {
-                Some((0, ev)) if ev.name == "ready" => {
+            TaoEvent::UserEvent(UserEvent::Ipc(msg)) => match wire::parse_event(&msg) {
+                Ok((0, ev)) if ev.name == "ready" => {
                     rf.set(true);
                     runtime.borrow_mut().dispatch(0, ev)
                 }
-                Some((0, ev)) if ev.name == "js-error" => {
+                Ok((0, ev)) if ev.name == "js-error" => {
                     eprintln!("[nusa] error JavaScript: {}", ev.value);
                     return;
                 }
-                Some((id, ev)) if debug => {
+                Ok((0, ev)) if ev.name == "open" => {
+                    // Klik tautan eksternal: hanya http/https/mailto (open_url).
+                    if let Err(e) = open_url(&ev.value) {
+                        diag::warn(format!("tautan {:?} tidak dibuka: {e}", ev.value));
+                    }
+                    return;
+                }
+                Ok((id, ev)) if debug => {
                     eprintln!("[nusa] event #{id} {} {:?}", ev.name, ev.value);
                     runtime.borrow_mut().dispatch(id, ev)
                 }
-                Some((id, ev)) => runtime.borrow_mut().dispatch(id, ev),
-                None => return,
+                Ok((id, ev)) => runtime.borrow_mut().dispatch(id, ev),
+                Err(e) => {
+                    wire::report_event_error(&e);
+                    // Hasil js::eval yang ditolak sudah digagalkan; jalankan
+                    // task yang menunggunya.
+                    task::run_ready();
+                    runtime.borrow_mut().update_if_dirty()
+                }
             },
             TaoEvent::UserEvent(UserEvent::Tick(id)) => {
                 let timer = timers.borrow().get(&id).cloned();

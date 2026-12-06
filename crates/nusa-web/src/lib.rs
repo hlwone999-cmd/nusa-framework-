@@ -533,9 +533,12 @@ where
     let weak = Rc::downgrade(&app);
     let send = Closure::<dyn Fn(String)>::new(move |msg: String| {
         let Some(a) = weak.upgrade() else { return };
-        match wire::decode_event(&msg) {
-            Some((id, ev)) => a.with_runtime(|rt| rt.dispatch(id, ev)),
-            None => diag::warn("pesan event tidak valid diabaikan"),
+        match wire::parse_event(&msg) {
+            Ok((id, ev)) => a.with_runtime(|rt| rt.dispatch(id, ev)),
+            Err(e) => {
+                wire::report_event_error(&e);
+                schedule_wake();
+            }
         }
     });
     if let Err(e) = Reflect::set(&nusa, &"send".into(), send.as_ref()) {
