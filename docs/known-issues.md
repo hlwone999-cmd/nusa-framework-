@@ -87,6 +87,7 @@ Direkomendasikan, tidak memblokir Fase 4.
 | T7 | `TestApp` memasang penjadwal timer per thread; dua `TestApp` aktif di satu thread berbagi jam palsu (yang terakhir mengambil alih interval baru). | Tes Rust standar memakai thread per tes | Terbuka (disengaja, ADR-017) |
 | T8 | `nusa doctor` belum memeriksa Android/iOS secara mendalam (versi NDK, `cargo-mobile2`, simulator, penandatanganan). | Hanya env var dan target Rust | Terbuka (menunggu Fase mobile) |
 | T9 | `nusa dev` desktop mengawasi folder kerja saja; perubahan pada crate path-dependency di luar folder (mis. repo Nusa sendiri) tidak memicu build. | | Terbuka |
+| T10 | Tes waktu nyata `timers::one_thread_drives_many_timers_at_their_own_rate` bergantung pada penjadwalan OS; runner macOS CI pernah hanya memberi 7 tick 10 ms dalam 400 ms (CI 47611231692). | Batas bawah dilonggarkan (≥ 3); batas atas dan urutan relatif tetap ketat | Terbuka (pantau) |
 
 ## Di luar cakupan 1.0 (disengaja)
 
