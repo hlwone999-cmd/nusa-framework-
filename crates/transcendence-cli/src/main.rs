@@ -56,7 +56,13 @@ const POLL: (&str, bool) = ("--poll", false);
 fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     match dispatch(&raw) {
-        Ok(()) => {}
+        Ok(()) => {
+            // Output gagal ditulis karena error selain BrokenPipe (KB-14):
+            // perintah dianggap gagal, bukan berhasil diam-diam.
+            if out::failed() {
+                exit(1);
+            }
+        }
         Err(e) => {
             errln!("error: {e}");
             exit(e.code);

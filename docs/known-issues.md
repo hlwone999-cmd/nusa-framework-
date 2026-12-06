@@ -88,7 +88,7 @@ Direkomendasikan, tidak memblokir Fase 4.
 | T8 | `transcendence doctor` belum memeriksa Android/iOS secara mendalam (versi NDK, `cargo-mobile2`, simulator, penandatanganan). | Hanya env var dan target Rust | Terbuka (menunggu Fase mobile) |
 | T9 | `transcendence dev` desktop mengawasi folder kerja saja; perubahan pada crate path-dependency di luar folder (mis. repo Nusa sendiri) tidak memicu build. | | Terbuka |
 | T10 | Tes waktu nyata `timers::one_thread_drives_many_timers_at_their_own_rate` bergantung pada penjadwalan OS; runner macOS CI pernah hanya memberi 7 tick 10 ms dalam 400 ms (CI 47611231692). | Batas bawah dilonggarkan (≥ 3); batas atas dan urutan relatif tetap ketat | Terbuka (pantau) |
-| T11 | CLI panic "failed printing to stdout: Broken pipe" (kode 101) bila stdout/stderr ditutup pembacanya, mis. `transcendence info \| head -1` (ada sejak Fase 4; vault KB-14). | Semua output CLI lewat `outln!`/`errln!` (`src/out.rs`) yang mengabaikan kegagalan tulis; tes `tests/broken_pipe.rs` menutup pipe sebelum proses berjalan | Diperbaiki |
+| T11 | CLI panic "failed printing to stdout: Broken pipe" (kode 101) bila stdout/stderr ditutup pembacanya, mis. `transcendence info \| head -1` (ada sejak Fase 4; vault KB-14). | Semua output CLI lewat `outln!`/`errln!` (`src/out.rs`): hanya `BrokenPipe` yang diabaikan; error tulis lain dilaporkan sekali ke stderr dan kode keluar 0 menjadi 1. Tes `tests/broken_pipe.rs` (pipe ditutup sebelum proses berjalan; `/dev/full` di Linux) dan unit test `out::tests` | Diperbaiki |
 
 ## Di luar cakupan 1.0 (disengaja)
 

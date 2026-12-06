@@ -90,3 +90,73 @@ fn usage_error_with_closed_stderr_keeps_exit_code_2() {
     let (code, _) = run_closed(&[], true, true);
     assert_eq!(code, Some(2));
 }
+
+// --- Error I/O selain BrokenPipe tidak boleh ditelan diam-diam. ---
+//
+// `/dev/full` menolak setiap penulisan dengan ENOSPC (`StorageFull`), error
+// yang deterministik dan bukan BrokenPipe. Hanya ada di Linux; di Windows dan
+// macOS perilaku ini diuji lewat unit test `out::tests` (penulis tiruan).
+
+#[cfg(target_os = "linux")]
+fn run_dev_full(args: &[&str], full_stdout: bool, full_stderr: bool) -> (Option<i32>, String) {
+    use std::fs::OpenOptions;
+    let full = || {
+        OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .expect("/dev/full")
+    };
+    let mut cmd = Command::new(EXE);
+    cmd.args(args).stdin(Stdio::null());
+    if full_stdout {
+        cmd.stdout(full());
+    } else {
+        cmd.stdout(Stdio::null());
+    }
+    if full_stderr {
+        cmd.stderr(full());
+    } else {
+        cmd.stderr(Stdio::piped());
+    }
+    let out = cmd.output().expect("binary bisa dijalankan");
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn stdout_write_error_is_reported_and_fails_the_command() {
+    for args in [&["info"][..], &["--version"][..], &["--help"][..]] {
+        let (code, err) = run_dev_full(args, true, false);
+        assert_ne!(code, Some(101), "{args:?} panic:\n{err}");
+        assert!(!err.contains("panicked"), "{args:?}:\n{err}");
+        assert_eq!(code, Some(1), "{args:?} harus gagal (kode 1):\n{err}");
+        assert_eq!(
+            err.matches("error: gagal menulis ke stdout").count(),
+            1,
+            "{args:?} harus melaporkan error tepat sekali:\n{err}"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn stderr_write_error_fails_the_command_without_panic() {
+    // `--version` berhasil (stdout normal) tetapi tidak menulis ke stderr: 0.
+    let (code, _) = run_dev_full(&["--version"], false, true);
+    assert_eq!(code, Some(0));
+    // Tanpa perintah: USAGE ke stderr (gagal ENOSPC) lalu error pemakaian.
+    // Kode error perintah (2) dipertahankan, tidak menjadi 101 atau 1.
+    let (code, _) = run_dev_full(&[], false, true);
+    assert_eq!(code, Some(2));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn command_error_code_wins_over_output_error() {
+    // Pemakaian salah tetap kode 2 walau stdout juga gagal ditulis.
+    let (code, err) = run_dev_full(&["perintah-tidak-ada"], true, false);
+    assert_eq!(code, Some(2), "{err}");
+}
