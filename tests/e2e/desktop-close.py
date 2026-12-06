@@ -13,7 +13,10 @@ binary = sys.argv[1]
 xvfb = subprocess.Popen(["Xvfb", ":97", "-screen", "0", "800x600x24"],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 time.sleep(1)
-env = dict(os.environ, DISPLAY=":97", NUSA_DATA_DIR="/tmp/nusa-e2e-data")
+LOG = "/tmp/nusa-e2e-desktop.log"
+if os.path.exists(LOG):
+    os.remove(LOG)
+env = dict(os.environ, DISPLAY=":97", NUSA_DATA_DIR="/tmp/nusa-e2e-data", NUSA_E2E_LOG=LOG)
 app = subprocess.Popen([binary], env=env)
 try:
     d = display.Display(":97")
@@ -60,7 +63,27 @@ try:
         time.sleep(0.25)
     assert win, "jendela tidak muncul dalam 60 dtk"
     print(f"jendela muncul setelah {60 - (deadline - time.time()):.1f} dtk")
-    time.sleep(1.5)  # biarkan interval berjalan
+    # Interval berdetak (20 tick x 20 ms) di event loop native.
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        if os.path.exists(LOG) and "ticks=20" in open(LOG).read():
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("interval tidak berdetak dalam 30 dtk")
+    print("ok    desktop: interval berdetak")
+    # 21 interval aktif dilayani satu thread penjadwal (bukan satu thread per
+    # interval).
+    names = []
+    for t in os.listdir(f"/proc/{app.pid}/task"):
+        try:
+            names.append(open(f"/proc/{app.pid}/task/{t}/comm").read().strip())
+        except OSError:
+            pass
+    timer_threads = names.count("nusa-timer")
+    print(f"thread: {len(names)} total, {timer_threads} nusa-timer")
+    assert timer_threads == 1, names
+    print("ok    desktop: 21 interval, 1 thread timer")
     assert app.poll() is None, "aplikasi keluar sebelum ditutup"
     ev = protocol.event.ClientMessage(window=win, client_type=WM_PROTOCOLS,
                                       data=(32, [WM_DELETE, X.CurrentTime, 0, 0, 0]))

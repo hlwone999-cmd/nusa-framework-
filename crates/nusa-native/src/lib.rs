@@ -5,6 +5,8 @@
 //! [`wry`]: WebView2 (Windows), WKWebView (macOS/iOS), WebKitGTK (Linux),
 //! dan Android WebView. Rust hanya mengirim patch kecil; webview mengirim event.
 
+mod timers;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -388,25 +390,25 @@ where
         let _ = wake_proxy.lock().unwrap().send_event(UserEvent::Wake);
     });
 
-    // Timer: satu thread tidur per interval, berhenti begitu timer dibatalkan.
+    // Timer: satu thread penjadwal untuk semua interval (timers.rs).
     let timers: Rc<RefCell<HashMap<u64, timer::Timer>>> = Default::default();
+    let tick_proxy = Mutex::new(event_loop.create_proxy());
+    let timer_thread = Rc::new(RefCell::new(timers::TimerThread::start(move |id| {
+        tick_proxy
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .send_event(UserEvent::Tick(id))
+            .is_ok()
+    })));
     {
         let timers = timers.clone();
-        let proxy = event_loop.create_proxy();
+        let tt = timer_thread.clone();
         let next = std::cell::Cell::new(0u64);
         timer::set_scheduler(move |t| {
             let id = next.get();
             next.set(id + 1);
-            let (ms, cancelled, proxy) = (t.ms, t.cancelled.clone(), proxy.clone());
+            tt.borrow().add(id, t.ms, t.cancelled.clone());
             timers.borrow_mut().insert(id, t);
-            std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_millis(ms as u64));
-                if cancelled.load(std::sync::atomic::Ordering::SeqCst)
-                    || proxy.send_event(UserEvent::Tick(id)).is_err()
-                {
-                    break;
-                }
-            });
         });
     }
 
@@ -503,7 +505,10 @@ where
             TaoEvent::UserEvent(UserEvent::Tick(id)) => {
                 let timer = timers.borrow().get(&id).cloned();
                 match timer {
-                    Some(t) if !t.is_cancelled() => (t.callback)(),
+                    Some(t) if !t.is_cancelled() => {
+                        (t.callback)();
+                        timer_thread.borrow().done(id);
+                    }
                     _ => {
                         timers.borrow_mut().remove(&id);
                         return;
@@ -525,6 +530,7 @@ where
                 task::shutdown();
                 timer::clear_scheduler();
                 timers.borrow_mut().clear();
+                timer_thread.borrow_mut().shutdown();
                 *control_flow = ControlFlow::Exit;
                 return;
             }

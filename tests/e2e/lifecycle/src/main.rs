@@ -51,11 +51,41 @@ fn main() {
     nusa::launch(Config::new("Nusa Lifecycle").size(320.0, 200.0), app);
 }
 
+/// Log untuk tests/e2e/desktop-close.py (hanya bila `NUSA_E2E_LOG` diset).
+#[cfg(not(target_arch = "wasm32"))]
+fn e2e_log(msg: &str) {
+    use std::io::Write;
+    if let Some(path) = std::env::var_os("NUSA_E2E_LOG") {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(f, "{msg}");
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn e2e_log(_msg: &str) {}
+
 fn app() -> impl FnMut() -> Node {
     let ticks = Signal::new(0u32);
     let clicks = Signal::new(0u32);
     let t = ticks.clone();
-    interval(20, move || t.update(|n| *n += 1));
+    interval(20, move || {
+        t.update(|n| *n += 1);
+        if t.get_untracked() == 20 {
+            e2e_log("ticks=20");
+        }
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var_os("NUSA_E2E_LOG").is_some() {
+        // 20 interval tambahan: desktop harus tetap memakai satu thread timer.
+        for _ in 0..20 {
+            interval(50, || {});
+        }
+    }
     let c = clicks.clone();
     // Daftar ber-key berisi komponen (Fase 1): urutan diubah lewat
     // Patch::InsertBefore, state dan node DOM tiap baris harus bertahan.
