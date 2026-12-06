@@ -274,25 +274,25 @@ pub fn report(checks: &[Check]) -> bool {
     for c in checks {
         if c.group != group {
             group = c.group;
-            println!("\n{group}");
+            outln!("\n{group}");
         }
         let mark = match c.status {
             Status::Ok => "ok  ",
             Status::Warn => "!   ",
             Status::Fail => "GAGAL",
         };
-        println!("  [{mark}] {}: {}", c.name, c.detail);
+        outln!("  [{mark}] {}: {}", c.name, c.detail);
         if c.status != Status::Ok {
             if let Some(h) = &c.hint {
                 for line in h.lines() {
-                    println!("          → {line}");
+                    outln!("          → {line}");
                 }
             }
         }
     }
     let fails = checks.iter().filter(|c| c.status == Status::Fail).count();
     let warns = checks.iter().filter(|c| c.status == Status::Warn).count();
-    println!(
+    outln!(
         "\n{} gagal, {} peringatan. Android/iOS masih experimental (belum ada bukti build → install → runtime).",
         fails, warns
     );

@@ -22,6 +22,13 @@ workspace, pilih paket dengan `-p <paket>`.
 | 2 | pemakaian salah: perintah/flag tak dikenal, flag tanpa nilai, nilai tidak valid, argumen berlebih |
 | 130 | dihentikan dengan Ctrl+C (`transcendence dev`) |
 
+Bila pembaca output menutup pipe lebih dulu (mis. `transcendence info | head -1`),
+sisa output dibuang tanpa pesan dan kode keluar tetap milik perintahnya (T11). Hanya
+`BrokenPipe` yang diperlakukan begitu: error tulis lain (mis. `transcendence info > /dev/full`,
+disk penuh) dilaporkan sekali ke stderr sebagai `error: gagal menulis ke stdout: ...` dan
+perintah yang seharusnya berhasil keluar dengan kode 1. Kode error perintah (1, 2) tidak
+diubah. `transcendence dev` tidak berhenti karena error output; Ctrl+C tetap 130.
+
 Error dicetak ke stderr sebagai `error: ...`, diikuti `saran: ...` bila ada langkah
 perbaikan:
 

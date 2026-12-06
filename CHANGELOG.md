@@ -31,6 +31,14 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 * Checkout lama (`crates/nusa`) yang diberikan lewat `--transcendence-path`/`NUSA_PATH` ditolak
   dengan saran, bukan menghasilkan dependensi yang rusak.
 * Nama proyek yang sama dengan package framework (`transcendence`, ...) ditolak.
+* CLI tidak lagi panic ("failed printing to stdout: Broken pipe", kode 101) saat stdout atau
+  stderr ditutup pembacanya, mis. `transcendence info | head -1` (KB-14, T11). Hanya
+  `BrokenPipe` yang diabaikan: output yang tidak terbaca dibuang dan perintah keluar dengan
+  kodenya sendiri. Error tulis lain (mis. disk penuh) tidak ditelan: dilaporkan sekali sebagai
+  `error: gagal menulis ke stdout: ...` dan kode keluar 0 menjadi 1 (kode error perintah
+  sendiri tetap). `transcendence dev` tetap berjalan dan tetap menghentikan aplikasi anaknya.
+  Tes regresi `crates/transcendence-cli/tests/broken_pipe.rs` (pipe tertutup; `/dev/full`
+  di Linux) dan unit test `out::tests`.
 
 ### Ditambahkan
 * `scripts/check-distribution.sh` dan job CI "Distribusi": publish dry-run dan build
