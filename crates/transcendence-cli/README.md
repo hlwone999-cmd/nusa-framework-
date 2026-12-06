@@ -1,17 +1,17 @@
 # transcendence-cli
 
-CLI **Transcendence Framework** (sebelumnya *Nusa*). Binary-nya bernama `nusa`.
+CLI **Transcendence Framework** (sebelumnya *Nusa*). Binary-nya bernama `transcendence`.
 
 ```bash
-nusa new aplikasi-ku      # proyek baru (bergantung pada crate `transcendence`)
+transcendence new aplikasi-ku      # proyek baru (bergantung pada crate `transcendence`)
 cd aplikasi-ku
-nusa run                  # desktop
-nusa dev web              # web dengan muat ulang otomatis
-nusa test                 # tes tanpa browser
-nusa doctor               # periksa toolchain
+transcendence run                  # desktop
+transcendence dev web              # web dengan muat ulang otomatis
+transcendence test                 # tes tanpa browser
+transcendence doctor               # periksa toolchain
 ```
 
-`nusa new` memakai repo framework lokal bila ditemukan (`--nusa-path <repo>`,
+`transcendence new` memakai repo framework lokal bila ditemukan (`--transcendence-path <repo>`,
 variabel `NUSA_PATH`, atau repo tempat CLI dibangun). Bila tidak, proyek
 bergantung pada `transcendence = "<versi CLI>"` dari crates.io. Template tidak
 pernah memakai crate `nusa` di crates.io, yang milik proyek lain.

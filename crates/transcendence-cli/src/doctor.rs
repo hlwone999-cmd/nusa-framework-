@@ -1,4 +1,4 @@
-//! `nusa doctor`: periksa toolchain dan dependensi platform, dengan saran
+//! `transcendence doctor`: periksa toolchain dan dependensi platform, dengan saran
 //! perbaikan. Pemeriksaan untuk platform host (desktop) dan web bersifat
 //! wajib; Android/iOS hanya informasi (keduanya masih experimental, ADR-007).
 

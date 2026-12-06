@@ -38,14 +38,14 @@ fn main() {
 
 ## CLI
 
-Perintah CLI masih bernama `nusa` (package `transcendence-cli`):
-`nusa new`, `nusa run`, `nusa dev web`, `nusa build web`, `nusa test`, `nusa doctor`.
+Perintah CLI bernama `transcendence` (package `transcendence-cli`):
+`transcendence new`, `transcendence run`, `transcendence dev web`, `transcendence build web`, `transcendence test`, `transcendence doctor`.
 
 ## Catatan nama
 
-Crate `nusa` di crates.io **bukan** bagian dari framework ini. Beberapa
-identifier runtime (`window.nusa`, `nusa.js`, variabel `NUSA_*`) masih memakai
-nama lama.
+Crate `nusa` di crates.io **bukan** bagian dari framework ini. Identifier
+runtime lama (`window.nusa`, `nusa.js`, variabel `NUSA_*`, prefix error
+`[nusa:*]`) dipertahankan sebagai *legacy compatibility identifiers*.
 
 Repository: https://github.com/hlwone999-cmd/nusa-framework-
 

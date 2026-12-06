@@ -1,5 +1,5 @@
 //! Showcase Nusa: view!, router, async/HTTP, storage, memo, dan API perangkat.
-//! Jalankan: `cargo run -p showcase` (desktop) atau `nusa dev web -p showcase`.
+//! Jalankan: `cargo run -p showcase` (desktop) atau `transcendence dev web -p showcase`.
 
 use transcendence::prelude::*;
 use transcendence::{device, http, js, storage, time};

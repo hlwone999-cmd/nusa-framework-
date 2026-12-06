@@ -3,9 +3,9 @@
 **Framework UI untuk Rust: satu basis kode untuk Web dan Desktop.** Sebelumnya bernama *Nusa*.
 
 > **Nama.** Crate framework bernama `transcendence`, `transcendence-core`, `transcendence-macros`,
-> `transcendence-web`, `transcendence-native`, dan `transcendence-cli`. Perintah CLI masih
-> bernama `nusa`, dan beberapa identifier runtime (`window.nusa`, `nusa.js`, `NUSA_*`) masih
-> memakai nama lama. Crate `nusa` di crates.io **bukan** bagian dari framework ini.
+> `transcendence-web`, `transcendence-native`, dan `transcendence-cli`. Perintah CLI bernama `transcendence`.
+> Identifier runtime lama (`window.nusa`, `nusa.js`, `NUSA_*`, `[nusa:*]`) dipertahankan sebagai
+> *legacy compatibility identifiers*. Crate `nusa` di crates.io **bukan** bagian dari framework ini.
 >
 > **Status rilis.** Crate belum dipublikasikan ke crates.io. Target rilis awal: Web (Chromium) dan
 > Linux; Windows/macOS beta, Android/iOS eksperimental. Lihat [docs/distribution.md](docs/distribution.md).
@@ -31,9 +31,9 @@ fn main() {
 
 | Perintah | Hasil |
 |---|---|
-| `cargo run` / `nusa run` | Aplikasi desktop native |
-| `nusa build web` | Situs web (WebAssembly) di folder `dist/` |
-| `nusa dev` / `nusa dev web` | Build ulang otomatis saat kode disimpan |
+| `cargo run` / `transcendence run` | Aplikasi desktop native |
+| `transcendence build web` | Situs web (WebAssembly) di folder `dist/` |
+| `transcendence dev` / `transcendence dev web` | Build ulang otomatis saat kode disimpan |
 | Build Android/iOS (lihat [Mobile](#mobile)) | Aplikasi `.apk` / `.ipa` |
 
 | Web (WASM di Chromium) | Desktop (Linux, GTK + WebKit) |
@@ -51,7 +51,7 @@ fn main() {
 * **API perangkat**: clipboard, notifikasi, geolokasi, getar, buka URL, plus `js::eval` untuk Web API apa pun (kamera, sensor, audio).
 * **Komponen** stateless dengan props (`<Kartu judul="..."/>`) dan komponen stateful (`component(..)`) dengan lifecycle `on_mount`/`on_cleanup`/`on_unmount`.
 * **SSR**: render ke HTML untuk halaman statis/SEO.
-* **Live reload** (`nusa dev`, notifikasi filesystem), `nusa doctor`, dan mode debug (`NUSA_DEBUG=1`).
+* **Live reload** (`transcendence dev`, notifikasi filesystem), `transcendence doctor`, dan mode debug (`NUSA_DEBUG=1`).
 * **Aman secara bawaan**: teks/atribut selalu di-escape, atribut event mentah dan URL `javascript:` ditolak (SSR dan DOM), `open_url` hanya http/https/mailto.
 * **Lifecycle jelas**: task dan interval milik komponen otomatis dibatalkan saat unmount; aplikasi web bisa di-`dispose`.
 * **Keyed diff minimal**: perpindahan dihitung dengan LIS dan `InsertBefore` (prepend ke 10.000 baris: 7 patch, bukan 10.007).
@@ -86,8 +86,8 @@ fn main() {
 | `transcendence-macros` | Macro `view!` |
 | `transcendence-web` | Renderer browser (`wasm-bindgen`) |
 | `transcendence-native` | Renderer desktop & mobile ([`wry`](https://github.com/tauri-apps/wry)/[`tao`](https://github.com/tauri-apps/tao), fondasi yang sama dengan Tauri) |
-| `nusa` | Crate yang Anda pakai; memilih backend otomatis berdasarkan target |
-| `transcendence-cli` | Perintah `nusa` |
+| `transcendence` | Crate yang Anda pakai; memilih backend otomatis berdasarkan target |
+| `transcendence-cli` | Perintah `transcendence` |
 
 Seluruh logika aplikasi selalu **Rust**. JavaScript hanya interpreter kecil yang menerapkan patch dan mengirim event balik.
 
@@ -103,15 +103,15 @@ cargo install wasm-bindgen-cli --version 0.2.130
 # Pasang CLI dari repo ini
 cargo install --path crates/transcendence-cli
 
-# Buat proyek (memakai repo tempat CLI dibangun; atau --nusa-path /path/ke/nusa)
-nusa new aplikasiku
+# Buat proyek (memakai repo tempat CLI dibangun; atau --transcendence-path /path/ke/repo)
+transcendence new aplikasiku
 cd aplikasiku
 
-nusa doctor              # periksa toolchain (Rust, wasm-bindgen, WebKitGTK/WebView2, ...)
-nusa dev                 # desktop, dijalankan ulang otomatis saat kode disimpan
-nusa dev web             # web di http://localhost:8080, dimuat ulang otomatis
-nusa test                # tes TestApp bawaan template (tanpa browser)
-nusa build web --release # build produksi → dist/
+transcendence doctor              # periksa toolchain (Rust, wasm-bindgen, WebKitGTK/WebView2, ...)
+transcendence dev                 # desktop, dijalankan ulang otomatis saat kode disimpan
+transcendence dev web             # web di http://localhost:8080, dimuat ulang otomatis
+transcendence test                # tes TestApp bawaan template (tanpa browser)
+transcendence build web --release # build produksi → dist/
 ```
 
 Semua perintah dan kode keluarnya: [docs/cli.md](docs/cli.md).
@@ -122,7 +122,7 @@ Contoh di repo ini:
 cargo run -p showcase                    # semua fitur: router, HTTP, storage, perangkat
 cargo run -p todo                        # aplikasi todo (API builder)
 cargo run -p counter                     # penghitung + timer
-cd examples/showcase && nusa dev web     # versi web
+cd examples/showcase && transcendence dev web     # versi web
 cargo run --release -p transcendence-core --example bench   # benchmark diff
 ```
 
@@ -434,9 +434,9 @@ cargo apple open       # butuh macOS + Xcode
 |---|---|
 | Inti | ✅ 204 tes di workspace (termasuk doc-test): router (normalisasi, encoding, redirect/guard/nested, riwayat), kontrak renderer lewat `TestApp` (selektor, assertion, jam palsu interval, cleanup per komponen), capability perangkat, grafik reaktif (computed, effect, batch, diamond), lifecycle dan urutan cleanup, pembatalan task/interval saat unmount, keadilan executor (anggaran poll), validasi HTTP dan pesan IPC, isolasi route/perintah/timer antar-runtime, key ganda, reuse NodeId, urutan patch, keyed diff LIS dengan jumlah perpindahan optimal, ribuan operasi daftar acak dicek terhadap DOM tiruan, kebijakan keamanan, SSR |
 | `view!` | ✅ 4 tes + 5 tes span diagnostik + 12 kasus compile-fail (`trybuild`); grammar di [docs/view-macro.md](docs/view-macro.md) |
-| Web (WASM) | ✅ E2E Chromium (`tests/e2e/web.mjs`): storage setelah reload, router + back/forward + redirect (replace) + URL langsung + 404, capability (izin diberi/tidak diberi/API tidak ada), jam diagnostik tahan perubahan jam sistem, HTTP async, timeout/batas ukuran/abort HTTP, kuota `localStorage`, mount → dispose → mount ulang, daftar komponen ber-key diurutkan ulang (op `ib`), proyek `nusa new` lewat `nusa serve` dan live reload `nusa dev web` |
+| Web (WASM) | ✅ E2E Chromium (`tests/e2e/web.mjs`): storage setelah reload, router + back/forward + redirect (replace) + URL langsung + 404, capability (izin diberi/tidak diberi/API tidak ada), jam diagnostik tahan perubahan jam sistem, HTTP async, timeout/batas ukuran/abort HTTP, kuota `localStorage`, mount → dispose → mount ulang, daftar komponen ber-key diurutkan ulang (op `ib`), proyek `transcendence new` lewat `transcendence serve` dan live reload `transcendence dev web` |
 | Desktop Linux | ✅ Dijalankan: storage, router (riwayat back/forward identik dengan web), HTTP, jembatan JS; 21 interval pada satu thread timer; navigasi/iframe/popup ke URL asing diblokir dan tautan eksternal diteruskan ke `open_url`; tutup jendela → proses keluar bersih (`tests/e2e/desktop-close.py`) |
-| CLI | ✅ 26 tes: argumen ketat (kode keluar 2), Cargo.toml/Cargo.lock/`cargo metadata` diurai benar, kecocokan `wasm-bindgen`, `doctor`, template, watcher notify dan polling (Linux, Windows, macOS), MIME, confinement path `serve` (termasuk symlink); CI menjalankan `nusa doctor` dan `nusa new` → `nusa test` → `nusa build web` |
+| CLI | ✅ 26 tes: argumen ketat (kode keluar 2), Cargo.toml/Cargo.lock/`cargo metadata` diurai benar, kecocokan `wasm-bindgen`, `doctor`, template, watcher notify dan polling (Linux, Windows, macOS), MIME, confinement path `serve` (termasuk symlink); CI menjalankan `transcendence doctor` dan `transcendence new` → `transcendence test` → `transcendence build web` |
 | Windows | ✅ Lolos `cargo check` penuh, termasuk HTTPS (belum dijalankan) |
 | Android | ⚠️ Experimental. Lolos `cargo check` tanpa fitur HTTP; belum ada bukti build → install → runtime |
 | macOS / iOS | ⚠️ Experimental. Butuh SDK Apple; belum diverifikasi |
@@ -464,7 +464,7 @@ crates/
   transcendence-web/      renderer browser
   transcendence-native/   renderer desktop & mobile
   transcendence/ crate facade (+ tests/view.rs)
-  transcendence-cli/      CLI `nusa`
+  transcendence-cli/      CLI `transcendence`
 examples/
   showcase/      router, HTTP, storage, API perangkat, view!
   todo/          aplikasi todo (API builder)

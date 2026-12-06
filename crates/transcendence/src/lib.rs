@@ -1,9 +1,10 @@
 //! # Transcendence Framework
 //!
 //! Framework UI reaktif untuk Rust: satu basis kode untuk web (WebAssembly)
-//! dan desktop (webview). Sebelumnya bernama *Nusa*; beberapa identifier
-//! runtime (perintah CLI `nusa`, `window.nusa`, variabel `NUSA_*`) masih
-//! memakai nama lama.
+//! dan desktop (webview). Sebelumnya bernama *Nusa*. Perintah CLI-nya
+//! `transcendence`. Identifier runtime lama (`window.nusa`, `nusa.js`,
+//! variabel `NUSA_*`, prefix error `[nusa:*]`) dipertahankan sebagai
+//! *legacy compatibility identifiers*.
 //!
 //! Status platform rilis awal: **Web Chromium** dan **Linux**. Windows dan
 //! macOS baru lulus kompilasi di CI (belum divalidasi runtime); Android dan

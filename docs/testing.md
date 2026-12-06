@@ -7,7 +7,7 @@
 | Pesan error `view!` | `trybuild` (lihat `crates/transcendence/tests/ui`) | diagnostik kompilasi |
 | Browser/webview sungguhan | E2E (`tests/e2e`) | CSS, layout, Web API, platform |
 
-Jalankan dengan `nusa test` (atau `cargo test`). Proyek dari `nusa new` sudah berisi
+Jalankan dengan `transcendence test` (atau `cargo test`). Proyek dari `transcendence new` sudah berisi
 satu tes `TestApp`.
 
 ## `TestApp`

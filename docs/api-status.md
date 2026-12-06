@@ -38,7 +38,7 @@
 | `device::*` (`DeviceError`, `Capability`, `capabilities`, `permission`, ...) | Experimental | Fase 3 (ADR-008); diuji di Chromium, belum di WebKitGTK/WebView2/WKWebView |
 | `renderer::{Renderer, RenderError, Driver, Incoming}` | Experimental | Fase 3 (ADR-005); untuk renderer kustom |
 | `testing::{TestApp, TestRenderer, TestError}` | Experimental | Fase 3; Fase 4: `count`, `texts`, `assert_*`, `advance`/`now`/`active_intervals`, selektor gabungan/keturunan/anak ([testing.md](testing.md)) |
-| CLI `nusa` (perintah, flag, kode keluar 0/1/2/130) | Experimental | Fase 4 (ADR-017, [cli.md](cli.md)); kode keluar dianggap kontrak |
+| CLI `transcendence` (perintah, flag, kode keluar 0/1/2/130) | Experimental | Fase 4 (ADR-017, [cli.md](cli.md)); kode keluar dianggap kontrak |
 | `transcendence_web::{mount, AppHandle, WebError}` | Experimental | |
 | `transcendence_native::{check_open_url, OPEN_URL_SCHEMES, data_dir}` | Experimental | |
 | `Runtime`, `Patch`, `NodeId` | Internal | dipakai renderer; `Patch::InsertBefore` sejak protokol v2; `Patch::Go` dan `Navigate.replace` sejak v3; `Runtime::update_before_ready` sejak Fase 3 (pakai `renderer::Driver`) |

@@ -1,4 +1,4 @@
-//! Template `nusa new`: satu aplikasi kecil lintas platform (desktop dan
+//! Template `transcendence new`: satu aplikasi kecil lintas platform (desktop dan
 //! web dari kode yang sama) dengan `view!` dan tes `TestApp`.
 
 use std::fs;
@@ -59,7 +59,7 @@ fn build_repo() -> Option<PathBuf> {
     is_framework_repo(repo).then(|| repo.to_path_buf())
 }
 
-/// Urutan: `--nusa-path`, variabel `NUSA_PATH`, repo tempat CLI dibangun,
+/// Urutan: `--transcendence-path`, variabel `NUSA_PATH`, repo tempat CLI dibangun,
 /// lalu crates.io (`transcendence = "<versi CLI>"`).
 pub fn resolve_source(flag: Option<&str>) -> Result<FrameworkSource> {
     let explicit = flag
@@ -77,7 +77,7 @@ pub fn resolve_source(flag: Option<&str>) -> Result<FrameworkSource> {
                 "folder ini checkout lama (sebelum Fase 5A, crate `nusa`); perbarui repo \
                  dengan `git pull`"
             } else {
-                "arahkan --nusa-path / NUSA_PATH ke folder akar repo Transcendence Framework"
+                "arahkan --transcendence-path / NUSA_PATH ke folder akar repo Transcendence Framework"
             }));
         }
         return Ok(FrameworkSource::Path(p.canonicalize().unwrap_or(p)));
@@ -162,15 +162,15 @@ mod tests {
 const README_MD: &str = "# {name}
 
 Aplikasi [Transcendence Framework](https://github.com/hlwone999-cmd/nusa-framework-):
-satu kode untuk desktop dan web. Perintah CLI framework ini bernama `nusa`.
+satu kode untuk desktop dan web.
 
 ```bash
-nusa run          # jalankan sebagai aplikasi desktop
-nusa dev          # desktop, build ulang otomatis saat kode berubah
-nusa dev web      # web di http://localhost:8080, muat ulang otomatis
-nusa build web    # build web ke dist/
-nusa test         # jalankan tes (tanpa browser)
-nusa doctor       # periksa toolchain bila build gagal
+transcendence run          # jalankan sebagai aplikasi desktop
+transcendence dev          # desktop, build ulang otomatis saat kode berubah
+transcendence dev web      # web di http://localhost:8080, muat ulang otomatis
+transcendence build web    # build web ke dist/
+transcendence test         # jalankan tes (tanpa browser)
+transcendence doctor       # periksa toolchain bila build gagal
 ```
 ";
 

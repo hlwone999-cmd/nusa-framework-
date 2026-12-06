@@ -16,7 +16,7 @@ dari pemilik proyek. Lisensi sudah diputuskan (lihat [Lisensi](#lisensi)).
 | `nusa-macros` | `transcendence-macros` | proc-macro `view!` | ya, crate implementasi |
 | `nusa-web` | `transcendence-web` | renderer wasm32 | ya, crate implementasi |
 | `nusa-native` | `transcendence-native` | renderer webview (tao + wry) | ya, crate implementasi |
-| `nusa-cli` | `transcendence-cli` | CLI, binary `nusa` | ya (dipasang dengan `cargo install`) |
+| `nusa-cli` | `transcendence-cli` | CLI, binary `transcendence` (dulu `nusa`) | ya (dipasang dengan `cargo install`) |
 | `counter`, `todo`, `showcase`, `nusa-e2e-lifecycle` | tidak berubah | contoh dan fixture E2E | tidak (`publish = false`) |
 
 Crate implementasi harus dipublikasikan karena crates.io mewajibkan semua
@@ -30,17 +30,23 @@ diperiksa 2026-12-06 08:12 UTC): `transcendence`, `transcendence-core`,
 (0.1.9, repository SoundRabbit/Kagura). Nama yang tersedia hari ini **tidak
 dicadangkan**: periksa ulang tepat sebelum publish pertama.
 
-### Yang sengaja tidak diganti
+### Legacy compatibility identifiers
 
-Identifier ini masih bernama `nusa`. Mengganti mereka berarti mengubah API,
-protokol, atau lokasi data, di luar cakupan 5A:
+Executable CLI bernama `transcendence` (D9, [ADR-021](adr/021-cli-executable-name.md));
+`nusa` tidak dipasang lagi, juga tidak sebagai alias. Flag `--nusa-path` menjadi
+`--transcendence-path`.
 
-* nama binary CLI `nusa`, flag `--nusa-path`;
-* variabel lingkungan `NUSA_PATH`, `NUSA_DATA_DIR`, `NUSA_DEBUG`, `NUSA_E2E_*`;
-* interpreter `nusa.js`, objek `window.nusa`, endpoint `/__nusa/version`;
-* prefix error perangkat `[nusa:denied]`, `[nusa:unsupported]`, `[nusa:platform]`;
-* tag `<nusa-blocked>`, prefix log `[nusa]`, nama thread `nusa-timer`;
-* pesan panic yang diawali `Nusa:`.
+Identifier berikut **sengaja dipertahankan** sebagai *legacy compatibility
+identifiers*, karena menggantinya mengubah runtime API, protokol IPC, atau lokasi
+data:
+
+* objek `window.nusa` dan interpreter `nusa.js`;
+* variabel lingkungan `NUSA_*` (`NUSA_PATH`, `NUSA_DATA_DIR`, `NUSA_DEBUG`, `NUSA_E2E_*`);
+* prefix error perangkat `[nusa:denied]`, `[nusa:unsupported]`, `[nusa:platform]`.
+
+Identifier internal lain yang juga belum diganti (bukan API yang dijanjikan):
+endpoint dev server `/__nusa/version`, tag `<nusa-blocked>`, prefix log `[nusa]`,
+nama thread `nusa-timer`, pesan panic `Nusa:`.
 
 ## Graf dependensi
 
@@ -90,9 +96,9 @@ pengujian dengan toolchain lama; yang teruji hanya rustc 1.97.0.
 
 1. graf dependensi tidak memuat crate `nusa` dari registry;
 2. `cargo publish --workspace --dry-run --locked`;
-3. CLI dibangun dari package-nya, lalu `nusa new` dijalankan di luar repo;
+3. CLI dibangun dari package-nya, lalu `transcendence new` dijalankan di luar repo;
    Cargo.toml hasilnya harus `transcendence = "<versi>"`, tanpa path dan tanpa `nusa`;
-4. proyek itu menjalankan `cargo test` dan `nusa build web` terhadap crate hasil
+4. proyek itu menjalankan `cargo test` dan `transcendence build web` terhadap crate hasil
    `cargo package` lewat `[patch.crates-io]` di folder induknya.
 
 Batasan: langkah 4 mensimulasikan registry dengan patch lokal. Instalasi dari

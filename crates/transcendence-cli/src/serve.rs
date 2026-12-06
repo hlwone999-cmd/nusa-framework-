@@ -1,4 +1,4 @@
-//! Server statis `nusa serve` / `nusa dev web`: hanya 127.0.0.1, path dikurung
+//! Server statis `transcendence serve` / `transcendence dev web`: hanya 127.0.0.1, path dikurung
 //! di dalam folder (termasuk symlink), `nosniff`, tanpa cache.
 
 use std::fs;

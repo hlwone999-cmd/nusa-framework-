@@ -7,7 +7,7 @@ Publikasi sungguhan **belum** disetujui.
 
 Audit Fase 5 menemukan:
 * `cargo publish --dry-run` gagal karena dependensi path tanpa `version`;
-* template `nusa new` jatuh ke `nusa = "0.1"`, yang di crates.io adalah crate
+* template `transcendence new` jatuh ke `nusa = "0.1"`, yang di crates.io adalah crate
   milik proyek lain (`nusa` 0.1.9, SoundRabbit/Kagura): proyek pengguna bisa
   diam-diam memakai kode asing;
 * nama produk berubah dari Nusa menjadi **Transcendence Framework**.
@@ -25,7 +25,7 @@ Audit Fase 5 menemukan:
    tidak ditemukan. Tidak ada jalur ke crate `nusa`. Repo lokal dikenali dari
    `crates/transcendence/Cargo.toml` dengan package `transcendence`; checkout
    lama ditolak dengan saran.
-5. Binary CLI tetap `nusa`. Identifier runtime (`window.nusa`, `nusa.js`,
+5. ~~Binary CLI tetap `nusa`.~~ **Superseded oleh ADR-021**: executable bernama `transcendence`. Identifier runtime (`window.nusa`, `nusa.js`,
    `NUSA_*`, prefix `[nusa:*]`) tidak diganti di 5A karena itu perubahan
    API/protokol. Penggantiannya butuh keputusan pemilik terpisah.
 6. Nama repository GitHub tidak diganti.
@@ -35,7 +35,7 @@ Audit Fase 5 menemukan:
 * **[breaking]** Kode pengguna mengganti `nusa::` menjadi `transcendence::` dan
   dependensinya (lihat docs/migration.md).
 * Rilis berikutnya harus menaikkan versi semua crate bersamaan.
-* Selama crate belum dipublikasikan, `nusa new` tanpa repo lokal menghasilkan
+* Selama crate belum dipublikasikan, `transcendence new` tanpa repo lokal menghasilkan
   proyek yang gagal build dengan "no matching package named `transcendence`".
   CLI memperingatkan hal ini saat membuat proyek.
 * Nama crates.io yang tersedia hari ini belum dicadangkan dan bisa diambil

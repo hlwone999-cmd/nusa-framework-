@@ -1,10 +1,13 @@
-# CLI `nusa`
+# CLI `transcendence`
+
+Sejak Fase 5A (D9, ADR-021) executable CLI bernama `transcendence`; nama lama
+`nusa` tidak lagi dipasang, juga tidak sebagai alias.
 
 Pasang dari repo: `cargo install --path crates/transcendence-cli`. Keputusan desain ada di
 [ADR-017](adr/017-dx-tooling.md).
 
 ```
-nusa <perintah> [opsi]        nusa --help        nusa --version
+transcendence <perintah> [opsi]        transcendence --help        transcendence --version
 ```
 
 Semua perintah dijalankan dari folder proyek (yang berisi `Cargo.toml`). Di root
@@ -17,26 +20,26 @@ workspace, pilih paket dengan `-p <paket>`.
 | 0 | berhasil |
 | 1 | perintah gagal (build gagal, prasyarat tidak ada, `doctor` menemukan kegagalan) |
 | 2 | pemakaian salah: perintah/flag tak dikenal, flag tanpa nilai, nilai tidak valid, argumen berlebih |
-| 130 | dihentikan dengan Ctrl+C (`nusa dev`) |
+| 130 | dihentikan dengan Ctrl+C (`transcendence dev`) |
 
 Error dicetak ke stderr sebagai `error: ...`, diikuti `saran: ...` bila ada langkah
 perbaikan:
 
 ```
-$ nusa biuld web
+$ transcendence biuld web
 error: perintah tidak dikenal: biuld
-  saran: maksud Anda `nusa build`?
+  saran: maksud Anda `transcendence build`?
 ```
 
 ## Perintah
 
-### `nusa new <nama> [--nusa-path <dir>]`
+### `transcendence new <nama> [--transcendence-path <dir>]`
 
 Membuat proyek baru di folder `<nama>`:
 
 | File | Isi |
 |---|---|
-| `Cargo.toml` | dependensi `nusa` dan `[workspace]` kosong, agar proyek berdiri sendiri walau dibuat di dalam workspace lain |
+| `Cargo.toml` | dependensi `transcendence` dan `[workspace]` kosong, agar proyek berdiri sendiri walau dibuat di dalam workspace lain |
 | `src/main.rs` | fungsi `app()` dengan `view!`, `main` yang menjalankannya, dan tes `TestApp` |
 | `README.md` | ringkasan perintah |
 | `.gitignore` | |
@@ -46,7 +49,7 @@ dicadangkan (kata kunci Rust, `std`, `con`, `nul`, ...).
 
 Proyek baru bergantung pada crate `transcendence`. Asalnya diperiksa berurutan:
 
-1. `--nusa-path <repo>`;
+1. `--transcendence-path <repo>`;
 2. variabel `NUSA_PATH`;
 3. repo tempat CLI dibangun, bila masih ada;
 4. `transcendence = "<versi CLI>"` dari crates.io (mis. `"0.1.0"`), dengan catatan
@@ -58,11 +61,11 @@ saran `git pull`. Template **tidak pernah** memakai crate `nusa` di crates.io
 (milik proyek lain). Nama proyek juga tidak boleh sama dengan package framework
 (`transcendence`, `transcendence-core`, ...).
 
-### `nusa run [-p <paket>] [--release]`
+### `transcendence run [-p <paket>] [--release]`
 
 Menjalankan `cargo run` (aplikasi desktop).
 
-### `nusa build <web|desktop> [-p <paket>] [--release]`
+### `transcendence build <web|desktop> [-p <paket>] [--release]`
 
 * `web`:
   1. memeriksa prasyarat lebih dulu:
@@ -74,9 +77,9 @@ Menjalankan `cargo run` (aplikasi desktop).
   3. menjalankan `wasm-bindgen`;
   4. menulis `dist/` (`index.html`, `app.js`, `app_bg.wasm`).
 * `desktop`: `cargo build`.
-* `android`, `ios`: belum didukung (experimental, ADR-007). Perintah ini gagal dengan kode 1, menyebut prasyaratnya, dan menyarankan `nusa doctor`.
+* `android`, `ios`: belum didukung (experimental, ADR-007). Perintah ini gagal dengan kode 1, menyebut prasyaratnya, dan menyarankan `transcendence doctor`.
 
-### `nusa serve [dir] [--port <port>]`
+### `transcendence serve [dir] [--port <port>]`
 
 Menyajikan `dir` (bawaan `dist/`) di `http://localhost:8080`, khusus untuk
 pengembangan. Server hanya mendengarkan `127.0.0.1`.
@@ -85,7 +88,7 @@ pengembangan. Server hanya mendengarkan `127.0.0.1`.
 * **Header.** Respons memakai `X-Content-Type-Options: nosniff` dan `Cache-Control: no-store`.
 * **MIME.** html, js/mjs, css, wasm, json, svg, png, jpg, gif, webp, avif, ico, font (woff, woff2, ttf, otf), txt, map, webmanifest, xml, audio/video umum, dan pdf. Ekstensi lain disajikan sebagai `application/octet-stream`.
 
-### `nusa dev [desktop|web] [-p <paket>] [--port <port>] [--poll]`
+### `transcendence dev [desktop|web] [-p <paket>] [--port <port>] [--poll]`
 
 Build ulang otomatis saat file berubah.
 
@@ -102,13 +105,13 @@ Pengawasan file:
 
 State di memori hilang saat aplikasi dimuat ulang (known issue T1).
 
-### `nusa test [-p <paket>] [--release] [-- <arg cargo test>]`
+### `transcendence test [-p <paket>] [--release] [-- <arg cargo test>]`
 
 Menjalankan `cargo test`. Argumen setelah `--` diteruskan ke biner tes, mis.
-`nusa test -- --nocapture`. Tes `TestApp` berjalan tanpa browser maupun webview;
+`transcendence test -- --nocapture`. Tes `TestApp` berjalan tanpa browser maupun webview;
 lihat [testing.md](testing.md).
 
-### `nusa doctor`
+### `transcendence doctor`
 
 Memeriksa toolchain dan dependensi platform, lalu mencetak saran untuk setiap masalah.
 
@@ -126,18 +129,18 @@ Memeriksa toolchain dan dependensi platform, lalu mencetak saran untuk setiap ma
 Kode keluar 1 bila ada pemeriksaan yang gagal. Peringatan tidak memengaruhi kode
 keluar.
 
-### `nusa info`
+### `transcendence info`
 
 Menampilkan ringkasan:
 
 * versi CLI, platform host, `rustc`, `cargo`, dan `wasm-bindgen`;
 * nama paket, root workspace, dan folder target;
-* versi `nusa` dan `wasm-bindgen` di `Cargo.lock`;
+* versi `transcendence` dan `wasm-bindgen` di `Cargo.lock`;
 * apakah `dist/` sudah dibuild.
 
 Tidak pernah gagal.
 
-### `nusa clean [-p <paket>] [--all]`
+### `transcendence clean [-p <paket>] [--all]`
 
 Menghapus `dist/` dan hasil build paket (`cargo clean -p`), untuk host dan wasm32.
 Dengan `--all`, menjalankan `cargo clean` untuk seluruh workspace.
@@ -149,5 +152,5 @@ Tidak ada `nusa.toml` (ADR-017): nama paket, profil, dan target dibaca dari
 
 | Variabel | Arti |
 |---|---|
-| `NUSA_PATH` | repo Nusa untuk `nusa new` |
+| `NUSA_PATH` | repo Nusa untuk `transcendence new` |
 | `CARGO_TARGET_DIR` | dihormati lewat `cargo metadata` |

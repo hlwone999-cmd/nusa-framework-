@@ -82,7 +82,7 @@ unit test di `crates/transcendence-macros`.
 | Closure berjumlah argumen salah | error rustc E0593 dengan saran `\|_\|` | atribut |
 
 Format `.stderr` mengikuti versi rustc; bila CI memakai rustc baru yang mengubah format,
-perbarui dengan `TRYBUILD=overwrite cargo test -p nusa --test compile_fail` dan periksa
+perbarui dengan `TRYBUILD=overwrite cargo test -p transcendence --test compile_fail` dan periksa
 diff-nya.
 
 ## Batasan

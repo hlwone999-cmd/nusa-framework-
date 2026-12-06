@@ -20,17 +20,21 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 * Dokumentasi crate dan README tidak lagi mengklaim dukungan Android/iOS/Windows/macOS
   setara rilis; mengikuti D2 (ADR-019).
 
+* **[breaking]** Executable CLI bernama `transcendence` (D9, ADR-021); `nusa` tidak lagi dipasang,
+  juga tidak sebagai alias. Flag `--nusa-path` menjadi `--transcendence-path`. `window.nusa`,
+  `nusa.js`, `NUSA_*`, dan `[nusa:*]` tetap sebagai *legacy compatibility identifiers*.
+
 ### Diperbaiki
-* Template `nusa new` tidak lagi jatuh ke `nusa = "0.1"` (crate milik proyek lain di
+* Template `transcendence new` tidak lagi jatuh ke `nusa = "0.1"` (crate milik proyek lain di
   crates.io). Tanpa repo lokal, template memakai `transcendence = "<versi CLI>"` dan CLI
   menjelaskan kegagalan bila crate belum dipublikasikan.
-* Checkout lama (`crates/nusa`) yang diberikan lewat `--nusa-path`/`NUSA_PATH` ditolak
+* Checkout lama (`crates/nusa`) yang diberikan lewat `--transcendence-path`/`NUSA_PATH` ditolak
   dengan saran, bukan menghasilkan dependensi yang rusak.
 * Nama proyek yang sama dengan package framework (`transcendence`, ...) ditolak.
 
 ### Ditambahkan
 * `scripts/check-distribution.sh` dan job CI "Distribusi": publish dry-run dan build
-  proyek hasil `nusa new` (mode crates.io) terhadap crate hasil `cargo package`.
+  proyek hasil `transcendence new` (mode crates.io) terhadap crate hasil `cargo package`.
 * ADR-018 (distribusi dan nama), ADR-019 (keputusan D2–D4 sebagai arah).
 
 * Lisensi `MIT OR Apache-2.0` disetujui pemilik (ADR-020): `LICENSE-MIT` dan `LICENSE-APACHE`

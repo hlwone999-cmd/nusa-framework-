@@ -24,12 +24,12 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const WASM_TARGET: &str = "wasm32-unknown-unknown";
 
 const USAGE: &str =
-    "Transcendence Framework (perintah `nusa`) — satu kode Rust untuk desktop dan web.
+    "Transcendence Framework (perintah `transcendence`) — satu kode Rust untuk desktop dan web.
 
-Penggunaan: nusa <perintah> [opsi]
+Penggunaan: transcendence <perintah> [opsi]
 
 Perintah:
-  new <nama> [--nusa-path <dir>]            Buat proyek baru (dengan contoh tes)
+  new <nama> [--transcendence-path <dir>]   Buat proyek baru (dengan contoh tes)
   run [-p <paket>] [--release]              Jalankan sebagai aplikasi desktop
   build web [-p <paket>] [--release]        Build versi web ke dist/
   build desktop [-p <paket>] [--release]    Build aplikasi desktop
@@ -64,10 +64,10 @@ fn main() {
 fn dispatch(raw: &[String]) -> Result<()> {
     let Some(cmd) = raw.first() else {
         eprintln!("{USAGE}");
-        return Err(Error::usage("perintah wajib diisi").hint("nusa --help"));
+        return Err(Error::usage("perintah wajib diisi").hint("transcendence --help"));
     };
     let rest = &raw[1..];
-    // `nusa <perintah> --help` (sebelum `--`).
+    // `transcendence <perintah> --help` (sebelum `--`).
     if rest
         .iter()
         .take_while(|a| *a != "--")
@@ -80,7 +80,7 @@ fn dispatch(raw: &[String]) -> Result<()> {
         let a = Args::parse(rest, spec, max)?;
         if !a.rest.is_empty() && cmd != "test" {
             return Err(Error::usage(format!(
-                "nusa {cmd} tidak menerima argumen setelah `--`"
+                "transcendence {cmd} tidak menerima argumen setelah `--`"
             )));
         }
         Ok(a)
@@ -92,15 +92,15 @@ fn dispatch(raw: &[String]) -> Result<()> {
         }
         "-V" | "--version" | "version" => {
             parse(&[], 0)?;
-            println!("nusa {VERSION}");
+            println!("transcendence {VERSION}");
             Ok(())
         }
         "new" => {
-            let a = parse(&[("--nusa-path", true)], 1)?;
-            let name = a
-                .pos(0)
-                .ok_or_else(|| Error::usage("nama proyek wajib diisi").hint("nusa new <nama>"))?;
-            new_project(name, a.value("--nusa-path"))
+            let a = parse(&[("--transcendence-path", true)], 1)?;
+            let name = a.pos(0).ok_or_else(|| {
+                Error::usage("nama proyek wajib diisi").hint("transcendence new <nama>")
+            })?;
+            new_project(name, a.value("--transcendence-path"))
         }
         "run" => {
             let a = parse(&[PKG, RELEASE], 0)?;
@@ -118,7 +118,7 @@ fn dispatch(raw: &[String]) -> Result<()> {
                 Some(other) => Err(Error::usage(format!("target build tidak dikenal: {other}"))
                     .hint("target yang tersedia: web, desktop")),
                 None => Err(Error::usage("target build wajib diisi")
-                    .hint("nusa build web   atau   nusa build desktop")),
+                    .hint("transcendence build web   atau   transcendence build desktop")),
             }
         }
         "serve" => {
@@ -134,13 +134,13 @@ fn dispatch(raw: &[String]) -> Result<()> {
                 Some("web") => dev_web(a.value("-p"), parse_port(a.value("--port"))?, poll),
                 Some("desktop") | None => {
                     if a.has("--port") {
-                        return Err(Error::usage("--port hanya untuk `nusa dev web`"));
+                        return Err(Error::usage("--port hanya untuk `transcendence dev web`"));
                     }
                     dev_desktop(a.value("-p"), poll)
                 }
                 Some(p @ ("android" | "ios")) => Err(mobile_unsupported(p)),
                 Some(other) => Err(Error::usage(format!("target dev tidak dikenal: {other}"))
-                    .hint("nusa dev   atau   nusa dev web")),
+                    .hint("transcendence dev   atau   transcendence dev web")),
             }
         }
         "test" => {
@@ -157,7 +157,7 @@ fn dispatch(raw: &[String]) -> Result<()> {
                 Ok(())
             } else {
                 Err(Error::new("ada pemeriksaan yang gagal")
-                    .hint("ikuti saran (→) di atas, lalu jalankan `nusa doctor` lagi"))
+                    .hint("ikuti saran (→) di atas, lalu jalankan `transcendence doctor` lagi"))
             }
         }
         "info" => {
@@ -172,8 +172,8 @@ fn dispatch(raw: &[String]) -> Result<()> {
         other => Err(
             Error::usage(format!("perintah tidak dikenal: {other}")).hint(
                 suggest(other).map_or_else(
-                    || "lihat daftar perintah: nusa --help".to_string(),
-                    |s| format!("maksud Anda `nusa {s}`?"),
+                    || "lihat daftar perintah: transcendence --help".to_string(),
+                    |s| format!("maksud Anda `transcendence {s}`?"),
                 ),
             ),
         ),
@@ -219,7 +219,7 @@ fn mobile_unsupported(platform: &str) -> Error {
          (belum ada bukti build → install → runtime, lihat ADR-007)"
     ))
     .hint(format!(
-        "prasyarat yang nanti dibutuhkan: {prereq}\nperiksa toolchain Anda: nusa doctor"
+        "prasyarat yang nanti dibutuhkan: {prereq}\nperiksa toolchain Anda: transcendence doctor"
     ))
 }
 
@@ -273,8 +273,8 @@ fn run(cmd: &mut Command) -> Result<()> {
     }
 }
 
-fn new_project(name: &str, nusa_path: Option<&str>) -> Result<()> {
-    let src = template::resolve_source(nusa_path)?;
+fn new_project(name: &str, framework_path: Option<&str>) -> Result<()> {
+    let src = template::resolve_source(framework_path)?;
     template::create(name, &src)?;
     let dep = match &src {
         template::FrameworkSource::Path(p) => format!("transcendence dari {}", p.display()),
@@ -284,14 +284,14 @@ fn new_project(name: &str, nusa_path: Option<&str>) -> Result<()> {
                  transcendence = \"{v}\" dari crates.io.\n  \
                  Bila crate itu belum tersedia di crates.io, cargo akan gagal dengan \
                  \"no matching package named `transcendence`\".\n  \
-                 saran: hapus folder proyek lalu ulangi dengan --nusa-path <repo> atau NUSA_PATH"
+                 saran: hapus folder proyek lalu ulangi dengan --transcendence-path <repo> atau NUSA_PATH"
             );
             format!("transcendence {v} dari crates.io")
         }
     };
     println!(
-        "Proyek '{name}' dibuat ({dep}).\n\n  cd {name}\n  nusa run          # desktop\n  \
-         nusa dev web      # web dengan muat ulang otomatis\n  nusa test         # tes"
+        "Proyek '{name}' dibuat ({dep}).\n\n  cd {name}\n  transcendence run          # desktop\n  \
+         transcendence dev web      # web dengan muat ulang otomatis\n  transcendence test         # tes"
     );
     Ok(())
 }
@@ -350,13 +350,13 @@ fn build_web(pkg: Option<&str>, release: bool) -> Result<()> {
          import init from './app.js'; init();</script></body></html>\n",
     )
     .map_err(|e| Error::new(format!("gagal menulis dist/index.html: {e}")))?;
-    println!("Selesai: dist/ siap disajikan (nusa serve).");
+    println!("Selesai: dist/ siap disajikan (transcendence serve).");
     Ok(())
 }
 
 fn watcher(poll: bool) -> Result<watch::Watcher> {
     let w = watch::Watcher::new(Path::new("."), poll).map_err(Error::from)?;
-    println!("[nusa dev] mengawasi perubahan ({}).", w.mode());
+    println!("[transcendence dev] mengawasi perubahan ({}).", w.mode());
     Ok(w)
 }
 
@@ -378,7 +378,7 @@ fn dev_desktop(pkg: Option<&str>, poll: bool) -> Result<()> {
         .join("debug")
         .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     loop {
-        println!("[nusa dev] build {name}...");
+        println!("[transcendence dev] build {name}...");
         if run(Command::new("cargo").args(["build", "-p", &name])).is_ok() {
             let mut slot = child.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(mut c) = slot.take() {
@@ -387,14 +387,17 @@ fn dev_desktop(pkg: Option<&str>, poll: bool) -> Result<()> {
             }
             match Command::new(&exe).spawn() {
                 Ok(c) => {
-                    println!("[nusa dev] berjalan. Simpan file untuk memuat ulang (Ctrl+C untuk berhenti).");
+                    println!("[transcendence dev] berjalan. Simpan file untuk memuat ulang (Ctrl+C untuk berhenti).");
                     *slot = Some(c);
                 }
-                Err(e) => eprintln!("[nusa dev] gagal menjalankan {}: {e}", exe.display()),
+                Err(e) => eprintln!(
+                    "[transcendence dev] gagal menjalankan {}: {e}",
+                    exe.display()
+                ),
             }
         } else {
             eprintln!(
-                "[nusa dev] build gagal; aplikasi lama tetap berjalan. Perbaiki lalu simpan lagi."
+                "[transcendence dev] build gagal; aplikasi lama tetap berjalan. Perbaiki lalu simpan lagi."
             );
         }
         w.wait(None);
@@ -412,15 +415,15 @@ fn dev_web(pkg: Option<&str>, port: u16, poll: bool) -> Result<()> {
         }
     });
     let w = watcher(poll)?;
-    println!("[nusa dev] buka http://localhost:{port} — halaman dimuat ulang otomatis saat kode berubah.");
+    println!("[transcendence dev] buka http://localhost:{port} — halaman dimuat ulang otomatis saat kode berubah.");
     loop {
         w.wait(None);
-        println!("[nusa dev] perubahan terdeteksi, build ulang...");
+        println!("[transcendence dev] perubahan terdeteksi, build ulang...");
         match build_web(pkg, false) {
             Ok(()) => {
                 version.fetch_add(1, Ordering::SeqCst);
             }
-            Err(e) => eprintln!("[nusa dev] build gagal: {e}"),
+            Err(e) => eprintln!("[transcendence dev] build gagal: {e}"),
         }
     }
 }
@@ -428,7 +431,7 @@ fn dev_web(pkg: Option<&str>, port: u16, poll: bool) -> Result<()> {
 fn info() {
     let line = |k: &str, v: &str| println!("  {k:<26} {v}");
     let or = |v: Option<String>| v.unwrap_or_else(|| "-".into());
-    println!("Transcendence Framework CLI (nusa) {VERSION}");
+    println!("Transcendence Framework CLI (transcendence) {VERSION}");
     line(
         "platform host",
         &format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
@@ -464,7 +467,7 @@ fn info() {
             "belum dibuild"
         },
     );
-    println!("\nJalankan `nusa doctor` untuk pemeriksaan lengkap.");
+    println!("\nJalankan `transcendence doctor` untuk pemeriksaan lengkap.");
 }
 
 fn clean(pkg: Option<&str>, all: bool) -> Result<()> {
@@ -545,7 +548,10 @@ mod tests {
             let e = dispatch(&v(&["build", p])).unwrap_err();
             assert_eq!(e.code, 1);
             assert!(e.message.contains("experimental"), "{e}");
-            assert!(e.hint.as_deref().unwrap().contains("nusa doctor"), "{e}");
+            assert!(
+                e.hint.as_deref().unwrap().contains("transcendence doctor"),
+                "{e}"
+            );
         }
         let e = dispatch(&v(&["build", "android"])).unwrap_err();
         assert!(e.to_string().contains("ANDROID_HOME"), "{e}");
@@ -558,6 +564,6 @@ mod tests {
         assert_eq!(suggest("serv"), Some("serve"));
         assert_eq!(suggest("deploy"), None);
         let e = dispatch(&v(&["tset"])).unwrap_err();
-        assert!(e.to_string().contains("nusa test"), "{e}");
+        assert!(e.to_string().contains("transcendence test"), "{e}");
     }
 }

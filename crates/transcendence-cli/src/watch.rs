@@ -1,4 +1,4 @@
-//! Pengawas perubahan file untuk `nusa dev`: notifikasi filesystem (inotify,
+//! Pengawas perubahan file untuk `transcendence dev`: notifikasi filesystem (inotify,
 //! FSEvents, ReadDirectoryChangesW lewat crate `notify`) dengan fallback
 //! polling bila notifikasi tidak tersedia atau `--poll` dipakai.
 
@@ -62,13 +62,13 @@ impl Watcher {
                 Ok(mut w) => match w.watch(&root, RecursiveMode::Recursive) {
                     Ok(()) => Some(Backend::Notify(w)),
                     Err(e) => {
-                        eprintln!("[nusa dev] notifikasi filesystem gagal ({e}); memakai polling");
+                        eprintln!("[transcendence dev] notifikasi filesystem gagal ({e}); memakai polling");
                         None
                     }
                 },
                 Err(e) => {
                     eprintln!(
-                        "[nusa dev] notifikasi filesystem tidak tersedia ({e}); memakai polling"
+                        "[transcendence dev] notifikasi filesystem tidak tersedia ({e}); memakai polling"
                     );
                     None
                 }
