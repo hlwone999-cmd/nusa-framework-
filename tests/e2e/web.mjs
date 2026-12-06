@@ -1,9 +1,12 @@
 // Uji E2E web Nusa di Chromium.
 //
 // Prasyarat: `nusa build web` sudah dijalankan di examples/showcase dan
-// tests/e2e/lifecycle. Jalankan: node tests/e2e/web.mjs
+// tests/e2e/lifecycle; untuk uji template, NUSA_TEMPLATE_DIR menunjuk proyek
+// hasil `nusa new` yang sudah dibuild web (lihat ci.yml).
+// Jalankan: node tests/e2e/web.mjs
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { extname, join, normalize, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -288,6 +291,74 @@ test("lifecycle: dispose menghentikan interval, melepas DOM, dan bisa mount ulan
   assert.deepEqual(errors, []);
   close();
 });
+
+// Fase 4: proyek hasil `nusa new` disajikan oleh `nusa serve` dan
+// `nusa dev web` sungguhan (bukan server Node di atas).
+const NUSA = join(ROOT, "target/debug/nusa");
+const TEMPLATE = process.env.NUSA_TEMPLATE_DIR;
+
+function nusa(args, cwd) {
+  const p = spawn(NUSA, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
+  let log = "";
+  p.stdout.on("data", (d) => (log += d));
+  p.stderr.on("data", (d) => (log += d));
+  return { p, log: () => log, stop: () => new Promise((ok) => { p.once("exit", ok); p.kill("SIGINT"); }) };
+}
+
+async function waitHttp(url, ms) {
+  await waitFor(async () => { try { return (await fetch(url)).ok; } catch { return false; } }, url, ms);
+}
+
+if (TEMPLATE) {
+  test("template: nusa serve menyajikan hasil nusa new dengan MIME benar", async (b) => {
+    const port = 18431;
+    const srv = nusa(["serve", "--port", String(port)], TEMPLATE);
+    try {
+      const base = `http://127.0.0.1:${port}/`;
+      await waitHttp(base, 10000);
+      const wasm = await fetch(base + "app_bg.wasm");
+      assert.equal(wasm.headers.get("content-type"), "application/wasm");
+      assert.equal(wasm.headers.get("x-content-type-options"), "nosniff");
+      assert.equal((await fetch(base + "../Cargo.toml")).status, 404, "file di luar dist/ tidak disajikan");
+      const pg = await b.newPage();
+      const errors = [];
+      pg.on("pageerror", (e) => errors.push(e.message));
+      await pg.goto(base);
+      await pg.waitForSelector("#hitungan");
+      assert.equal(await pg.textContent("#hitungan"), "Diklik 0 kali");
+      await pg.click("#tambah");
+      assert.equal(await pg.textContent("#hitungan"), "Diklik 1 kali");
+      assert.deepEqual(errors, []);
+      await pg.close();
+    } finally { await srv.stop(); }
+  });
+
+  test("template: nusa dev web build ulang dan memuat ulang saat kode berubah", async (b) => {
+    const port = 18432;
+    const file = join(TEMPLATE, "src/main.rs");
+    const orig = await readFile(file, "utf8");
+    const dev = nusa(["dev", "web", "--port", String(port)], TEMPLATE);
+    try {
+      const base = `http://127.0.0.1:${port}/`;
+      await waitHttp(base, 180000);
+      await waitFor(async () => dev.log().includes("mengawasi perubahan"), "watcher siap", 10000);
+      const pg = await b.newPage();
+      await pg.goto(base);
+      await pg.waitForSelector("h1");
+      assert.match(await pg.textContent("h1"), /^Halo dari /);
+      await writeFile(file, orig.replace('"Halo dari ', '"Diubah dari '));
+      await waitFor(async () => {
+        try { return /^Diubah dari /.test(await pg.textContent("h1", { timeout: 500 })); } catch { return false; }
+      }, "halaman dimuat ulang dengan teks baru\n" + dev.log(), 180000);
+      await pg.close();
+    } finally {
+      await writeFile(file, orig);
+      await dev.stop();
+    }
+  });
+} else {
+  console.log("lewati uji template: NUSA_TEMPLATE_DIR tidak diatur");
+}
 
 const browser = await chromium.launch();
 let failed = 0;

@@ -22,8 +22,8 @@ dengan `target/debug/nusa`):
 * **CLI — watcher**: polling seluruh pohon tiap 300 ms (tanpa notifikasi filesystem).
 * **CLI — DX**: tidak ada `doctor`/`info`/`test`/`clean`; ketidakcocokan versi
   `wasm-bindgen` CLI vs crate (penyebab umum gagal build web) tidak dideteksi; template
-  `nusa new` tanpa tes dan tanpa `view!`; MIME `serve` tanpa font/gambar modern dan tanpa
-  `X-Content-Type-Options`.
+  `nusa new` tanpa tes dan tanpa `view!`; MIME `serve` tanpa font, gambar modern
+  (`webp`/`avif`), `txt`, dan source map.
 * **Macro `view!`**: tidak ada compile-fail test; pesan error hanya diperiksa manual;
   grammar tidak terdokumentasi.
 * **Testing**: `TestApp` hanya selektor sederhana, tanpa assertion dengan konteks HTML,
