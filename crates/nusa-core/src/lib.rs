@@ -152,3 +152,5 @@ mod tests;
 mod tests_phase1;
 #[cfg(test)]
 mod tests_phase2;
+#[cfg(test)]
+mod tests_phase3;

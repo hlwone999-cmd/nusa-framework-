@@ -170,6 +170,28 @@ test("lifecycle: dispose menghentikan interval, melepas DOM, dan bisa mount ulan
   await pg.click("#h-hang-hide"); // unmount → task batal → AbortController
   await waitFor(async () => (await stats()).aborted === 1, "browser membatalkan request");
 
+  // Fase 3: router — query + encoding, redirect (replace), back/forward.
+  const view = () => pg.textContent("#r-view");
+  const hash = () => pg.evaluate(() => location.hash);
+  const until = (want) => pg.waitForFunction((w) => document.querySelector("#r-view").textContent === w, want);
+  assert.equal(await view(), "root");
+  await pg.click("#r-a");
+  await until("r:satu dua:a b");
+  assert.equal(await hash(), "#/r/satu%20dua?q=a%20b");
+  await pg.click("#r-b"); // /lama → redirect /r/baru (replace)
+  await until("r:baru:-");
+  assert.equal(await hash(), "#/r/baru");
+  await pg.click("#r-back");
+  await until("r:satu dua:a b"); // /lama tidak ada di riwayat
+  await pg.click("#r-fwd");
+  await until("r:baru:-");
+  await pg.goBack(); // tombol back browser
+  await until("r:satu dua:a b");
+  await pg.goBack();
+  await until("root");
+  await pg.evaluate(() => { location.hash = "#/r/x%2Fy/?q=1+2"; }); // URL diketik langsung
+  await until("r:x/y:1 2");
+
   assert.equal(await pg.evaluate(() => window.__nusaMount()), "aplikasi Nusa sudah terpasang");
   assert.equal(await pg.evaluate(() => window.__nusaDispose()), "ok");
   assert.equal(await pg.$("#lc"), null, "DOM aplikasi dihapus");

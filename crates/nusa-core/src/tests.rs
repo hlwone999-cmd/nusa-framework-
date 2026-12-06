@@ -359,7 +359,8 @@ fn router_matches_and_navigates() {
                 text: "404".into()
             },
             Navigate {
-                path: "/zzz".into()
+                path: "/zzz".into(),
+                replace: false
             }
         ]
     );

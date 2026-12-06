@@ -67,9 +67,15 @@ pub enum Patch {
         id: NodeId,
         event: String,
     },
-    /// Ubah URL hash (router).
+    /// Ubah route (router). `replace`: ganti entri riwayat saat ini alih-alih
+    /// menambah entri baru.
     Navigate {
         path: String,
+        replace: bool,
+    },
+    /// Pindah di riwayat route (`-1` = back, `1` = forward).
+    Go {
+        delta: i32,
     },
     /// Jalankan JavaScript dan kirim hasilnya kembali (lihat [`crate::js`]).
     Eval {

@@ -126,6 +126,11 @@ try:
     opened = open(OPENED).read().split()
     assert opened == ["https://contoh.invalid/tautan?a=1&b=2"], opened
     print("ok    desktop: tautan eksternal diteruskan ke open_url")
+    router = next((l[len("router="):] for l in open(LOG).read().splitlines()
+                   if l.startswith("router=")), None)
+    print(f"router: {router}")
+    assert router == "root|r:satu dua:a b|r:baru:-|r:satu dua:a b|r:baru:-|r:satu dua:a b|root", router
+    print("ok    desktop: riwayat route (redirect replace, back, forward)")
     assert app.poll() is None, "aplikasi keluar sebelum ditutup"
     ev = protocol.event.ClientMessage(window=win, client_type=WM_PROTOCOLS,
                                       data=(32, [WM_DELETE, X.CurrentTime, 0, 0, 0]))
