@@ -57,8 +57,13 @@ jobs:
       - name: Kumpulkan .crate + SHA256SUMS
         shell: bash
         run: |
+          # Paket eksplisit enam crate publik (dry-run di atas sudah memverifikasinya;
+          # .crate dari dry-run disimpan Cargo di folder sementara internal).
+          rm -f target/package/*.crate
+          cargo package --locked --no-verify -p transcendence-core -p transcendence-macros \
+            -p transcendence-web -p transcendence-native -p transcendence -p transcendence-cli
           mkdir -p crates-out
-          cp target/package/*.crate crates-out/
+          cp target/package/transcendence*.crate crates-out/
           (cd crates-out && sha256sum *.crate > SHA256SUMS && cat SHA256SUMS)
           test "$(ls crates-out/*.crate | wc -l)" -eq 6
       - uses: actions/upload-artifact@v4
