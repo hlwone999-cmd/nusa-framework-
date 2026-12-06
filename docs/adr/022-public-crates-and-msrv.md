@@ -72,6 +72,16 @@ Lokal (Linux x86_64): `RUSTFLAGS=-D warnings cargo +1.92.0 test --workspace --lo
 211/0/1, cek wasm32 lulus; `cargo +1.91.0 check -p transcendence-core --locked`
 ditolak (`requires rustc 1.92`).
 
+
+### Pembaruan 2026-12-06: setelah merge PR #2 (KB-14) dan PR #4 (rantai pasok)
+
+`main` (`524fcc7`) di-merge ke branch MSRV. Kode baru dari PR #2 (`out.rs`, tes
+`broken_pipe.rs`) juga harus lulus di 1.92.0. Lokal (Linux x86_64,
+`RUSTFLAGS=-D warnings`): `cargo +1.92.0 test --workspace --locked` **225/0/1**,
+cek wasm32 lulus, 1.91.0 tetap ditolak. Keenam `.crate` hasil `cargo package`
+memuat `rust-version = "1.92"`. Hasil job CI "MSRV 1.92.0" per platform untuk
+commit ini dicatat di run CI PR #3.
+
 ## Batasan pengujian
 
 * Uji toolchain lama (butir 2) dijalankan lokal di Linux x86_64. Windows dan
