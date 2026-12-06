@@ -39,6 +39,7 @@ Status: **Terbuka** · **Fase 1** = dijadwalkan di Fase 1 · **Selesai** = diper
 | C19 | Diagnostik executor menambah ≈0,07 µs per poll. | Micro-benchmark 10.000 task × 11 poll: 35–37 → 42–44 ms (min) | Terbuka (diterima) |
 | C20 | Kontrak renderer tidak atomik: patch gagal dilewati dan sisanya diterapkan. | DOM bisa berbeda dari VDOM setelah error; dilaporkan `diag::error` (ADR-005) | Terbuka (disengaja) |
 | C21 | `TestRenderer` meniru `nusa.js` tetapi bukan DOM sungguhan: tidak ada CSS, layout, fokus, atau default action browser (submit, klik tautan). Selektor hanya `#id`, `.kelas`, `tag`, `[attr=nilai]`. | Perilaku khas browser tetap perlu E2E | Terbuka (disengaja) |
+| C23 | Web memakai `Date.now()` (jam dinding) untuk diagnostik task; mengubah jam sistem membuat durasi poll palsu (mis. 60.000 ms) atau umur task negatif. | Temuan review Fase 3 | **Selesai** (pra-Fase 4): `performance.now()` + penjaga monoton di `clock::now_ms`; E2E dengan `Date.now` melompat |
 | C22 | Ukuran wasm showcase naik 8,0% di Fase 3 (318.198 → 343.606 B; gzip +8.067 B). | Router, capability, dan kontrak renderer ikut terkompilasi walau tidak dipakai | Terbuka |
 
 ## Platform
@@ -58,6 +59,20 @@ Status: **Terbuka** · **Fase 1** = dijadwalkan di Fase 1 · **Selesai** = diper
 | P11 | Storage desktop menulis ulang seluruh file pada setiap `set`/`remove`. | O(ukuran data) per tulis; cocok untuk data kecil (ADR-009) | Terbuka |
 | P12 | `permission()` memakai `navigator.permissions.query`, yang tidak mengenal semua nama di semua browser (mis. `clipboard-read` di Firefox/Safari). | Hasilnya `Prompt` (bukan error) bila tidak bisa ditanyakan | Terbuka |
 | P13 | Kebijakan `style` adalah denylist vektor skrip yang dikenal, bukan sanitasi CSS. | `url()` ke domain luar tetap diizinkan (ADR-016) | Terbuka (disengaja) |
+
+## Backlog prioritas (review pra-Fase 4)
+
+Direkomendasikan, tidak memblokir Fase 4.
+
+| # | Area | Yang perlu dikerjakan | Terkait |
+|---|---|---|---|
+| B1 | Router | Tes query kompleks (kunci berulang, tanpa `=`, `%` rusak), encoding campuran, redirect berantai sampai batas 16, nested di dalam nested | ADR-015 |
+| B2 | SSR | Tes isolasi antar-route (`render_route` berurutan dan bersarang), escaping metadata, kombinasi `TrustedHtml`/`TrustedCss` | ADR-016, P13 |
+| B3 | Renderer | Rincian kegagalan per patch (indeks/op) di `RenderError`, bukan hanya jumlah; diagnostik yang sama di web dan native | ADR-005, C20 |
+| B4 | TestApp | Assertion yang nyaman (`assert_text`, pesan error berisi HTML), selektor bertingkat/atribut lengkap, tes cleanup per komponen | C21 |
+| B5 | Device | Uji capability di WebKitGTK (E2E desktop) dan WebView2 | P5, P8 |
+| B6 | WASM | Analisis ukuran (twiggy), opsi fitur untuk router/device/testing | C22 |
+| B7 | Error handling | Pola error dan pesan diagnostik seragam antar-platform (`http::Error`, `DeviceError`, `StorageError`, `WebError`) | — |
 
 ## Tooling & proses
 

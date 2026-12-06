@@ -19,7 +19,7 @@
 | `Component` (trait) + props | Experimental | komponen tanpa state; untuk state/lifecycle pakai `component(..)` |
 | `spawn`, `TaskHandle`, `TaskStatus` | Stable | |
 | `TaskHandle::id`, `task::{yield_now, snapshot, TaskInfo, POLL_BUDGET, SLOW_POLL_MS}` | Experimental | Fase 2 (ADR-013) |
-| `clock::{now_ms, set_clock}` | Experimental | `set_clock` dipakai renderer web |
+| `clock::{now_ms, set_clock}` | Experimental | milidetik, monoton per thread; web memakai `performance.now()` |
 | `interval`, `IntervalHandle` | Stable | |
 | `task::oneshot`, `Canceled` | Experimental | `send` membuang nilai bila penerima sudah di-drop |
 | `task::{CancelToken, CancelGuard}` | Experimental | pembatalan ke thread pekerja (ADR-004) |
@@ -40,7 +40,8 @@
 | `testing::{TestApp, TestRenderer, TestError}` | Experimental | Fase 3; uji aplikasi utuh tanpa browser |
 | `nusa_web::{mount, AppHandle, WebError}` | Experimental | |
 | `nusa_native::{check_open_url, OPEN_URL_SCHEMES, data_dir}` | Experimental | |
-| `Runtime`, `Patch`, `NodeId` | Internal | dipakai renderer; `Patch::InsertBefore` sejak protokol v2; `Patch::Go` dan `Navigate.replace` sejak v3 |
+| `Runtime`, `Patch`, `NodeId` | Internal | dipakai renderer; `Patch::InsertBefore` sejak protokol v2; `Patch::Go` dan `Navigate.replace` sejak v3; `Runtime::update_before_ready` sejak Fase 3 (pakai `renderer::Driver`) |
+| `policy::Violation::UnsafeStyle` | Experimental | Fase 3 (ADR-016) |
 | `wire::*` (`patches_to_json`, `decode_event`, `parse_event`, `EventError`, `report_event_error`, batas `MAX_*`, `SYSTEM_EVENTS`, `INTERPRETER_JS`, `PROTOCOL_VERSION`) | Internal | format kabel bisa berubah bersama `PROTOCOL_VERSION`; aturan validasi di ADR-014 |
 | `task::{run_ready, set_notifier, shutdown, pending_count}`, `timer::{set_scheduler, clear_scheduler, take_pending, cancel_all}` | Internal | |
 | `mark_dirty` | Internal | |

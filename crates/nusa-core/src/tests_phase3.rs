@@ -1024,3 +1024,18 @@ mod clock {
         h.abort();
     }
 }
+
+/// Audit API pra-Fase 4: `render_page` (Stable) kini memakai `Page`, tetapi
+/// HTML-nya harus byte-identik dengan versi sebelum Fase 3.
+#[test]
+fn render_page_output_is_unchanged_since_phase_2() {
+    let body: Node = el("p").child("a<b").into();
+    let html = crate::ssr::render_page("Judul & <x>", "p{color:red}</style><script>", &body);
+    assert_eq!(
+        html,
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+         <title>Judul &amp; &lt;x&gt;</title><style>p{color:red}<\\/style><script></style>\
+         </head><body><p>a&lt;b</p></body></html>"
+    );
+}
