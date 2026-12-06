@@ -116,4 +116,5 @@ Checklist sebelum publish sungguhan:
 - [ ] nama di crates.io diperiksa ulang;
 - [ ] persetujuan publish dari pemilik;
 - [ ] CI hijau di commit yang akan dipublikasikan, termasuk job Distribusi;
-- [ ] versi workspace dan `=versi` di `[workspace.dependencies]` dinaikkan bersama.
+- [ ] versi workspace dan `=versi` di `[workspace.dependencies]` dinaikkan bersama;
+- [ ] workflow "Supply chain" (`cargo deny` + `cargo audit`) hijau di commit itu ([supply-chain.md](supply-chain.md)).

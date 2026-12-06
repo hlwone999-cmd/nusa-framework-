@@ -1,0 +1,40 @@
+# Rantai pasok: kerentanan (RustSec), crate yanked, lisensi, sumber dependensi.
+# Kebijakan di deny.toml; penjelasan di docs/supply-chain.md.
+# Jadwal mingguan karena advisory baru bisa muncul tanpa perubahan kode.
+name: Supply chain
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  deny-audit:
+    name: cargo deny + cargo audit
+    runs-on: ubuntu-24.04
+    steps:
+      # Repo ini memakai objek git SHA-256; actions/checkout@v4 hanya mendukung
+      # SHA-1, jadi checkout dilakukan manual (sama dengan ci.yml).
+      - name: Checkout (SHA-256)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Pasang cargo-deny dan cargo-audit (versi dipatok)
+        run: |
+          cargo install cargo-deny --version 0.22.3 --locked
+          cargo install cargo-audit --version 0.23.0 --locked
+      - name: cargo deny check (advisories, bans, licenses, sources)
+        run: cargo deny check
+      - name: cargo audit (RustSec, Cargo.lock)
+        run: cargo audit

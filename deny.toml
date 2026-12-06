@@ -1,0 +1,49 @@
+# Kebijakan rantai pasok untuk `cargo deny check` (Fase 5A, docs/supply-chain.md).
+#
+# Daftar lisensi di bawah = lisensi yang SUDAH ada di Cargo.lock per 2026-12-06,
+# bukan kebijakan baru. Dependensi baru dengan lisensi lain akan gagal di CI dan
+# butuh keputusan eksplisit. Lisensi yang perlu ditinjau pemilik ditandai.
+
+[graph]
+all-features = true
+
+[advisories]
+# Kerentanan (RustSec) selalu gagal; crate yang ditarik (yanked) juga.
+yanked = "deny"
+ignore = []
+
+[licenses]
+confidence-threshold = 0.93
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "MIT-0",
+    "CC0-1.0",
+    "Unlicense",
+    "Unicode-3.0",
+    # Perlu ditinjau pemilik (lihat docs/supply-chain.md):
+    "MPL-2.0",             # copyleft per file: cssparser, selectors, dtoa-short, option-ext
+    "CDLA-Permissive-2.0", # data: webpki-roots
+    "BSL-1.0",             # xxhash-rust
+]
+
+[licenses.private]
+# Contoh dan fixture E2E (`publish = false`) tidak berlisensi dan tidak dirilis.
+ignore = true
+
+[bans]
+# Versi ganda dilaporkan sebagai peringatan (umum di graf tao/wry/windows).
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

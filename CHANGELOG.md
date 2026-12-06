@@ -36,6 +36,9 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 * `scripts/check-distribution.sh` dan job CI "Distribusi": publish dry-run dan build
   proyek hasil `transcendence new` (mode crates.io) terhadap crate hasil `cargo package`.
 * ADR-018 (distribusi dan nama), ADR-019 (keputusan D2–D4 sebagai arah).
+* Pemeriksaan rantai pasok: `deny.toml` dan workflow CI "Supply chain" (`cargo deny check` +
+  `cargo audit`, juga terjadwal mingguan). Hasil pertama: 0 kerentanan. Lihat
+  [docs/supply-chain.md](docs/supply-chain.md).
 
 * Lisensi `MIT OR Apache-2.0` disetujui pemilik (ADR-020): `LICENSE-MIT` dan `LICENSE-APACHE`
   dengan notice `Copyright (c) 2026 Femas Syahrul Khusnaini`, di akar repo dan di setiap crate
