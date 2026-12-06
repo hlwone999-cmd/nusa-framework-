@@ -14,6 +14,10 @@ const { chromium } = require("playwright");
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".json": "application/json" };
 
+// Statistik request /hang: berapa yang dimulai dan berapa yang ditutup klien
+// sebelum dijawab (AbortController).
+const hang = { started: 0, aborted: 0 };
+
 function serve(dir) {
   const srv = createServer(async (req, res) => {
     let path = decodeURIComponent(new URL(req.url, "http://x").pathname);
@@ -21,6 +25,29 @@ function serve(dir) {
     if (path === "/data.json") {
       res.writeHead(200, { "content-type": "application/json" });
       return res.end('{"halo":"nusa"}');
+    }
+    if (path === "/slow") {
+      const t = setTimeout(() => res.end("terlambat"), 3000);
+      req.on("close", () => clearTimeout(t));
+      return;
+    }
+    if (path === "/big") {
+      res.writeHead(200, { "content-length": "2048" });
+      return res.end("x".repeat(2048));
+    }
+    if (path === "/big-chunked") {
+      res.writeHead(200); // tanpa content-length: transfer-encoding chunked
+      res.write("x".repeat(1000));
+      return res.end("y".repeat(1048));
+    }
+    if (path === "/hang") {
+      hang.started++;
+      res.on("close", () => { if (!res.writableEnded) hang.aborted++; });
+      return; // tidak pernah dijawab
+    }
+    if (path === "/stats") {
+      res.writeHead(200, { "content-type": "application/json" });
+      return res.end(JSON.stringify(hang));
     }
     const file = normalize(join(dir, path));
     if (!file.startsWith(dir)) { res.writeHead(403); return res.end(); }
@@ -41,6 +68,15 @@ async function page(browser, dir) {
   pg.on("pageerror", (e) => errors.push(e.message));
   pg.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   return { pg, base, errors, close: () => srv.close() };
+}
+
+async function waitFor(cond, what, ms = 5000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await cond()) return;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error("tidak tercapai: " + what);
 }
 
 const tests = [];
@@ -104,6 +140,35 @@ test("lifecycle: dispose menghentikan interval, melepas DOM, dan bisa mount ulan
   assert.equal(await pg.textContent("#mounts"), "4");
   assert.equal(await pg.evaluate(() => [...document.querySelectorAll("#list li")]
     .filter((l) => l.id !== "row4").every((l) => l.__tanda === l.id)), true, "node DOM dipakai ulang");
+
+  // Fase 2: keandalan HTTP di browser.
+  const http = async (id) => {
+    // Kosongkan lewat sinyal (tombol reset), bukan lewat DOM: node teks
+    // dikelola Nusa.
+    await pg.click("#h-reset");
+    await pg.waitForFunction(() => document.querySelector("#h-result").textContent === "");
+    await pg.click("#" + id);
+    await pg.waitForFunction(() => {
+      const t = document.querySelector("#h-result").textContent;
+      return t && t !== "…";
+    });
+    const r = await pg.textContent("#h-result");
+    return r;
+  };
+  assert.equal(await http("s-quota"), "Quota|false|true", "kuota localStorage → Quota, tulis kecil tetap bisa");
+  assert.equal(await http("h-ok"), "ok:200", "URL relatif berfungsi");
+  const t0 = Date.now();
+  assert.equal(await http("h-timeout"), "Timeout");
+  assert.ok(Date.now() - t0 < 2000, "timeout 150 ms, bukan 3 dtk server");
+  assert.equal(await http("h-big"), "TooLarge", "content-length melebihi batas");
+  assert.equal(await http("h-chunk"), "TooLarge", "body tanpa content-length");
+  assert.equal(await http("h-bad"), "InvalidRequest");
+  const stats = async () => JSON.parse(await (await fetch(base + "stats")).text());
+  await pg.click("#h-hang-show");
+  await pg.waitForSelector("#h-hanging");
+  await waitFor(async () => (await stats()).started === 1, "request /hang dimulai");
+  await pg.click("#h-hang-hide"); // unmount → task batal → AbortController
+  await waitFor(async () => (await stats()).aborted === 1, "browser membatalkan request");
 
   assert.equal(await pg.evaluate(() => window.__nusaMount()), "aplikasi Nusa sudah terpasang");
   assert.equal(await pg.evaluate(() => window.__nusaDispose()), "ok");

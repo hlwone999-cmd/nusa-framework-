@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use js_sys::{Function, Promise, Reflect, JSON};
-use nusa_core::http::{Request, Response};
+use nusa_core::http::{Error as HttpError, ErrorKind as HttpErrorKind, Request, Response};
 use nusa_core::storage::{StorageError, StorageErrorKind};
 use nusa_core::{diag, storage, task, timer, wire, Config, Node, Patch, Runtime};
 use wasm_bindgen::prelude::*;
@@ -206,7 +206,8 @@ fn storage_err(e: JsValue) -> StorageError {
         .ok()
         .and_then(|n| n.as_string())
         .unwrap_or_default();
-    let kind = if name == "QuotaExceededError" {
+    // Firefox lama memakai NS_ERROR_DOM_QUOTA_REACHED.
+    let kind = if name == "QuotaExceededError" || name == "NS_ERROR_DOM_QUOTA_REACHED" {
         StorageErrorKind::Quota
     } else {
         StorageErrorKind::Io
@@ -257,30 +258,116 @@ fn window() -> Result<web_sys::Window, String> {
     web_sys::window().ok_or_else(|| "tidak ada window".to_string())
 }
 
+/// Membatalkan `fetch` browser lewat `AbortController` bila future di-drop
+/// (task dibatalkan, unmount, dispose) atau batas waktu habis.
+struct FetchGuard {
+    ctrl: web_sys::AbortController,
+    timer: Option<i32>,
+    _on_timeout: Option<Closure<dyn FnMut()>>,
+    finished: bool,
+}
+
+impl Drop for FetchGuard {
+    fn drop(&mut self) {
+        if let (Some(id), Some(w)) = (self.timer.take(), web_sys::window()) {
+            w.clear_timeout_with_handle(id);
+        }
+        if !self.finished {
+            self.ctrl.abort(); // browser menghentikan request
+        }
+    }
+}
+
+fn http_err(kind: HttpErrorKind, e: JsValue) -> HttpError {
+    HttpError::new(kind, js_err(e))
+}
+
 /// Kirim permintaan HTTP dengan `fetch` browser.
-pub async fn fetch(req: Request) -> Result<Response, String> {
+///
+/// * Permintaan divalidasi dulu ([`Request::validate`]).
+/// * Batas waktu memakai `AbortController` + `setTimeout` dan mencakup
+///   pembacaan body.
+/// * Membatalkan task (abort/unmount/dispose) membatalkan request di browser.
+/// * Batas ukuran: ditolak lebih awal bila `content-length` melebihi batas;
+///   tanpa `content-length`, browser membaca body dulu lalu ukurannya diperiksa.
+pub async fn fetch(req: Request) -> Result<Response, HttpError> {
+    req.validate()?;
+    let net = |e| http_err(HttpErrorKind::Network, e);
+    let window = window().map_err(|m| HttpError::new(HttpErrorKind::Unsupported, m))?;
+    let ctrl = web_sys::AbortController::new().map_err(net)?;
+    let timeout = req.effective_timeout();
+    let limit = req.effective_max_response_bytes();
+    let timed_out = Rc::new(Cell::new(false));
+    let on_timeout = {
+        let (c, t) = (ctrl.clone(), timed_out.clone());
+        Closure::<dyn FnMut()>::new(move || {
+            t.set(true);
+            c.abort();
+        })
+    };
+    let ms = timeout.as_millis().min(i32::MAX as u128) as i32;
+    let timer = window
+        .set_timeout_with_callback_and_timeout_and_arguments_0(
+            on_timeout.as_ref().unchecked_ref(),
+            ms,
+        )
+        .ok();
+    let mut guard = FetchGuard {
+        ctrl: ctrl.clone(),
+        timer,
+        _on_timeout: Some(on_timeout),
+        finished: false,
+    };
+    let fail = |e: JsValue| {
+        if timed_out.get() {
+            nusa_core::http::timed_out(timeout)
+        } else {
+            net(e)
+        }
+    };
+
     let init = web_sys::RequestInit::new();
     init.set_method(&req.method);
+    init.set_signal(Some(&ctrl.signal()));
     if let Some(body) = &req.body {
         init.set_body(&JsValue::from_str(body));
     }
-    let headers = web_sys::Headers::new().map_err(js_err)?;
+    let headers = web_sys::Headers::new().map_err(net)?;
     for (k, v) in &req.headers {
-        headers.set(k, v).map_err(js_err)?;
+        headers
+            .set(k, v)
+            .map_err(|e| http_err(HttpErrorKind::InvalidRequest, e))?;
     }
     init.set_headers(&headers);
-    let request = web_sys::Request::new_with_str_and_init(&req.url, &init).map_err(js_err)?;
-    let resp: web_sys::Response = JsFuture::from(window()?.fetch_with_request(&request))
+    let request = web_sys::Request::new_with_str_and_init(&req.url, &init)
+        .map_err(|e| http_err(HttpErrorKind::InvalidRequest, e))?;
+    let resp: web_sys::Response = JsFuture::from(window.fetch_with_request(&request))
         .await
-        .map_err(js_err)?
+        .map_err(fail)?
         .dyn_into()
-        .map_err(js_err)?;
-    let text = JsFuture::from(resp.text().map_err(js_err)?)
+        .map_err(net)?;
+    let declared = resp
+        .headers()
+        .get("content-length")
+        .ok()
+        .flatten()
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    if declared.is_some_and(|n| n > limit as u64) {
+        return Err(nusa_core::http::too_large(limit)); // guard membatalkan body
+    }
+    let buf = JsFuture::from(resp.array_buffer().map_err(net)?)
         .await
-        .map_err(js_err)?;
+        .map_err(fail)?;
+    guard.finished = true;
+    let bytes = js_sys::Uint8Array::new(&buf);
+    if bytes.length() as usize > limit {
+        return Err(nusa_core::http::too_large(limit));
+    }
+    let body = String::from_utf8(bytes.to_vec())
+        .map_err(|e| HttpError::new(HttpErrorKind::Decode, e.to_string()))?;
     Ok(Response {
         status: resp.status(),
-        body: text.as_string().unwrap_or_default(),
+        body,
     })
 }
 
@@ -423,6 +510,7 @@ where
     };
 
     storage::set_backend(LocalStorage(window.local_storage().ok().flatten()));
+    nusa_core::clock::set_clock(js_sys::Date::now);
     WAKE_FN.with(|f| *f.borrow_mut() = Some(Closure::new(on_wake)));
     task::set_notifier(schedule_wake);
 
@@ -445,9 +533,12 @@ where
     let weak = Rc::downgrade(&app);
     let send = Closure::<dyn Fn(String)>::new(move |msg: String| {
         let Some(a) = weak.upgrade() else { return };
-        match wire::decode_event(&msg) {
-            Some((id, ev)) => a.with_runtime(|rt| rt.dispatch(id, ev)),
-            None => diag::warn("pesan event tidak valid diabaikan"),
+        match wire::parse_event(&msg) {
+            Ok((id, ev)) => a.with_runtime(|rt| rt.dispatch(id, ev)),
+            Err(e) => {
+                wire::report_event_error(&e);
+                schedule_wake();
+            }
         }
     });
     if let Err(e) = Reflect::set(&nusa, &"send".into(), send.as_ref()) {

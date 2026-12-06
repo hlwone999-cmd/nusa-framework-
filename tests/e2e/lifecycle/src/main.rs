@@ -51,11 +51,178 @@ fn main() {
     nusa::launch(Config::new("Nusa Lifecycle").size(320.0, 200.0), app);
 }
 
+/// Log untuk tests/e2e/desktop-close.py (hanya bila `NUSA_E2E_LOG` diset).
+#[cfg(not(target_arch = "wasm32"))]
+fn e2e_log(msg: &str) {
+    use std::io::Write;
+    if let Some(path) = std::env::var_os("NUSA_E2E_LOG") {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = writeln!(f, "{msg}");
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn e2e_log(_msg: &str) {}
+
+/// Panel uji HTTP (Fase 2): hasil ditulis ke #h-result sebagai `ok:<status>`
+/// atau nama `ErrorKind`.
+fn http_panel(result: Signal<String>, hanging: Signal<bool>) -> Node {
+    use std::time::Duration;
+    let run = |id: &str, req: nusa::http::Request| {
+        let r = result.clone();
+        button()
+            .id(id)
+            .on_click(move || {
+                let (r, req) = (r.clone(), req.clone());
+                r.set("…".into());
+                spawn(async move {
+                    r.set(match nusa::http::send(req).await {
+                        Ok(resp) => format!("ok:{}", resp.status),
+                        Err(e) => format!("{:?}", e.kind),
+                    });
+                });
+            })
+            .child(id.to_string())
+    };
+    use nusa::http::Request;
+    let (h1, h2) = (hanging.clone(), hanging.clone());
+    div()
+        .child(span().id("h-result").child(result.get()))
+        .child({
+            // Fase 2: kuota localStorage → StorageErrorKind::Quota, data lama utuh.
+            let r = result.clone();
+            button()
+                .id("s-quota")
+                .on_click(move || {
+                    let big = "x".repeat(12 * 1024 * 1024);
+                    let res = nusa::storage::set("e2e-big", &big);
+                    let small = nusa::storage::set("e2e-kecil", "ok");
+                    r.set(format!(
+                        "{}|{}|{}",
+                        match res {
+                            Ok(()) => "Ok".to_string(),
+                            Err(e) => format!("{:?}", e.kind),
+                        },
+                        nusa::storage::get("e2e-big").is_some(),
+                        small.is_ok()
+                    ));
+                })
+                .child("s-quota")
+        })
+        .child({
+            let r = result.clone();
+            button()
+                .id("h-reset")
+                .on_click(move || r.set(String::new()))
+                .child("reset")
+        })
+        .child(run("h-ok", Request::new("GET", "data.json")))
+        .child(run(
+            "h-timeout",
+            Request::new("GET", "slow").timeout(Duration::from_millis(150)),
+        ))
+        .child(run(
+            "h-big",
+            Request::new("GET", "big").max_response_bytes(1024),
+        ))
+        .child(run(
+            "h-chunk",
+            Request::new("GET", "big-chunked").max_response_bytes(1024),
+        ))
+        .child(run("h-bad", Request::new("GET", "file:///etc/passwd")))
+        .child(
+            button()
+                .id("h-hang-show")
+                .on_click(move || h1.set(true))
+                .child("hang"),
+        )
+        .child(
+            button()
+                .id("h-hang-hide")
+                .on_click(move || h2.set(false))
+                .child("stop"),
+        )
+        .child(if hanging.get() {
+            // Komponen yang menjalankan request tanpa akhir; unmount → abort.
+            component((), |_| {
+                spawn(async {
+                    let _ = nusa::http::get("hang").await;
+                });
+                || span().id("h-hanging").child("menunggu").into()
+            })
+            .into()
+        } else {
+            text("")
+        })
+        .into()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const IPC_PROBE: &str = r#"
+const base = "http://127.0.0.1:PORT";
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const before = location.href;
+try { location.href = base + "/nav"; } catch (e) {}
+await wait(700);
+const nav = location.href;
+const f = document.createElement("iframe");
+f.src = base + "/frame";
+document.body.appendChild(f);
+await wait(700);
+let frame;
+try { frame = f.contentWindow.location.href; } catch (e) { frame = "lintas-asal"; }
+f.remove();
+const popup = window.open(base + "/popup");
+const a = document.createElement("a");
+a.href = "https://contoh.invalid/tautan?a=1&b=2";
+a.textContent = "x";
+document.body.appendChild(a);
+a.click();
+a.remove();
+await wait(300);
+return [before, nav, frame, popup === null ? "popup-null" : "popup-ada", location.href].join("|");
+"#;
+
 fn app() -> impl FnMut() -> Node {
+    let http_result = Signal::new(String::new());
+    let hanging = Signal::new(false);
     let ticks = Signal::new(0u32);
     let clicks = Signal::new(0u32);
     let t = ticks.clone();
-    interval(20, move || t.update(|n| *n += 1));
+    interval(20, move || {
+        t.update(|n| *n += 1);
+        if t.get_untracked() == 20 {
+            e2e_log("ticks=20");
+        }
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var_os("NUSA_E2E_LOG").is_some() {
+        // 20 interval tambahan: desktop harus tetap memakai satu thread timer.
+        for _ in 0..20 {
+            interval(50, || {});
+        }
+        // Fase 2 (ADR-014): webview tidak boleh berpindah ke URL lain, memuat
+        // iframe asing, atau membuka jendela baru; tautan eksternal diteruskan
+        // ke open_url.
+        if let Some(port) = std::env::var_os("NUSA_E2E_PROBE_PORT") {
+            let port = port.to_string_lossy().into_owned();
+            on_mount(move || {
+                let code = IPC_PROBE.replace("PORT", &port);
+                spawn(async move {
+                    let r = nusa::js::eval(&code).await;
+                    e2e_log(&format!(
+                        "probe={}",
+                        r.unwrap_or_else(|e| format!("err:{e}"))
+                    ));
+                });
+            });
+        }
+    }
     let c = clicks.clone();
     // Daftar ber-key berisi komponen (Fase 1): urutan diubah lewat
     // Patch::InsertBefore, state dan node DOM tiap baris harus bertahan.
@@ -93,6 +260,7 @@ fn app() -> impl FnMut() -> Node {
                 </div>
             })
             .child(list)
+            .child(http_panel(http_result.clone(), hanging.clone()))
             .into()
     }
 }

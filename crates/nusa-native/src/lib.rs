@@ -5,6 +5,9 @@
 //! [`wry`]: WebView2 (Windows), WKWebView (macOS/iOS), WebKitGTK (Linux),
 //! dan Android WebView. Rust hanya mengirim patch kecil; webview mengirim event.
 
+mod origin;
+mod timers;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -13,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use nusa_core::http::{Request, Response};
+use nusa_core::http::{Error as HttpError, ErrorKind as HttpErrorKind, Request, Response};
 use nusa_core::storage::{StorageError, StorageErrorKind};
 use nusa_core::task::CancelToken;
 use nusa_core::{diag, storage, task, timer, wire, Config, Node, Runtime};
@@ -43,7 +46,7 @@ fn page(config: &Config, initial: &str) -> String {
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">\
 <style>{BASE_CSS}{css}</style></head><body><div id=\"app\"></div><script>{js}\n\
 nusa.mount(document.getElementById('app'));\
-nusa.send=function(m){{window.ipc.postMessage(m)}};nusa.urlSync=false;\
+nusa.send=function(m){{window.ipc.postMessage(m)}};nusa.urlSync=false;nusa.externalLinks=true;\
 window.addEventListener('error',function(e){{nusa.send('0\\x1fjs-error\\x1f0\\x1f\\x1f'+e.message+' @'+e.lineno)}});\
 nusa.apply({initial});nusa.start();nusa.send(\"0\\x1fready\\x1f0\\x1f\\x1f\");</script></body></html>",
         css = config.css.replace("</", "<\\/"),
@@ -82,10 +85,14 @@ pub fn data_dir(app_id: &str) -> PathBuf {
     base.join(app_id)
 }
 
-/// Penyimpanan key-value dalam satu file teks.
+/// Penyimpanan key-value dalam satu file teks (`storage.tsv`). Lihat ADR-013
+/// untuk perilaku saat file rusak.
 struct FileStorage {
     path: PathBuf,
     data: HashMap<String, String>,
+    /// `Some(alasan)`: file ada tetapi tidak bisa dibaca atau dicadangkan;
+    /// penulisan ditolak agar isinya tidak tertimpa.
+    read_only: Option<String>,
 }
 
 fn esc(s: &str) -> String {
@@ -115,19 +122,60 @@ fn unesc(s: &str) -> String {
 impl FileStorage {
     fn open(dir: PathBuf) -> Self {
         let path = dir.join("storage.tsv");
-        let data = match std::fs::read_to_string(&path) {
-            Ok(text) => text
-                .lines()
-                .filter_map(|l| l.split_once('\t'))
-                .map(|(k, v)| (unesc(k), unesc(v)))
-                .collect(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+        let mut read_only = None;
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            // Tidak ada file (atau induknya bukan folder): tidak ada yang perlu dilindungi.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Vec::new()
+            }
             Err(e) => {
-                diag::error(format!("gagal membaca {}: {e}", path.display()));
-                HashMap::new()
+                let why = format!("gagal membaca {}: {e}", path.display());
+                diag::error(format!(
+                    "{why}; storage hanya-baca agar file tidak tertimpa"
+                ));
+                read_only = Some(why);
+                Vec::new()
             }
         };
-        FileStorage { path, data }
+        let (data, damage) = parse_storage(&bytes);
+        if let Some(damage) = damage {
+            match backup_corrupt(&path) {
+                Ok(backup) => diag::error(format!(
+                    "{} rusak ({damage}); salinan asli disimpan di {}, data yang terbaca dipakai",
+                    path.display(),
+                    backup.display()
+                )),
+                Err(e) => {
+                    let why = format!(
+                        "{} rusak ({damage}) dan gagal dicadangkan: {e}",
+                        path.display()
+                    );
+                    diag::error(format!("{why}; storage hanya-baca"));
+                    read_only = Some(why);
+                }
+            }
+        }
+        FileStorage {
+            path,
+            data,
+            read_only,
+        }
+    }
+
+    fn writable(&self) -> Result<(), StorageError> {
+        match &self.read_only {
+            Some(why) => Err(StorageError::new(
+                StorageErrorKind::Unavailable,
+                why.clone(),
+            )),
+            None => Ok(()),
+        }
     }
 
     /// Tulis seluruh isi `data` secara atomik (file sementara lalu rename).
@@ -151,12 +199,68 @@ impl FileStorage {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
         let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, text).map_err(io)?;
-        std::fs::rename(&tmp, path).map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            io(e)
-        })
+        // fsync sebelum rename: setelah listrik padam, isinya lama atau baru,
+        // bukan file kosong.
+        let write = || -> std::io::Result<()> {
+            use std::io::Write;
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(text.as_bytes())?;
+            f.sync_all()
+        };
+        write()
+            .and_then(|()| std::fs::rename(&tmp, path))
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&tmp);
+                io(e)
+            })?;
+        // Catatan rename di direktori juga harus sampai ke disk (best-effort).
+        #[cfg(unix)]
+        if let Some(dir) = path.parent() {
+            if let Ok(d) = std::fs::File::open(dir) {
+                let _ = d.sync_all();
+            }
+        }
+        Ok(())
     }
+}
+
+/// Urai `storage.tsv`. Mengembalikan data yang terbaca dan, bila file rusak,
+/// keterangan kerusakannya. UTF-8 tidak valid dibaca *lossy*; baris tanpa tab
+/// dilewati.
+fn parse_storage(bytes: &[u8]) -> (HashMap<String, String>, Option<String>) {
+    let text = String::from_utf8_lossy(bytes);
+    let mut damage = Vec::new();
+    if matches!(text, std::borrow::Cow::Owned(_)) {
+        damage.push("bukan UTF-8 yang valid".to_string());
+    }
+    let mut data = HashMap::new();
+    let mut bad_lines = 0;
+    for line in text.lines().filter(|l| !l.is_empty()) {
+        match line.split_once('\t') {
+            Some((k, v)) => {
+                data.insert(unesc(k), unesc(v));
+            }
+            None => bad_lines += 1,
+        }
+    }
+    if bad_lines > 0 {
+        damage.push(format!("{bad_lines} baris tanpa pemisah tab"));
+    }
+    let damage = (!damage.is_empty()).then(|| damage.join(", "));
+    (data, damage)
+}
+
+/// Salin file rusak ke `storage.tsv.corrupt-<ms>` sebelum ditimpa.
+fn backup_corrupt(path: &std::path::Path) -> std::io::Result<PathBuf> {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".corrupt-{ms}"));
+    let backup = path.with_file_name(name);
+    std::fs::copy(path, &backup)?;
+    Ok(backup)
 }
 
 impl storage::Backend for FileStorage {
@@ -165,6 +269,7 @@ impl storage::Backend for FileStorage {
     }
     // Perubahan baru berlaku di memori setelah file berhasil ditulis.
     fn set(&mut self, key: &str, value: &str) -> Result<(), StorageError> {
+        self.writable()?;
         if self.data.get(key).map(String::as_str) == Some(value) {
             return Ok(());
         }
@@ -175,6 +280,7 @@ impl storage::Backend for FileStorage {
         Ok(())
     }
     fn remove(&mut self, key: &str) -> Result<(), StorageError> {
+        self.writable()?;
         if !self.data.contains_key(key) {
             return Ok(());
         }
@@ -244,9 +350,22 @@ pub async fn sleep(ms: u32) {
     guard.disarm();
 }
 
-/// Kirim permintaan HTTP di thread latar. Pembatalan task diteruskan ke
-/// pekerja secara best-effort (lihat komentar modul di atas).
-pub async fn fetch(req: Request) -> Result<Response, String> {
+/// Kirim permintaan HTTP di thread latar.
+///
+/// * Permintaan divalidasi dulu ([`Request::validate`]).
+/// * Batas waktu ([`Request::timeout`], bawaan 30 dtk) mencakup koneksi sampai
+///   body selesai dibaca; batas ukuran body ([`Request::max_response_bytes`],
+///   bawaan 10 MiB) diperiksa dari `content-length` dan saat membaca.
+/// * Pembatalan task diteruskan ke pekerja secara best-effort (lihat komentar
+///   modul di atas); hasil yang tidak lagi dibutuhkan dibuang.
+pub async fn fetch(req: Request) -> Result<Response, HttpError> {
+    req.validate()?;
+    if req.scheme().is_none() {
+        return Err(HttpError::new(
+            HttpErrorKind::InvalidRequest,
+            format!("URL relatif hanya didukung di web: {:?}", req.url),
+        ));
+    }
     let token = CancelToken::new();
     let guard = token.drop_guard();
     let (tx, rx) = task::oneshot();
@@ -254,25 +373,53 @@ pub async fn fetch(req: Request) -> Result<Response, String> {
         let result = fetch_blocking(req, &token);
         deliver(&token, tx, result);
     });
-    let result = rx.await.unwrap_or_else(|_| Err(CANCELED.into()));
+    let result = rx.await.unwrap_or_else(|_| Err(canceled()));
     guard.disarm();
     result
 }
 
-const CANCELED: &str = "permintaan HTTP dibatalkan";
-/// Batas body, sama dengan bawaan `read_to_string` ureq.
-#[cfg(feature = "http")]
-const MAX_BODY: usize = 10 * 1024 * 1024;
+fn canceled() -> HttpError {
+    HttpError::new(HttpErrorKind::Canceled, "permintaan HTTP dibatalkan")
+}
 
 #[cfg(feature = "http")]
-fn fetch_blocking(req: Request, token: &CancelToken) -> Result<Response, String> {
+fn map_ureq(e: ureq::Error, timeout: Duration) -> HttpError {
+    match e {
+        ureq::Error::Timeout(_) => nusa_core::http::timed_out(timeout),
+        ureq::Error::Io(io) => map_io(io, timeout),
+        ureq::Error::BadUri(m) => HttpError::new(HttpErrorKind::InvalidRequest, m),
+        ureq::Error::Http(h) => HttpError::new(HttpErrorKind::InvalidRequest, h.to_string()),
+        other => HttpError::new(HttpErrorKind::Network, other.to_string()),
+    }
+}
+
+#[cfg(feature = "http")]
+fn map_io(e: std::io::Error, timeout: Duration) -> HttpError {
+    if e.kind() == std::io::ErrorKind::TimedOut {
+        return nusa_core::http::timed_out(timeout);
+    }
+    let text = e.to_string();
+    // ureq membungkus error-nya sendiri di dalam io::Error saat membaca body.
+    match e.into_inner() {
+        Some(inner) => match inner.downcast::<ureq::Error>() {
+            Ok(u) => map_ureq(*u, timeout),
+            Err(other) => HttpError::new(HttpErrorKind::Network, other.to_string()),
+        },
+        None => HttpError::new(HttpErrorKind::Network, text),
+    }
+}
+
+#[cfg(feature = "http")]
+fn fetch_blocking(req: Request, token: &CancelToken) -> Result<Response, HttpError> {
     use std::io::Read;
     if token.is_canceled() {
-        return Err(CANCELED.into());
+        return Err(canceled());
     }
+    let timeout = req.effective_timeout();
+    let limit = req.effective_max_response_bytes();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)))
+        .timeout_global(Some(timeout))
         .build()
         .into();
     let mut builder = ureq::http::Request::builder()
@@ -283,35 +430,55 @@ fn fetch_blocking(req: Request, token: &CancelToken) -> Result<Response, String>
     }
     let request = builder
         .body(req.body.unwrap_or_default())
-        .map_err(|e| e.to_string())?;
-    // Tidak bisa diinterupsi: koneksi, kirim, tunggu header.
-    let mut resp = agent.run(request).map_err(|e| e.to_string())?;
+        .map_err(|e| HttpError::new(HttpErrorKind::InvalidRequest, e.to_string()))?;
+    // Tidak bisa diinterupsi: koneksi, kirim, tunggu header (dibatasi timeout).
+    let mut resp = agent.run(request).map_err(|e| map_ureq(e, timeout))?;
+    if token.is_canceled() {
+        return Err(canceled());
+    }
     let status = resp.status().as_u16();
+    let declared = resp
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    if declared.is_some_and(|n| n > limit as u64) {
+        return Err(nusa_core::http::too_large(limit));
+    }
     let mut reader = resp
         .body_mut()
         .with_config()
-        .limit(MAX_BODY as u64)
+        .limit((limit as u64).saturating_add(1))
         .reader();
     let mut body = Vec::new();
     let mut buf = [0u8; 8192];
     loop {
         if token.is_canceled() {
-            return Err(CANCELED.into()); // koneksi ditutup saat `resp` di-drop
+            return Err(canceled()); // koneksi ditutup saat `resp` di-drop
         }
         match reader.read(&mut buf) {
             Ok(0) => break,
-            Ok(n) => body.extend_from_slice(&buf[..n]),
+            Ok(n) => {
+                body.extend_from_slice(&buf[..n]);
+                if body.len() > limit {
+                    return Err(nusa_core::http::too_large(limit));
+                }
+            }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(map_io(e, timeout)),
         }
     }
-    let body = String::from_utf8(body).map_err(|e| e.to_string())?;
+    let body = String::from_utf8(body)
+        .map_err(|e| HttpError::new(HttpErrorKind::Decode, e.to_string()))?;
     Ok(Response { status, body })
 }
 
 #[cfg(not(feature = "http"))]
-fn fetch_blocking(_req: Request, _token: &CancelToken) -> Result<Response, String> {
-    Err("fitur `http` nusa-native tidak aktif".into())
+fn fetch_blocking(_req: Request, _token: &CancelToken) -> Result<Response, HttpError> {
+    Err(HttpError::new(
+        HttpErrorKind::Unsupported,
+        "fitur `http` nusa-native tidak aktif",
+    ))
 }
 
 /// Skema yang boleh dibuka [`open_url`] (ADR-008).
@@ -388,25 +555,25 @@ where
         let _ = wake_proxy.lock().unwrap().send_event(UserEvent::Wake);
     });
 
-    // Timer: satu thread tidur per interval, berhenti begitu timer dibatalkan.
+    // Timer: satu thread penjadwal untuk semua interval (timers.rs).
     let timers: Rc<RefCell<HashMap<u64, timer::Timer>>> = Default::default();
+    let tick_proxy = Mutex::new(event_loop.create_proxy());
+    let timer_thread = Rc::new(RefCell::new(timers::TimerThread::start(move |id| {
+        tick_proxy
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .send_event(UserEvent::Tick(id))
+            .is_ok()
+    })));
     {
         let timers = timers.clone();
-        let proxy = event_loop.create_proxy();
+        let tt = timer_thread.clone();
         let next = std::cell::Cell::new(0u64);
         timer::set_scheduler(move |t| {
             let id = next.get();
             next.set(id + 1);
-            let (ms, cancelled, proxy) = (t.ms, t.cancelled.clone(), proxy.clone());
+            tt.borrow().add(id, t.ms, t.cancelled.clone());
             timers.borrow_mut().insert(id, t);
-            std::thread::spawn(move || loop {
-                std::thread::sleep(Duration::from_millis(ms as u64));
-                if cancelled.load(std::sync::atomic::Ordering::SeqCst)
-                    || proxy.send_event(UserEvent::Tick(id)).is_err()
-                {
-                    break;
-                }
-            });
         });
     }
 
@@ -428,10 +595,33 @@ where
         }
     }
     let proxy = event_loop.create_proxy();
+    let origin = origin::PageOrigin::default();
+    let nav_origin = origin.clone();
     let builder = WebViewBuilder::new()
         .with_html(html)
         .with_devtools(cfg!(debug_assertions))
+        // Halaman dan iframe tidak boleh pindah ke URL lain. Tautan eksternal
+        // dibuka lewat event sistem "open" (nusa.externalLinks), bukan di sini.
+        .with_navigation_handler(move |url| {
+            let ok = nav_origin.allow_navigation(&url);
+            if !ok {
+                diag::warn(format!("navigasi webview ke {url:?} diblokir"));
+            }
+            ok
+        })
+        .with_new_window_req_handler(|url, _| {
+            diag::warn(format!("jendela baru ke {url:?} diblokir"));
+            wry::NewWindowResponse::Deny
+        })
         .with_ipc_handler(move |req| {
+            let uri = req.uri().to_string();
+            if !origin.allow_ipc(&uri) {
+                // Dipanggil di thread UI; diag aman dipakai.
+                diag::warn_once(format!(
+                    "pesan IPC dari {uri:?} ditolak (bukan asal halaman)"
+                ));
+                return;
+            }
             let _ = proxy.send_event(UserEvent::Ipc(req.into_body()));
         });
 
@@ -484,26 +674,42 @@ where
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         let patches = match event {
-            TaoEvent::UserEvent(UserEvent::Ipc(msg)) => match wire::decode_event(&msg) {
-                Some((0, ev)) if ev.name == "ready" => {
+            TaoEvent::UserEvent(UserEvent::Ipc(msg)) => match wire::parse_event(&msg) {
+                Ok((0, ev)) if ev.name == "ready" => {
                     rf.set(true);
                     runtime.borrow_mut().dispatch(0, ev)
                 }
-                Some((0, ev)) if ev.name == "js-error" => {
+                Ok((0, ev)) if ev.name == "js-error" => {
                     eprintln!("[nusa] error JavaScript: {}", ev.value);
                     return;
                 }
-                Some((id, ev)) if debug => {
+                Ok((0, ev)) if ev.name == "open" => {
+                    // Klik tautan eksternal: hanya http/https/mailto (open_url).
+                    if let Err(e) = open_url(&ev.value) {
+                        diag::warn(format!("tautan {:?} tidak dibuka: {e}", ev.value));
+                    }
+                    return;
+                }
+                Ok((id, ev)) if debug => {
                     eprintln!("[nusa] event #{id} {} {:?}", ev.name, ev.value);
                     runtime.borrow_mut().dispatch(id, ev)
                 }
-                Some((id, ev)) => runtime.borrow_mut().dispatch(id, ev),
-                None => return,
+                Ok((id, ev)) => runtime.borrow_mut().dispatch(id, ev),
+                Err(e) => {
+                    wire::report_event_error(&e);
+                    // Hasil js::eval yang ditolak sudah digagalkan; jalankan
+                    // task yang menunggunya.
+                    task::run_ready();
+                    runtime.borrow_mut().update_if_dirty()
+                }
             },
             TaoEvent::UserEvent(UserEvent::Tick(id)) => {
                 let timer = timers.borrow().get(&id).cloned();
                 match timer {
-                    Some(t) if !t.is_cancelled() => (t.callback)(),
+                    Some(t) if !t.is_cancelled() => {
+                        (t.callback)();
+                        timer_thread.borrow().done(id);
+                    }
                     _ => {
                         timers.borrow_mut().remove(&id);
                         return;
@@ -525,6 +731,7 @@ where
                 task::shutdown();
                 timer::clear_scheduler();
                 timers.borrow_mut().clear();
+                timer_thread.borrow_mut().shutdown();
                 *control_flow = ControlFlow::Exit;
                 return;
             }
@@ -572,6 +779,85 @@ mod tests {
         assert_eq!(err.kind, StorageErrorKind::Io);
         assert_eq!(s.get("k"), None, "memori tidak berubah bila tulis gagal");
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    fn backups(dir: &std::path::Path) -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.to_string_lossy().contains("storage.tsv.corrupt-"))
+            .collect()
+    }
+
+    #[test]
+    fn corrupt_utf8_storage_is_backed_up_before_overwrite() {
+        let dir = tmpdir("utf8");
+        std::fs::create_dir_all(&dir).unwrap();
+        let original = b"a\t1\nb\t\xff\xfe\n".to_vec();
+        std::fs::write(dir.join("storage.tsv"), &original).unwrap();
+        let mut s = FileStorage::open(dir.clone());
+        assert_eq!(
+            s.get("a").as_deref(),
+            Some("1"),
+            "baris yang valid tetap terbaca"
+        );
+        let b = backups(&dir);
+        assert_eq!(b.len(), 1);
+        assert_eq!(
+            std::fs::read(&b[0]).unwrap(),
+            original,
+            "salinan identik dengan asli"
+        );
+        s.set("c", "3").unwrap();
+        let s2 = FileStorage::open(dir.clone());
+        assert_eq!(s2.get("c").as_deref(), Some("3"));
+        assert_eq!(
+            backups(&dir).len(),
+            1,
+            "file yang sudah sehat tidak dicadangkan lagi"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn malformed_lines_are_skipped_and_backed_up() {
+        let dir = tmpdir("lines");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("storage.tsv"), "a\t1\nsampah tanpa tab\nb\t2\n").unwrap();
+        let s = FileStorage::open(dir.clone());
+        assert_eq!(s.get("a").as_deref(), Some("1"));
+        assert_eq!(s.get("b").as_deref(), Some("2"));
+        assert_eq!(backups(&dir).len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unreadable_storage_becomes_read_only_instead_of_overwritten() {
+        let dir = tmpdir("ro");
+        // storage.tsv berupa direktori → tidak bisa dibaca.
+        std::fs::create_dir_all(dir.join("storage.tsv")).unwrap();
+        std::fs::write(dir.join("storage.tsv/isi"), "jangan dihapus").unwrap();
+        let mut s = FileStorage::open(dir.clone());
+        let err = s.set("k", "v").unwrap_err();
+        assert_eq!(err.kind, StorageErrorKind::Unavailable);
+        assert_eq!(
+            s.remove("k").unwrap_err().kind,
+            StorageErrorKind::Unavailable
+        );
+        assert_eq!(s.get("k"), None);
+        assert!(dir.join("storage.tsv/isi").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn healthy_storage_creates_no_backup() {
+        let dir = tmpdir("sehat");
+        let mut s = FileStorage::open(dir.clone());
+        s.set("x", "y").unwrap();
+        let _ = FileStorage::open(dir.clone());
+        assert!(backups(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -810,5 +1096,131 @@ mod tests {
         task::run_ready();
         assert!(!delivered.get());
         assert_eq!(discarded(), base.1 + 1);
+    }
+
+    // -----------------------------------------------------------------------
+    // Fase 2: keandalan HTTP (timeout, batas ukuran, validasi, decode)
+    // -----------------------------------------------------------------------
+
+    /// Server satu koneksi: baca request, tunggu `delay`, lalu kirim `reply`.
+    #[cfg(feature = "http")]
+    fn one_shot_server(delay: Duration, reply: &'static [u8]) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf);
+            std::thread::sleep(delay);
+            let _ = sock.write_all(reply);
+        });
+        url
+    }
+
+    /// Jalankan `fetch` sampai selesai di executor thread ini.
+    fn run_fetch(req: Request) -> (Result<Response, HttpError>, Duration) {
+        let out: Rc<RefCell<Option<Result<Response, HttpError>>>> = Rc::default();
+        let o = out.clone();
+        let start = Instant::now();
+        nusa_core::spawn(async move {
+            *o.borrow_mut() = Some(fetch(req).await);
+        });
+        wait_until(Duration::from_secs(10), || out.borrow().is_some());
+        let r = out.borrow_mut().take().unwrap();
+        (r, start.elapsed())
+    }
+
+    #[cfg(feature = "http")]
+    #[test]
+    fn http_success_returns_status_and_body() {
+        let _g = WORKER_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let url = one_shot_server(
+            Duration::ZERO,
+            b"HTTP/1.1 404 Not Found\r\ncontent-length: 5\r\n\r\nhalo!",
+        );
+        let (r, _) = run_fetch(Request::new("GET", &url));
+        let r = r.unwrap();
+        assert_eq!((r.status, r.body.as_str(), r.ok()), (404, "halo!", false));
+    }
+
+    #[cfg(feature = "http")]
+    #[test]
+    fn http_timeout_is_enforced_per_request() {
+        let _g = WORKER_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        // Server tidak pernah menjawab dalam batas waktu.
+        let url = one_shot_server(Duration::from_secs(5), b"");
+        let req = Request::new("GET", &url).timeout(Duration::from_millis(200));
+        let (r, took) = run_fetch(req);
+        let e = r.unwrap_err();
+        assert_eq!(e.kind, HttpErrorKind::Timeout, "{e}");
+        assert!(
+            took < Duration::from_secs(2),
+            "timeout 200 ms, selesai {took:?}"
+        );
+    }
+
+    #[cfg(feature = "http")]
+    #[test]
+    fn http_body_limit_rejects_declared_and_streamed_bodies() {
+        let _g = WORKER_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        // content-length melebihi batas: ditolak sebelum body dibaca.
+        let url = one_shot_server(
+            Duration::ZERO,
+            b"HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\n",
+        );
+        let req = Request::new("GET", &url).max_response_bytes(10);
+        assert_eq!(run_fetch(req).0.unwrap_err().kind, HttpErrorKind::TooLarge);
+        // Tanpa content-length (dibaca sampai koneksi ditutup): dihentikan saat
+        // batas terlampaui.
+        let url = one_shot_server(
+            Duration::ZERO,
+            b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n0123456789abcdefghij",
+        );
+        let req = Request::new("GET", &url).max_response_bytes(10);
+        assert_eq!(run_fetch(req).0.unwrap_err().kind, HttpErrorKind::TooLarge);
+        // Tepat di batas: lolos.
+        let url = one_shot_server(
+            Duration::ZERO,
+            b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n0123456789",
+        );
+        let req = Request::new("GET", &url).max_response_bytes(10);
+        assert_eq!(run_fetch(req).0.unwrap().body, "0123456789");
+    }
+
+    #[cfg(feature = "http")]
+    #[test]
+    fn http_non_utf8_body_is_a_decode_error() {
+        let _g = WORKER_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let url = one_shot_server(
+            Duration::ZERO,
+            b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n\xff\xfe",
+        );
+        let e = run_fetch(Request::new("GET", &url)).0.unwrap_err();
+        assert_eq!(e.kind, HttpErrorKind::Decode);
+    }
+
+    #[test]
+    fn invalid_http_request_is_rejected_without_a_worker() {
+        let _g = WORKER_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let base = active();
+        let req = Request::new("GET", "file:///etc/passwd");
+        let (r, _) = run_fetch(req);
+        assert_eq!(r.unwrap_err().kind, HttpErrorKind::InvalidRequest);
+        let (r, _) = run_fetch(Request::new("GET", "/api/relatif"));
+        assert_eq!(r.unwrap_err().kind, HttpErrorKind::InvalidRequest);
+        let req = Request::new("GET", "http://127.0.0.1/").header("X", "a\r\nb: c");
+        assert_eq!(
+            run_fetch(req).0.unwrap_err().kind,
+            HttpErrorKind::InvalidRequest
+        );
+        assert_eq!(active(), base, "tidak ada thread pekerja yang dibuat");
+    }
+
+    #[cfg(not(feature = "http"))]
+    #[test]
+    fn http_without_feature_reports_unsupported() {
+        let _g = WORKER_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let (r, _) = run_fetch(Request::new("GET", "http://127.0.0.1/"));
+        assert_eq!(r.unwrap_err().kind, HttpErrorKind::Unsupported);
     }
 }

@@ -4,6 +4,55 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/).
 Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 [docs/migration.md](docs/migration.md).
 
+## [Unreleased] — Fase 2: async & platform bridge
+
+### Ditambahkan
+* Executor: `task::POLL_BUDGET` (256 poll per `run_ready`, FIFO), `task::yield_now`,
+  `task::snapshot` / `TaskInfo`, `TaskHandle::id`, diagnostik poll lambat
+  (`task::SLOW_POLL_MS` = 50 ms, sekali per task). Jam monoton `clock::{now_ms, set_clock}`
+  (ADR-013).
+* HTTP: `Request::{timeout, max_response_bytes, validate, scheme, effective_timeout,
+  effective_max_response_bytes}`, `http::{Error, ErrorKind, DEFAULT_TIMEOUT,
+  DEFAULT_MAX_RESPONSE_BYTES, too_large, timed_out}`; diekspor ulang di `nusa::http`.
+* IPC: `wire::{parse_event, EventError, report_event_error, MAX_EVENT_BYTES,
+  MAX_EVENT_NAME, MAX_ROUTE_LEN, SYSTEM_EVENTS}` (ADR-014). Event sistem `open` dan
+  `nusa.externalLinks` di interpreter.
+* 26 regression test baru (105 → 131; ditambah 1 yang hanya berjalan tanpa fitur `http`):
+  `tests_phase2.rs` (11: executor, HTTP, IPC), `timers.rs` (4), `origin.rs` (2), serta
+  HTTP (5) dan storage (4) di `nusa-native`. E2E web: timeout/batas/abort
+  HTTP dan kuota `localStorage`. E2E desktop: satu thread timer, navigasi/iframe/popup
+  asing diblokir, tautan eksternal ke `open_url`.
+
+### Diubah
+* **[breaking]** `nusa::http::{get, post_json, send}` mengembalikan
+  `Result<Response, http::Error>` (sebelumnya `Result<Response, String>`).
+  `From<http::Error> for String` tersedia.
+* **[breaking]** `http::Request` mendapat field publik `timeout` dan
+  `max_response_bytes`; literal struct perlu `..Default::default()`.
+* **[breaking]** Permintaan HTTP divalidasi sebelum dikirim: skema selain http/https,
+  header dengan CR/LF/NUL, dan (native) URL relatif ditolak dengan `InvalidRequest`.
+* **[breaking]** `task::run_ready` mem-poll paling banyak 256 task per panggilan; sisanya
+  dijadwalkan lewat notifier.
+* **[breaking]** `wire::decode_event` kini ketat (lihat ADR-014); event yang tidak sah
+  diabaikan dengan diagnostik.
+* **[breaking]** Desktop: webview tidak bisa lagi berpindah ke URL lain atau membuka
+  jendela baru; klik tautan `http`/`https`/`mailto` dibuka di aplikasi sistem lewat
+  `open_url`.
+* Desktop: semua interval dilayani satu thread `nusa-timer` dengan coalescing (P7).
+* HTTP: timeout bawaan 30 dtk dan batas body 10 MiB di web dan native; web membatalkan
+  `fetch` lewat `AbortController` saat task dibatalkan (C16).
+* Storage desktop: `fsync` sebelum rename dan `fsync` direktori; file rusak dicadangkan
+  ke `storage.tsv.corrupt-<ms>`; file yang tidak bisa dibaca membuat storage
+  hanya-baca (`Unavailable`) alih-alih ditimpa.
+* Web storage: `NS_ERROR_DOM_QUOTA_REACHED` dipetakan ke `Quota`.
+* Executor menyimpan data task dalam satu entri per task.
+
+### Diperbaiki
+* Task yang membangunkan dirinya sendiri tidak lagi membuat thread UI macet.
+* Hasil `js::eval` yang ditolak (terlalu besar) menggagalkan future-nya, tidak
+  menggantung.
+* `storage.tsv` yang rusak tidak lagi ditimpa data kosong.
+
 ## [Unreleased] — Fase 1: core engine
 
 ### Ditambahkan

@@ -248,17 +248,26 @@ spawn(async move {
     match nusa::http::get("https://api.example.com/data").await {
         Ok(r) if r.ok() => data.set(r.body),
         Ok(r) => error.set(format!("HTTP {}", r.status)),
-        Err(e) => error.set(e),
+        Err(e) if e.is_timeout() => error.set("Server tidak menjawab".into()),
+        Err(e) => error.set(e.to_string()),
     }
     loading.set(false);
 });
 
 nusa::time::sleep(500).await;
 nusa::http::post_json(url, r#"{"nama":"Ani"}"#).await;
-nusa::http::send(Request::new("PUT", url).header("Authorization", "Bearer ...").body("...")).await;
+nusa::http::send(
+    Request::new("PUT", url)
+        .header("Authorization", "Bearer ...")
+        .body("...")
+        .timeout(Duration::from_secs(5))      // bawaan 30 dtk
+        .max_response_bytes(1024 * 1024),     // bawaan 10 MiB
+).await;
 ```
 
 Task berjalan di thread UI, sehingga boleh memegang `Signal`. Perubahan state di dalamnya otomatis memperbarui layar. Di web, permintaan lintas domain tunduk pada aturan CORS browser.
+
+Kegagalan HTTP berupa `nusa::http::Error` dengan `kind`: `InvalidRequest` (mis. skema selain http/https), `Timeout`, `Canceled`, `TooLarge`, `Network`, `Decode`, `Unsupported`. Task yang dibatalkan (komponen di-unmount) ikut membatalkan permintaannya: di web lewat `AbortController`, di desktop pada titik periksa berikutnya. Task yang lama memblokir thread UI dilaporkan lewat diagnostik; pecah loop panjang dengan `task::yield_now().await`, dan lihat task yang menggantung dengan `task::snapshot()`.
 
 ### Penyimpanan permanen
 
@@ -268,7 +277,7 @@ let tema = nusa::storage::get("tema");     // Option<String>
 nusa::storage::remove("tema")?;
 ```
 
-Bila penulisan gagal (disk penuh, kuota browser, izin), `set` mengembalikan error dan nilai lama tetap berlaku.
+Bila penulisan gagal (disk penuh, kuota browser, izin), `set` mengembalikan error dan nilai lama tetap berlaku. Di desktop/mobile, file ditulis atomik (file sementara + `fsync` + rename). File yang rusak disalin ke `storage.tsv.corrupt-<waktu>` sebelum ditimpa. File yang ada tetapi tidak bisa dibaca membuat storage hanya-baca (`StorageErrorKind::Unavailable`) agar isinya tidak hilang.
 
 Lokasi: `localStorage` (web), atau `<folder data>/<app_id>/storage.tsv` di desktop/mobile. Atur `app_id` dengan `Config::new("...").app_id("com.contoh.aplikasi")` (segmen `[A-Za-z0-9_-]` dipisah titik; divalidasi saat start), dan timpa folder data dengan `NUSA_DATA_DIR`.
 
@@ -301,7 +310,7 @@ let tugas = spawn(async move { /* ... */ });
 tugas.abort();   // batalkan; tugas.status() → Pending/Completed/Aborted/Panicked
 ```
 
-Saat jendela ditutup (desktop) atau `AppHandle::dispose()` dipanggil (web), semua task dan interval dibatalkan.
+Saat jendela ditutup (desktop) atau `AppHandle::dispose()` dipanggil (web), semua task dan interval dibatalkan. Di desktop semua interval dilayani satu thread penjadwal; tick yang tertinggal saat UI sibuk digabung, tidak menumpuk.
 
 ### Server-side rendering
 
@@ -366,10 +375,10 @@ cargo apple open       # butuh macOS + Xcode
 
 | Area | Status |
 |---|---|
-| Inti | ✅ 95 tes di workspace: grafik reaktif (computed, effect, batch, diamond), lifecycle dan urutan cleanup, pembatalan task/interval saat unmount, isolasi route/perintah/timer antar-runtime, key ganda, reuse NodeId, urutan patch, keyed diff LIS dengan jumlah perpindahan optimal, ribuan operasi daftar acak dicek terhadap DOM tiruan, kebijakan keamanan, SSR |
+| Inti | ✅ 131 tes di workspace (termasuk doc-test): grafik reaktif (computed, effect, batch, diamond), lifecycle dan urutan cleanup, pembatalan task/interval saat unmount, keadilan executor (anggaran poll), validasi HTTP dan pesan IPC, isolasi route/perintah/timer antar-runtime, key ganda, reuse NodeId, urutan patch, keyed diff LIS dengan jumlah perpindahan optimal, ribuan operasi daftar acak dicek terhadap DOM tiruan, kebijakan keamanan, SSR |
 | `view!` | ✅ 4 tes + pesan error kompilasi diperiksa |
-| Web (WASM) | ✅ E2E Chromium (`tests/e2e/web.mjs`): storage setelah reload, router + back + URL langsung + 404, HTTP async, mount → dispose → mount ulang, daftar komponen ber-key diurutkan ulang (op `ib`) |
-| Desktop Linux | ✅ Dijalankan: storage, router, HTTP, jembatan JS; tutup jendela → proses keluar bersih (`tests/e2e/desktop-close.py`) |
+| Web (WASM) | ✅ E2E Chromium (`tests/e2e/web.mjs`): storage setelah reload, router + back + URL langsung + 404, HTTP async, timeout/batas ukuran/abort HTTP, kuota `localStorage`, mount → dispose → mount ulang, daftar komponen ber-key diurutkan ulang (op `ib`) |
+| Desktop Linux | ✅ Dijalankan: storage, router, HTTP, jembatan JS; 21 interval pada satu thread timer; navigasi/iframe/popup ke URL asing diblokir dan tautan eksternal diteruskan ke `open_url`; tutup jendela → proses keluar bersih (`tests/e2e/desktop-close.py`) |
 | CLI | ✅ Tes validasi nama/port, confinement path `serve` (termasuk symlink), `nusa dev` menghentikan aplikasi anak saat SIGTERM |
 | Windows | ✅ Lolos `cargo check` penuh, termasuk HTTPS (belum dijalankan) |
 | Android | ⚠️ Experimental. Lolos `cargo check` tanpa fitur HTTP; belum ada bukti build → install → runtime |
@@ -383,6 +392,7 @@ cargo apple open       # butuh macOS + Xcode
 * Di desktop/mobile, route tidak tersimpan di URL, dan tombol *back* fisik Android belum terhubung ke router.
 * `open_url` belum didukung di mobile.
 * Live reload memuat ulang aplikasi, sehingga state di memori hilang (state di `storage` tetap ada).
+* Pengamanan asal webview (navigasi/IPC) baru diverifikasi di Linux (WebKitGTK); di Windows dan macOS baru lolos build.
 * `Signal` hanya untuk thread UI (`!Send`). Kerja berat di thread lain dikirim balik lewat `task::oneshot`.
 
 Daftar lengkap: [docs/known-issues.md](docs/known-issues.md). Status stabilitas tiap API: [docs/api-status.md](docs/api-status.md). Perubahan: [CHANGELOG.md](CHANGELOG.md) dan [panduan migrasi](docs/migration.md). Keputusan desain: [docs/adr](docs/adr/README.md).

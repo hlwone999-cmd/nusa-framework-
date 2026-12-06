@@ -15,6 +15,7 @@
 //! * [`js`]: jembatan ke Web API (kamera, clipboard, dll.).
 //! * [`storage`]: penyimpanan persisten.
 
+pub mod clock;
 pub mod diag;
 pub mod http;
 pub mod js;
@@ -149,3 +150,5 @@ mod tests;
 
 #[cfg(test)]
 mod tests_phase1;
+#[cfg(test)]
+mod tests_phase2;

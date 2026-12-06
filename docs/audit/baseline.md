@@ -3,6 +3,64 @@
 Dokumen ini mencatat keadaan proyek yang terverifikasi pada titik tertentu. Bagian terbaru
 di atas; bagian lama dipertahankan sebagai riwayat.
 
+## Fase 2 — 2026-12-06 (branch `fase2/async-platform`)
+
+| Target | Pra-Fase 2 | Fase 2 |
+|---|---|---|
+| nusa-core (unit) | 75 | 86 |
+| nusa-native (unit) | 8 | 23 (18 tanpa fitur `http`) |
+| nusa-cli | 5 | 5 |
+| nusa (tests/view.rs) | 4 | 4 |
+| Doc-test nusa / nusa_core | 2 / 11 | 2 / 11 |
+| Doc-test nusa_macros | 0 (1 ignored) | 0 (1 ignored) |
+| **Total** | **105** | **131 lulus, 0 gagal** |
+
+* `cargo fmt --check`: bersih. `clippy -D warnings`: bersih untuk workspace (native),
+  `nusa-native --no-default-features`, dan `nusa-web` + fixture (wasm32).
+  `cargo check -p nusa-native --target x86_64-pc-windows-gnu`: bersih.
+* E2E web (Chromium) 2/2: termasuk HTTP (sukses, timeout 150 ms, `TooLarge` dengan dan
+  tanpa `content-length`, `file:` ditolak, abort saat unmount) dan kuota `localStorage`.
+* E2E desktop (Xvfb + WebKitGTK), 3 run berturut-turut lulus:
+  * 21 interval → 1 thread `nusa-timer`;
+  * navigasi, iframe, dan popup ke server lokal: 0 permintaan;
+  * tautan eksternal sampai ke `xdg-open`;
+  * keluar 0,02 dtk.
+* Regresi dibuktikan: tanpa kunci navigasi, E2E desktop gagal (server menerima `/nav`).
+  Tes storage dan IPC gagal di kode lama karena perilaku yang diuji belum ada.
+* Benchmark executor dan ukuran: [benchmark.md](../benchmark.md#fase-2-2026-12-06).
+
+## Pra-Fase 2 — 2026-12-06 (commit 2317375)
+
+Titik awal Fase 2 (async/platform bridge) = Fase 1 + perbaikan review (P0-01, P0-02).
+
+| Target | Lulus |
+|---|---|
+| nusa-core (unit) | 75 |
+| nusa-native (unit) | 8 |
+| nusa-cli | 5 |
+| nusa (tests/view.rs) | 4 |
+| Doc-test nusa / nusa_core | 2 / 11 |
+| Doc-test nusa_macros | 0 (1 ignored) |
+| **Total** | **105 lulus, 0 gagal** |
+
+CI run 47592711665: 5/5 lulus. E2E web 2/2, E2E desktop lulus.
+
+Cakupan Fase 2 menurut handoff §9: task handle/cancel, pembersihan timer,
+keandalan HTTP/storage, validasi IPC. Temuan awal sebelum implementasi:
+
+* `task::run_ready` berputar sampai antrean kosong: task yang membangunkan dirinya
+  sendiri setiap poll membuat thread UI tidak pernah kembali (starvation).
+* Desktop: satu thread tidur per interval (P7); tick menumpuk bila UI lambat.
+* HTTP: tanpa timeout per permintaan, tanpa batas ukuran yang bisa diatur, error
+  berupa `String`; web tidak memakai `AbortController` (C16).
+* Storage desktop: bila `storage.tsv` gagal dibaca (mis. UTF-8 rusak), data dianggap
+  kosong dan `set()` berikutnya **menimpa file asli**; baris rusak dibuang diam-diam;
+  tidak ada `fsync` sebelum rename.
+* IPC desktop: pesan tidak dibatasi ukurannya, format longgar, tidak ada pemeriksaan
+  asal; webview boleh bernavigasi ke situs luar yang lalu mendapat akses `ipc`.
+  Diukur di WebKitGTK: URI request IPC dan navigasi awal halaman `with_html` =
+  `about:blank`.
+
 ## Fase 1 — 2026-12-04 (branch `fase1/core-reaktif`)
 
 ```

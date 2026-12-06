@@ -28,6 +28,37 @@ Jumlah patch per skenario daftar (deterministik, bebas noise):
 cargo run --release -p nusa-core --example patchcount
 ```
 
+## Fase 2 (2026-12-06)
+
+Fase 2 tidak mengubah render atau diff, jadi skenario `bench` tidak diukur ulang. Yang
+berubah adalah executor (anggaran poll, pencatatan per poll):
+
+```bash
+cargo run --release -p nusa-core --example executor
+```
+
+A/B di mesin yang sama, tiga pasang run berselang-seling (median / min, ms):
+
+| Versi | 10.000 task × 11 poll |
+|---|---|
+| `main` 2317375 (pra-Fase 2) | 36,4–40,2 / 35,0–36,9 |
+| Fase 2, peta terpisah per data task (sebelum optimasi) | 61,1–66,6 / 57,5–63,8 |
+| Fase 2 akhir (satu entri per task, `VecDeque`, satu baca jam per poll) | 43,2–51,7 / 42,1–44,3 |
+
+Selisih akhir ≈0,07 µs per poll (known issue C19). Ablasi: tanpa entri meta −10 ms,
+tanpa pencatatan poll −6 ms, tanpa anggaran poll tidak berubah.
+
+Ukuran showcase (web, release):
+
+| | `main` 2317375 | Fase 2 |
+|---|---|---|
+| `app_bg.wasm` | 304.481 B | 318.198 B (+13.717 B, +4,5%) |
+| `app_bg.wasm` gzip -9 | 94.477 B | 101.762 B (+7.285 B) |
+| `nusa.js` | 6.676 B | 7.396 B (+720 B) |
+
+Tambahan berasal dari `AbortController`/timeout HTTP, validasi permintaan, dan decoder
+event yang ketat.
+
 ## Fase 1 (2026-12-04)
 
 A/B berselang-seling melawan kode pra-Fase 1, tiga pasang run; lihat

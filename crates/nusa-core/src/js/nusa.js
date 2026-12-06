@@ -47,12 +47,14 @@
   // Route aktif disimpan sendiri; URL hanya dicerminkan bila webview mengizinkan
   // (halaman native dimuat dari HTML langsung sehingga hash tidak selalu berfungsi).
   let current = location.hash.slice(1) || "/";
+  if (current.charAt(0) !== "/") current = "/" + current;
   function route() { return current; }
   function setUrl(path) {
     if (!nusa.urlSync) return;
     try { if ((location.hash.slice(1) || "/") !== path) history.pushState(null, "", "#" + path); } catch (e) {}
   }
   function go(path, fromUrl) {
+    if (path.charAt(0) !== "/") path = "/" + path; // "#halaman" → "/halaman"
     if (path === current) return;
     current = path;
     if (!fromUrl) setUrl(path);
@@ -81,6 +83,8 @@
     // Cerminkan route ke URL/riwayat browser. Dimatikan di webview native:
     // halaman dimuat dari HTML langsung dan WebKitGTK bisa macet pada pushState.
     urlSync: true,
+    // Webview native: cegat klik tautan eksternal dan kirim event "open".
+    externalLinks: false,
     mount(root) { nodes.set(0, root); ids.set(root, 0); },
     // Dipanggil setelah `send` terpasang.
     start() {
@@ -90,9 +94,18 @@
       // Tangani klik tautan internal sendiri agar bekerja sama di semua webview.
       listen(document, "click", (e) => {
         const a = e.target.closest && e.target.closest('a[href^="#/"]');
-        if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+        if (a && !e.defaultPrevented && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+          e.preventDefault();
+          go(a.getAttribute("href").slice(1), false);
+          return;
+        }
+        // Webview native: tautan eksternal dibuka di aplikasi sistem lewat
+        // event "open" (webview sendiri tidak boleh berpindah halaman).
+        if (!nusa.externalLinks || e.defaultPrevented) return;
+        const x = e.target.closest && e.target.closest("a[href]");
+        if (!x || /^#/.test(x.getAttribute("href"))) return;
         e.preventDefault();
-        go(a.getAttribute("href").slice(1), false);
+        if (/^(https?:|mailto:)/i.test(x.href)) emit(0, "open", x.href, false, "");
       });
       if (current !== "/") emit(0, "route", current, false, "");
     },

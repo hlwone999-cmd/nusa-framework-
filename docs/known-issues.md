@@ -11,8 +11,8 @@ Status: **Terbuka** · **Fase 1** = dijadwalkan di Fase 1 · **Selesai** = diper
 
 | # | Temuan | Perbaikan | Status |
 |---|---|---|---|
-| R1 (P0-01) | `computed()` memakai `current_owner()` tetapi tidak mendaftar ke owner; computed tetap menghitung ulang dan berlangganan setelah komponen/runtime di-dispose bila handle-nya masih disimpan. | Owner menyimpan `Weak` ke computed dan menghentikannya saat dispose: langganan ke sumber dan pengamat dilepas, fungsi tidak dijalankan lagi. `Computed::get()` setelah dispose mengembalikan nilai terakhir (beku); bila belum pernah dihitung, dihitung sekali tanpa pelacakan. `Computed::is_disposed()` ditambahkan. ADR-011 §2. | **Selesai** (branch `fase1/perbaikan-review`); menunggu review |
-| R2 (P0-02) | `TaskHandle::abort()` membuang future, tetapi thread pekerja `sleep()`/`fetch()` native tetap berjalan dan bisa mengirim hasil. | `task::CancelToken` + `CancelGuard` (dibatalkan saat future di-drop). `sleep` menunggu di `Condvar` dan berhenti seketika; `fetch` memeriksa token sebelum koneksi dan di antara potongan body; pekerja tidak pernah mengirim hasil yang tidak dibutuhkan; `oneshot::Sender::send` membuang nilai bila penerima sudah hilang. ADR-004. Batasan best-effort: C15. | **Selesai** (branch `fase1/perbaikan-review`); menunggu review |
+| R1 (P0-01) | `computed()` memakai `current_owner()` tetapi tidak mendaftar ke owner; computed tetap menghitung ulang dan berlangganan setelah komponen/runtime di-dispose bila handle-nya masih disimpan. | Owner menyimpan `Weak` ke computed dan menghentikannya saat dispose: langganan ke sumber dan pengamat dilepas, fungsi tidak dijalankan lagi. `Computed::get()` setelah dispose mengembalikan nilai terakhir (beku); bila belum pernah dihitung, dihitung sekali tanpa pelacakan. `Computed::is_disposed()` ditambahkan. ADR-011 §2. | **Selesai** (diterima, di `main` sejak 2317375) |
+| R2 (P0-02) | `TaskHandle::abort()` membuang future, tetapi thread pekerja `sleep()`/`fetch()` native tetap berjalan dan bisa mengirim hasil. | `task::CancelToken` + `CancelGuard` (dibatalkan saat future di-drop). `sleep` menunggu di `Condvar` dan berhenti seketika; `fetch` memeriksa token sebelum koneksi dan di antara potongan body; pekerja tidak pernah mengirim hasil yang tidak dibutuhkan; `oneshot::Sender::send` membuang nilai bila penerima sudah hilang. ADR-004. Batasan best-effort: C15. | **Selesai** (diterima, di `main` sejak 2317375) |
 
 ## Core engine
 
@@ -32,8 +32,11 @@ Status: **Terbuka** · **Fase 1** = dijadwalkan di Fase 1 · **Selesai** = diper
 | C12 | `view!` belum punya sintaks tag untuk komponen stateful; komponen disisipkan sebagai ekspresi `{component(..)}`. | Ergonomi | Terbuka |
 | C13 | Fungsi render akar tanpa komponen tetap merender seluruh pohon saat sinyal yang dibacanya berubah. | ubah 1 dari 10.000 tanpa memo/komponen: masih 20–27 ms | Terbuka (pakai komponen per baris atau `memo`) |
 | C14 | Benchmark Rust hanya mengukur render + diff; waktu penerapan patch di DOM/webview belum diukur otomatis. | Manfaat `InsertBefore` di browser belum dikuantifikasi dalam ms | Terbuka |
-| C15 | `fetch` native: fase koneksi, pengiriman request, dan menunggu header di `ureq` tidak bisa diinterupsi. | Setelah task dibatalkan, pekerja bisa hidup sampai header tiba atau batas waktu 30 dtk; hasilnya dibuang. Diuji: `late_http_result_is_discarded_after_unmount` | Terbuka (best-effort, terdokumentasi) |
-| C16 | `fetch` web tidak memakai `AbortController`: membatalkan task membuang future, tetapi browser tetap menyelesaikan request. | Hasil diabaikan; bandwidth tetap terpakai | Terbuka |
+| C15 | `fetch` native: fase koneksi, pengiriman request, dan menunggu header di `ureq` tidak bisa diinterupsi dari token pembatalan. | Setelah task dibatalkan, pekerja bisa hidup sampai header tiba atau `Request::timeout` (bawaan 30 dtk) habis; hasilnya dibuang. Diuji: `late_http_result_is_discarded_after_unmount`, `http_timeout_is_enforced_per_request` | Terbuka (best-effort; Fase 2: kini dibatasi timeout per permintaan, ADR-013) |
+| C16 | `fetch` web tidak memakai `AbortController`: membatalkan task membuang future, tetapi browser tetap menyelesaikan request. | Hasil diabaikan; bandwidth tetap terpakai | **Selesai** (Fase 2, ADR-013): abort saat future di-drop; E2E: server melihat koneksi ditutup saat komponen di-unmount |
+| C17 | `fetch` web tanpa `content-length` (chunked) membaca seluruh body lewat `arrayBuffer()` sebelum batas ukuran diperiksa. | Respons besar tanpa `content-length` tetap memakan memori browser sebelum ditolak `TooLarge`. Native membaca bertahap dan berhenti di batas | Terbuka (perlu pembacaan `ReadableStream`) |
+| C18 | Anggaran executor berupa jumlah poll (256), bukan waktu; satu poll yang lambat tetap memblokir UI. | Poll > 50 ms dilaporkan sekali per task; tidak dipotong | Terbuka (disengaja; pakai `yield_now` atau thread pekerja) |
+| C19 | Diagnostik executor menambah ≈0,07 µs per poll. | Micro-benchmark 10.000 task × 11 poll: 35–37 → 42–44 ms (min) | Terbuka (diterima) |
 
 ## Platform
 
@@ -45,7 +48,11 @@ Status: **Terbuka** · **Fase 1** = dijadwalkan di Fase 1 · **Selesai** = diper
 | P4 | Windows dan macOS: lulus build/tes di CI, tetapi aplikasi belum dijalankan dengan jendela sungguhan. | | Terbuka |
 | P5 | Notifikasi, geolokasi, getar belum diuji otomatis; clipboard desktop hanya diverifikasi "melaporkan sukses". | | Terbuka |
 | P6 | Web: hanya satu aplikasi per halaman (`WebError::AlreadyMounted`), karena interpreter memakai `window.nusa`. | | Terbuka |
-| P7 | Desktop: setiap interval memakai satu thread tidur; thread interval yang dibatalkan baru keluar pada tick berikutnya (paling lama satu periode). `sleep` native sudah bisa diinterupsi (R2). | Boros untuk banyak timer | Terbuka |
+| P7 | Desktop: setiap interval memakai satu thread tidur; thread interval yang dibatalkan baru keluar pada tick berikutnya (paling lama satu periode). `sleep` native sudah bisa diinterupsi (R2). | Boros untuk banyak timer | **Selesai** (Fase 2, ADR-013): satu thread `nusa-timer` dengan coalescing; E2E: 21 interval → 1 thread |
+| P8 | Kunci asal webview (navigasi, jendela baru, IPC) dan pencegatan tautan eksternal baru diverifikasi di WebKitGTK (Linux). | Windows (WebView2) dan macOS (WKWebView) lolos build, tetapi belum dijalankan; perilaku `about:blank`/URI IPC bisa berbeda | Terbuka (lihat P4) |
+| P9 | Kunci asal memakai *trust on first use*: URL pertama yang terlihat dianggap asal halaman. | Aman selama navigasi awal berasal dari HTML renderer (selalu, saat ini). Halaman protokol kustom (`nusa://`) akan memberi asal yang pasti | Terbuka (ADR-014) |
+| P10 | URI IPC di WebKitGTK adalah URI main frame, bukan frame pengirim. | Pemeriksaan IPC tidak bisa membedakan iframe; pertahanan utama adalah pemblokiran navigasi iframe asing | Terbuka (batasan wry) |
+| P11 | Storage desktop menulis ulang seluruh file pada setiap `set`/`remove`. | O(ukuran data) per tulis; cocok untuk data kecil (ADR-009) | Terbuka |
 
 ## Tooling & proses
 
