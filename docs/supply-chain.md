@@ -68,7 +68,7 @@ dihapus** atau diubah bila kode tersebut disalin atau dimodifikasi.
 
 | Lisensi | Crate | Masuk ke | Kewajiban |
 |---|---|---|---|
-| MPL-2.0 | `cssparser`, `selectors`, `dtoa-short`, `option-ext`; `cssparser-macros` (proc-macro, hanya saat build) | `transcendence-native` → `transcendence` (desktop): `wry` → `dom_query`; `dirs` → `dirs-sys` → `option-ext` | Copyleft **per file**, tidak menular ke kode Transcendence atau aplikasi (Larger Work, §3.3). Mendistribusikan **source** file ber-MPL (termasuk modifikasinya) harus di bawah MPL-2.0 dan memberi tahu penerima (§3.1). Mendistribusikan **executable** yang memuatnya (aplikasi desktop buatan pengguna) wajib membuat Source Code Form file MPL tersedia dan memberi tahu penerima cara memperolehnya, dengan biaya tidak melebihi biaya distribusi (§3.2); cukup dengan merujuk crate dan versinya di crates.io bila tidak dimodifikasi. Notice lisensi, hak cipta, dan disclaimer di source tidak boleh dihapus atau diubah (§3.4). |
+| MPL-2.0 | `option-ext`; `cssparser`, `selectors`, `dtoa-short`, `cssparser-macros` (proc-macro, hanya saat build) | **Desktop Linux/macOS** (build default): hanya `option-ext`, lewat `transcendence-native` → `wry` → `dirs` → `dirs-sys`; tidak ada di Windows. `cssparser`, `selectors`, `dtoa-short` hanya masuk di **Android** (`wry` → `dom_query`, dependensi khusus `target_os = "android"`; Android masih eksperimental, ADR-019). `cargo deny` memeriksa semua target, jadi kelimanya tetap terlihat di sana | Copyleft **per file**, tidak menular ke kode Transcendence atau aplikasi (Larger Work, §3.3). Mendistribusikan **source** file ber-MPL (termasuk modifikasinya) harus di bawah MPL-2.0 dan memberi tahu penerima (§3.1). Mendistribusikan **executable** yang memuatnya (aplikasi desktop buatan pengguna) wajib membuat Source Code Form file MPL tersedia dan memberi tahu penerima cara memperolehnya, dengan biaya tidak melebihi biaya distribusi (§3.2). Cara pemenuhannya untuk artefak Transcendence (mis. merujuk crate dan versinya di crates.io) belum diputuskan; lihat proposal TD-37. Notice lisensi, hak cipta, dan disclaimer di source tidak boleh dihapus atau diubah (§3.4). |
 | CDLA-Permissive-2.0 | `webpki-roots` (data sertifikat root) | `transcendence-native` → `transcendence` (desktop, lewat `ureq`) | Lisensi data permisif. Pihak yang membagikan (Share) data tersebut, termasuk di dalam executable, wajib menyertakan teks perjanjian atau tautannya (https://cdla.dev/permissive-2-0). Hasil (Results) pemakaian data tidak dibatasi. Tanpa jaminan. |
 | BSL-1.0 | `xxhash-rust` | `transcendence-cli` (lewat `notify`, di Linux/Windows/macOS) | Boost, permisif. Notice hak cipta dan teks lisensi wajib ikut di semua salinan source (utuh atau sebagian) dan karya turunannya; **tidak** wajib untuk salinan yang hanya berupa kode objek hasil compiler (mis. executable CLI rilis). |
 
@@ -79,7 +79,7 @@ Dampak pada artefak Transcendence saat ini:
   objek (BSL-1.0: tanpa kewajiban notice) dan **tidak** memuat crate MPL-2.0 atau
   CDLA-Permissive-2.0 (`transcendence-cli` tidak bergantung pada
   `transcendence-native`).
-* **Aplikasi desktop pengguna**: memuat crate MPL-2.0 dan data CDLA-Permissive-2.0;
+* **Aplikasi desktop pengguna**: memuat `option-ext` (MPL-2.0; Linux dan macOS) dan data CDLA-Permissive-2.0 (`webpki-roots`, ketiga OS);
   kewajiban §3.2 MPL dan pemberitahuan CDLA berlaku bagi pendistribusi aplikasi.
   Belum ada alat yang membuat berkas notice pihak ketiga otomatis (lihat
   "Belum dikerjakan").
@@ -92,3 +92,20 @@ Tidak ada lisensi GPL/LGPL/AGPL di graf.
   CLI saat ini hanya memuat lisensi Transcendence. Lisensi MIT/Apache-2.0
   dependensi meminta notice ikut di salinan; cara pemenuhannya untuk executable
   (mis. dibuat dengan `cargo about`) belum diputuskan.
+* Temuan audit TD-37 (2026-12-06, fakta; interpretasi kewajiban menunggu keputusan pemilik):
+  * Graf yang dikompilasi ke executable (`cargo tree -e normal` per target, contoh
+    `showcase`): desktop Linux 143 crate pihak ketiga, Windows 97, macOS 94; web
+    (wasm32) 18; CLI Linux 25, Windows 23, macOS 28. Lisensi selain MIT/Apache-2.0:
+    Unicode-3.0 (ICU4X, `unicode-ident`), ISC (`ring`, `rustls-webpki`, `untrusted`,
+    `inotify`), BSD-3-Clause (`subtle`), CC0-1.0 (`notify`), Zlib dan Unlicense
+    (pilihan dalam ekspresi OR), MPL-2.0, CDLA-Permissive-2.0, BSL-1.0.
+  * 15 crate tidak membawa berkas lisensi di paketnya (`objc2*`, `block2`,
+    `dispatch2`, `dlopen2*`, `webview2-com*`), sehingga teks dan nama pemegang hak
+    ciptanya harus diambil dari repo hulu.
+  * Di Windows MSVC, `webview2-com-sys` (berlabel MIT) me-link statis
+    `WebView2LoaderStatic.lib` milik Microsoft (WebView2 SDK) ke dalam executable;
+    target GNU memakai `WebView2Loader.dll` yang harus ikut didistribusikan. Lisensi
+    biner Microsoft ini tidak tercakup label `MIT` crate tersebut.
+  * Library sistem yang di-link dinamis (WebKitGTK/GTK di Linux, WebView2 runtime,
+    WKWebView) tidak ikut di artefak Transcendence; menjadi relevan bila pendistribusi
+    membundelnya (mis. AppImage).
