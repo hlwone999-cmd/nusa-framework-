@@ -33,9 +33,11 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
   proyek hasil `nusa new` (mode crates.io) terhadap crate hasil `cargo package`.
 * ADR-018 (distribusi dan nama), ADR-019 (keputusan D2–D4 sebagai arah).
 
+* Lisensi `MIT OR Apache-2.0` disetujui pemilik (ADR-020): `LICENSE-MIT` dan `LICENSE-APACHE`
+  dengan notice `Copyright (c) 2026 Femas Syahrul Khusnaini`, di akar repo dan di setiap crate
+  publik.
+
 ### Belum
-* Lisensi: **menunggu keputusan pemilik**; field `license` warisan belum disetujui dan file
-  LICENSE belum ada.
 * Tidak ada publish ke crates.io.
 
 ## [Unreleased] — Fase 4: DX & tooling

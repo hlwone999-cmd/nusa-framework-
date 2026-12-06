@@ -473,4 +473,15 @@ tests/e2e/       uji browser (web.mjs), uji tutup jendela (desktop-close.py), fi
 docs/            ADR, CLI, testing, grammar view!, benchmark, audit baseline, status API, migrasi, masalah diketahui
 ```
 
-Lisensi: metadata Cargo menyatakan `MIT OR Apache-2.0`, tetapi **belum disetujui pemilik proyek** dan file LICENSE belum ada. Lihat [docs/distribution.md](docs/distribution.md#lisensi).
+## Lisensi
+
+Copyright (c) 2026 Femas Syahrul Khusnaini
+
+Dilisensikan di bawah salah satu dari berikut, sesuai pilihan Anda:
+
+* Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+* MIT License ([LICENSE-MIT](LICENSE-MIT))
+
+Kecuali Anda menyatakan lain secara eksplisit, setiap kontribusi yang sengaja Anda
+ajukan untuk dimasukkan ke proyek ini, sebagaimana didefinisikan dalam lisensi
+Apache-2.0, dilisensikan ganda seperti di atas tanpa syarat tambahan.

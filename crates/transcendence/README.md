@@ -48,3 +48,8 @@ identifier runtime (`window.nusa`, `nusa.js`, variabel `NUSA_*`) masih memakai
 nama lama.
 
 Repository: https://github.com/hlwone999-cmd/nusa-framework-
+
+## Lisensi
+
+Copyright (c) 2026 Femas Syahrul Khusnaini. Dilisensikan di bawah
+[MIT](LICENSE-MIT) atau [Apache-2.0](LICENSE-APACHE), sesuai pilihan Anda.

@@ -16,7 +16,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
-# Lisensi warisan dari commit awal; BELUM disetujui pemilik (lihat docs/distribution.md).
+# Disetujui pemilik proyek 2026-12-06 (ADR-020). Teks: LICENSE-MIT, LICENSE-APACHE.
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/hlwone999-cmd/nusa-framework-"
 

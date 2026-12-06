@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Validasi distribusi (Fase 5A). Tidak mempublikasikan apa pun.
 #
-# 1. Graf dependensi tidak memuat crate `nusa` dari crates.io (milik proyek lain).
+# 1. Graf dependensi tidak memuat crate `nusa` dari crates.io (milik proyek lain);
+#    field `license` dan file LICENSE-MIT/LICENSE-APACHE ada di setiap crate publik.
 # 2. `cargo publish --workspace --dry-run`: semua crate framework bisa dipaket
 #    dan dikompilasi dari isi package-nya saja.
 # 3. CLI dibangun dari package-nya (seperti `cargo install transcendence-cli`),
@@ -39,6 +40,26 @@ import json, sys
 m = json.load(sys.stdin)
 bad = [p["id"] for p in m["packages"] if p["name"] == "nusa" or p["name"].startswith("nusa-") and p["source"]]
 sys.exit("crate nusa ditemukan: %s" % bad if bad else 0)'
+
+echo "== 1b. lisensi: field dan file di setiap crate publik"
+HOLDER="Copyright (c) 2026 Femas Syahrul Khusnaini"
+for f in LICENSE-MIT LICENSE-APACHE; do
+  head -3 "$f" | grep -qxF "$HOLDER" || { echo "$f tanpa notice '$HOLDER'"; exit 1; }
+done
+cargo metadata --format-version 1 --no-deps --locked | python3 -c '
+import json, sys
+bad = [p["name"] for p in json.load(sys.stdin)["packages"]
+       if p.get("publish") != [] and p["license"] != "MIT OR Apache-2.0"]
+sys.exit("license salah: %s" % bad if bad else 0)'
+for c in "${CRATES[@]}"; do
+  for f in LICENSE-MIT LICENSE-APACHE; do
+    cmp -s "$f" "crates/$c/$f" || { echo "crates/$c/$f tidak sama dengan $f di akar"; exit 1; }
+  done
+  LIST=$(cargo package -p "$c" --list --locked "${DIRTY[@]}")
+  for f in LICENSE-MIT LICENSE-APACHE README.md; do
+    grep -qx "$f" <<<"$LIST" || { echo "$c: $f tidak terpaket"; exit 1; }
+  done
+done
 
 echo "== 2. cargo publish --workspace --dry-run"
 cargo publish --workspace --dry-run --locked "${DIRTY[@]}"

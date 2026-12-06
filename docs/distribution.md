@@ -5,7 +5,7 @@ baru), D2 (platform rilis awal). Lihat [ADR-018](adr/018-distribution-crate-nami
 dan [ADR-019](adr/019-phase5-owner-decisions.md).
 
 **Belum ada yang dipublikasikan.** Publish sungguhan butuh persetujuan terpisah
-dari pemilik proyek dan keputusan lisensi (lihat [Lisensi](#lisensi)).
+dari pemilik proyek. Lisensi sudah diputuskan (lihat [Lisensi](#lisensi)).
 
 ## Nama package
 
@@ -66,19 +66,23 @@ pengujian dengan toolchain lama; yang teruji hanya rustc 1.97.0.
 
 ## Lisensi
 
-**BLOCKED — OWNER LICENSE DECISION.**
+**Disetujui pemilik proyek** (2026-12-06, [ADR-020](adr/020-license.md)):
 
-* `Cargo.toml` menyatakan `license = "MIT OR Apache-2.0"` sejak commit awal
-  `e4404e1`, tetapi tidak ada catatan persetujuan pemilik.
-* Tidak ada file `LICENSE`, `LICENSE-MIT`, atau `LICENSE-APACHE`.
-* `cargo publish --dry-run` lulus karena field `license` ada, tetapi itu bukan
-  bukti kesiapan legal.
-
-Opsi yang umum di ekosistem Rust: `MIT OR Apache-2.0` (paling umum, ramah
-kontribusi, ada klausul paten di Apache-2.0), `MIT` saja (paling ringkas, tanpa
-klausul paten), `Apache-2.0` saja, atau lisensi copyleft seperti `MPL-2.0`
-(perubahan pada file framework wajib dibuka). Pemilik harus memilih; setelah itu
-tambahkan file teks lisensi yang sesuai dan perbarui field `license` bila perlu.
+* SPDX: `MIT OR Apache-2.0` (field `license` di `[workspace.package]`, diwarisi
+  keenam crate publik).
+* Copyright holder: **Femas Syahrul Khusnaini**.
+* Notice: `Copyright (c) 2026 Femas Syahrul Khusnaini` (tahun commit pertama
+  `e4404e1`, 2026-12-04).
+* `LICENSE-MIT`: teks MIT resmi (sama kata per kata dengan teks SPDX `MIT`,
+  hanya pembungkusan baris berbeda) dengan notice di atas.
+* `LICENSE-APACHE`: baris notice, satu baris kosong, lalu teks Apache License
+  2.0 resmi dari `https://www.apache.org/licenses/LICENSE-2.0.txt` **tanpa
+  perubahan byte** (SHA-256 teks resmi
+  `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`).
+* Salinan kedua file ada di setiap folder crate agar ikut terpaket;
+  `scripts/check-distribution.sh` memeriksa salinan itu identik dengan file di
+  akar repo dan ada di `cargo package --list`.
+* Lisensi dependensi pihak ketiga tidak diubah.
 
 ## Validasi
 
@@ -102,7 +106,7 @@ crates.io sungguhan baru bisa dibuktikan setelah publish.
 
 Checklist sebelum publish sungguhan:
 
-- [ ] lisensi diputuskan pemilik dan file lisensi ada;
+- [x] lisensi diputuskan pemilik dan file lisensi ada (ADR-020);
 - [ ] nama di crates.io diperiksa ulang;
 - [ ] persetujuan publish dari pemilik;
 - [ ] CI hijau di commit yang akan dipublikasikan, termasuk job Distribusi;
