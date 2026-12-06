@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+rust-version.workspace = true
 description = "CLI Transcendence Framework (perintah `transcendence`): membuat, menjalankan, menguji, dan membuild aplikasi"
 readme = "README.md"
 keywords = ["cli","ui","wasm","scaffolding"]

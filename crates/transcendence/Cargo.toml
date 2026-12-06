@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+rust-version.workspace = true
 description = "Transcendence Framework: framework UI Rust reaktif untuk web (WebAssembly) dan desktop dari satu basis kode"
 readme = "README.md"
 keywords = ["ui","reactive","wasm","desktop","framework"]

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+rust-version.workspace = true
 description = "Renderer web (WebAssembly) untuk Transcendence Framework (crate implementasi; pakai crate `transcendence`)"
 readme = "README.md"
 keywords = ["ui","wasm","dom","web"]

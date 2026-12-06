@@ -1,8 +1,7 @@
 # ADR-022: Enam crate publik dan hasil uji MSRV
 
-Status: **Accepted** untuk butir 1 (keputusan D11 pemilik proyek, 2026-12-06).
-Butir 2 (nilai MSRV) **Proposed**: rekomendasi berdasarkan pengujian, menunggu
-persetujuan pemilik sebelum `rust-version` ditulis di `Cargo.toml`.
+Status: **Accepted** (keputusan pemilik proyek 2026-12-06): butir 1 (D11, enam
+crate publik) dan butir 3 (MSRV 1.92). Butir 2 adalah dasar pengujiannya.
 
 ## Konteks
 
@@ -43,17 +42,35 @@ teruji).
    * `transcendence-macros`: dependensinya (`proc-macro2`, `quote`) 1.71; batas
      kode sendiri **tidak diuji** di bawah 1.91.
 
-   **Rekomendasi (menunggu persetujuan):** satu MSRV untuk keenam crate,
-   `rust-version = "1.92"` di `[workspace.package]`, karena rilis lockstep
-   (ADR-018) dan crate facade menarik `transcendence-native` di desktop. Bila
-   disetujui, tambahkan job CI yang menjalankan `cargo test --workspace --locked`
-   dengan 1.92.0 agar MSRV tidak naik diam-diam.
+   Rekomendasi dari pengujian ini: satu MSRV untuk keenam crate, karena rilis
+   lockstep (ADR-018) dan crate facade menarik `transcendence-native` di desktop.
+3. **MSRV = Rust 1.92 untuk keenam crate** (disetujui pemilik 2026-12-06):
+   * `rust-version = "1.92"` di `[workspace.package]`, diwarisi lewat
+     `rust-version.workspace = true` di keenam crate publik (contoh dan fixture
+     `publish = false` tidak mendeklarasikannya). Cargo 1.91 kini menolak dengan
+     `transcendence-core@0.1.0 requires rustc 1.92` (diverifikasi lokal).
+   * Job CI **"MSRV 1.92.0"** (`.github/workflows/ci.yml`, matriks
+     ubuntu-24.04 / windows-latest / macos-latest) memasang toolchain 1.92.0
+     persis, memastikan `rustc --version` = 1.92.0, lalu menjalankan
+     `cargo test --workspace --locked` dan
+     `cargo check -p transcendence-web -p transcendence --target wasm32-unknown-unknown --locked`.
+     MSRV tidak boleh naik tanpa ADR baru; bila dependensi menuntut versi lebih
+     tinggi, job ini gagal.
+
+## Validasi per platform (toolchain 1.92.0)
+
+<!-- MSRV-CI-RESULTS -->
 
 ## Batasan pengujian
 
-* Diuji di Linux x86_64 saja. Windows/macOS memakai dependensi lain (WebView2,
-  WKWebView); `rust-version` tertinggi di seluruh `Cargo.lock` (semua platform)
-  adalah 1.92, tetapi kompilasi Windows/macOS dengan 1.92 **belum** dijalankan.
+* Uji toolchain lama (butir 2) dijalankan lokal di Linux x86_64. Windows dan
+  macOS divalidasi dengan 1.92.0 lewat job CI MSRV (tabel di atas); toolchain
+  < 1.92 tidak diuji di sana.
+* Arsitektur yang diuji hanya yang dipakai runner: Linux x86_64, Windows x86_64
+  (MSVC), macOS arm64. Target lain (Linux arm64, Windows arm64, macOS x86_64,
+  WebView di distro lain) tidak divalidasi.
+* Job MSRV tidak menjalankan E2E (desktop/Chromium) dan clippy; keduanya hanya
+  di toolchain stable.
 * Hasil berlaku untuk versi dependensi di `Cargo.lock`. Pengguna yang me-resolve
   ulang bisa mendapat versi dependensi lebih baru dengan `rust-version` lebih
   tinggi; resolver Cargo ≥ 1.84 memilih versi yang cocok dengan `rust-version`
@@ -64,7 +81,8 @@ teruji).
 ## Konsekuensi
 
 * Publish (masih butuh persetujuan terpisah) akan mengunggah enam crate.
-* Sampai `rust-version` dideklarasikan, Cargo tidak memperingatkan pengguna
-  dengan toolchain < 1.92; mereka mendapat error dari dependensi gtk-rs.
+* Pengguna dengan toolchain < 1.92 mendapat error `rust-version` yang jelas dari
+  Cargo untuk crate Transcendence, bukan error dari dependensi gtk-rs.
+* Menaikkan MSRV adalah perubahan yang butuh ADR baru dan catatan CHANGELOG.
 * Identifier internal `nusa` lain (dulu butir ketiga D11) **tidak** termasuk
   keputusan ini dan tetap terbuka.

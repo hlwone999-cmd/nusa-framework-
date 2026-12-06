@@ -71,8 +71,18 @@ Diwarisi dari `[workspace.package]`: `version`, `edition = "2021"`, `license`,
 
 ### MSRV
 
-`rust-version` **belum** dideklarasikan; nilainya menunggu persetujuan pemilik.
-Hasil uji toolchain lama terhadap `Cargo.lock` (2026-12-06, Linux x86_64):
+**MSRV = Rust 1.92** untuk keenam crate (disetujui pemilik 2026-12-06, ADR-022):
+`rust-version = "1.92"` di `[workspace.package]`, diwarisi lewat
+`rust-version.workspace = true` di keenam crate publik (contoh dan fixture tidak).
+Cargo menolak toolchain lebih lama dengan pesan jelas
+(`transcendence-core@0.1.0 requires rustc 1.92`).
+
+Job CI **"MSRV 1.92.0"** menjalankan `cargo test --workspace --locked` dan
+`cargo check -p transcendence-web -p transcendence --target wasm32-unknown-unknown`
+dengan toolchain 1.92.0 persis di Linux (ubuntu-24.04), Windows (windows-latest)
+dan macOS (macos-latest). Hasil per platform dicatat di ADR-022.
+
+Hasil uji lokal toolchain lama terhadap `Cargo.lock` (2026-12-06, Linux x86_64):
 
 | Toolchain | Hasil |
 |---|---|
@@ -80,9 +90,8 @@ Hasil uji toolchain lama terhadap `Cargo.lock` (2026-12-06, Linux x86_64):
 | 1.91.0 | workspace ditolak: gtk-rs (`atk`, `glib`, ...) `requires rustc 1.92`; CLI, core, macros sendiri lulus |
 | 1.80.0 | gagal (dependensi edition 2024; `Option::is_none_or` di core) |
 
-Batas terukur: workspace/facade/native **1.92**, CLI 1.91, core 1.82. Rekomendasi:
-`rust-version = "1.92"` untuk keenam crate plus job CI 1.92.0. Windows/macOS
-dengan 1.92 belum diuji. Rincian dan cara uji: ADR-022.
+Batas terukur: workspace/facade/native **1.92**, CLI 1.91, core 1.82. Satu MSRV
+dipilih untuk keenam crate karena rilisnya lockstep. Rincian dan cara uji: ADR-022.
 
 Cara mengulang uji:
 
@@ -140,4 +149,4 @@ Checklist sebelum publish sungguhan:
 - [ ] CI hijau di commit yang akan dipublikasikan, termasuk job Distribusi;
 - [ ] versi workspace dan `=versi` di `[workspace.dependencies]` dinaikkan bersama;
 - [x] crate yang dipublikasikan diputuskan: keenamnya (D11, ADR-022);
-- [ ] MSRV disetujui dan `rust-version` dideklarasikan (rekomendasi 1.92, ADR-022).
+- [x] MSRV disetujui (1.92) dan `rust-version` dideklarasikan; job CI "MSRV 1.92.0" (Linux/Windows/macOS) hijau (ADR-022).
