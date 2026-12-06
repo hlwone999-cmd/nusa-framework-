@@ -32,19 +32,19 @@ jobs:
       - name: Dependensi WebKitGTK
         run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libxdo-dev
       - run: cargo fmt --all --check
-      - name: nusa doctor (toolchain desktop + web harus lulus)
+      - name: transcendence doctor (toolchain desktop + web harus lulus)
         run: |
           rustup target add wasm32-unknown-unknown
           cargo install wasm-bindgen-cli --version 0.2.130 --locked
-          cargo run -q -p nusa-cli -- doctor
-      - name: Template (nusa new → nusa test)
+          cargo run -q -p transcendence-cli -- doctor
+      - name: Template (transcendence new → transcendence test)
         shell: bash
         run: |
-          cargo build -p nusa-cli
+          cargo build -p transcendence-cli
           cd "$RUNNER_TEMP"
-          "$GITHUB_WORKSPACE/target/debug/nusa" new demo-app --nusa-path "$GITHUB_WORKSPACE"
+          "$GITHUB_WORKSPACE/target/debug/transcendence" new demo-app --transcendence-path "$GITHUB_WORKSPACE"
           cd demo-app
-          "$GITHUB_WORKSPACE/target/debug/nusa" test
+          "$GITHUB_WORKSPACE/target/debug/transcendence" test
       - run: cargo clippy --workspace --all-targets
       - run: cargo test --workspace
       - name: E2E desktop (tutup jendela)
@@ -73,27 +73,50 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
-      - run: cargo build -p nusa-cli
+      - run: cargo build -p transcendence-cli
       - name: Build showcase (release)
         working-directory: examples/showcase
-        run: ../../target/debug/nusa build web --release
+        run: ../../target/debug/transcendence build web --release
       - name: Build fixture lifecycle
         working-directory: tests/e2e/lifecycle
-        run: ../../../target/debug/nusa build web
-      # `nusa test` template dijalankan di job Linux (butuh WebKitGTK).
-      - name: Template (nusa new → nusa build web)
+        run: ../../../target/debug/transcendence build web
+      # `transcendence test` template dijalankan di job Linux (butuh WebKitGTK).
+      - name: Template (transcendence new → transcendence build web)
         shell: bash
         run: |
           cd "$RUNNER_TEMP"
-          "$GITHUB_WORKSPACE/target/debug/nusa" new demo-app --nusa-path "$GITHUB_WORKSPACE"
+          "$GITHUB_WORKSPACE/target/debug/transcendence" new demo-app --transcendence-path "$GITHUB_WORKSPACE"
           cd demo-app
-          "$GITHUB_WORKSPACE/target/debug/nusa" build web
+          "$GITHUB_WORKSPACE/target/debug/transcendence" build web
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - run: npm install --prefix tests/e2e && npx --prefix tests/e2e playwright install --with-deps chromium
       - name: E2E web
         run: NUSA_TEMPLATE_DIR="$RUNNER_TEMP/demo-app" node tests/e2e/web.mjs
+
+  distribution:
+    name: Distribusi (package + template crates.io)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout (SHA-256)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Dependensi WebKitGTK
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libxdo-dev
+      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      # Tidak mempublikasikan apa pun: publish dry-run + proyek `transcendence new`
+      # (mode crates.io) dibangun terhadap crate hasil `cargo package`.
+      - run: scripts/check-distribution.sh "$RUNNER_TEMP/dist"
 
   desktop-check:
     name: Check ${{ matrix.os }}
@@ -135,4 +158,4 @@ jobs:
           git fetch -q --depth 1 origin "${{ github.sha }}"
           git checkout -q FETCH_HEAD
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo run --release -p nusa-core --example bench
+      - run: cargo run --release -p transcendence-core --example bench

@@ -1,8 +1,8 @@
 //! Showcase Nusa: view!, router, async/HTTP, storage, memo, dan API perangkat.
-//! Jalankan: `cargo run -p showcase` (desktop) atau `nusa dev web -p showcase`.
+//! Jalankan: `cargo run -p showcase` (desktop) atau `transcendence dev web -p showcase`.
 
-use nusa::prelude::*;
-use nusa::{device, http, js, storage, time};
+use transcendence::prelude::*;
+use transcendence::{device, http, js, storage, time};
 
 const CSS: &str = "
 * { box-sizing: border-box; }
@@ -27,7 +27,7 @@ fn main() {
         .app_id("dev.nusa.showcase")
         .size(600.0, 720.0)
         .css(CSS);
-    nusa::launch(config, || {
+    transcendence::launch(config, || {
         // State yang tersimpan permanen: dibaca saat aplikasi mulai.
         let klik = Signal::new(
             storage::get("klik")
@@ -65,7 +65,7 @@ fn main() {
                         {link("/perangkat", "Perangkat")}
                     </nav>
                     {halaman.view()}
-                    <p class="redup">"Platform: " {device::platform()} " · route: " {nusa::router::current()}</p>
+                    <p class="redup">"Platform: " {device::platform()} " · route: " {transcendence::router::current()}</p>
                 </div>
             }
         }
@@ -76,7 +76,7 @@ fn beranda(klik: &Signal<i32>) -> Node {
     let (k1, k2) = (klik.clone(), klik.clone());
     let simpan = |k: &Signal<i32>| {
         if let Err(e) = storage::set("klik", &k.get().to_string()) {
-            nusa::diag::error(format!("gagal menyimpan: {e}"));
+            transcendence::diag::error(format!("gagal menyimpan: {e}"));
         }
     };
     view! {

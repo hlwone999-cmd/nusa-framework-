@@ -1,8 +1,8 @@
 // Uji E2E web Nusa di Chromium.
 //
-// Prasyarat: `nusa build web` sudah dijalankan di examples/showcase dan
+// Prasyarat: `transcendence build web` sudah dijalankan di examples/showcase dan
 // tests/e2e/lifecycle; untuk uji template, NUSA_TEMPLATE_DIR menunjuk proyek
-// hasil `nusa new` yang sudah dibuild web (lihat ci.yml).
+// hasil `transcendence new` yang sudah dibuild web (lihat ci.yml).
 // Jalankan: node tests/e2e/web.mjs
 import { createServer } from "node:http";
 import { readFile, writeFile } from "node:fs/promises";
@@ -292,13 +292,13 @@ test("lifecycle: dispose menghentikan interval, melepas DOM, dan bisa mount ulan
   close();
 });
 
-// Fase 4: proyek hasil `nusa new` disajikan oleh `nusa serve` dan
-// `nusa dev web` sungguhan (bukan server Node di atas).
-const NUSA = join(ROOT, "target/debug/nusa");
+// Fase 4: proyek hasil `transcendence new` disajikan oleh `transcendence serve` dan
+// `transcendence dev web` sungguhan (bukan server Node di atas).
+const CLI = join(ROOT, "target/debug/transcendence");
 const TEMPLATE = process.env.NUSA_TEMPLATE_DIR;
 
-function nusa(args, cwd) {
-  const p = spawn(NUSA, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
+function cli(args, cwd) {
+  const p = spawn(CLI, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
   let log = "";
   p.stdout.on("data", (d) => (log += d));
   p.stderr.on("data", (d) => (log += d));
@@ -310,9 +310,9 @@ async function waitHttp(url, ms) {
 }
 
 if (TEMPLATE) {
-  test("template: nusa serve menyajikan hasil nusa new dengan MIME benar", async (b) => {
+  test("template: transcendence serve menyajikan hasil transcendence new dengan MIME benar", async (b) => {
     const port = 18431;
-    const srv = nusa(["serve", "--port", String(port)], TEMPLATE);
+    const srv = cli(["serve", "--port", String(port)], TEMPLATE);
     try {
       const base = `http://127.0.0.1:${port}/`;
       await waitHttp(base, 10000);
@@ -333,11 +333,11 @@ if (TEMPLATE) {
     } finally { await srv.stop(); }
   });
 
-  test("template: nusa dev web build ulang dan memuat ulang saat kode berubah", async (b) => {
+  test("template: transcendence dev web build ulang dan memuat ulang saat kode berubah", async (b) => {
     const port = 18432;
     const file = join(TEMPLATE, "src/main.rs");
     const orig = await readFile(file, "utf8");
-    const dev = nusa(["dev", "web", "--port", String(port)], TEMPLATE);
+    const dev = cli(["dev", "web", "--port", String(port)], TEMPLATE);
     try {
       const base = `http://127.0.0.1:${port}/`;
       await waitHttp(base, 180000);

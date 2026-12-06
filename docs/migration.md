@@ -1,10 +1,54 @@
 # Panduan migrasi
 
+* [Fase 4 → Fase 5A](#fase-4--fase-5a)
 * [Fase 3 → Fase 4](#fase-3--fase-4)
 * [Fase 2 → Fase 3](#fase-2--fase-3)
 * [Fase 1 → Fase 2](#fase-1--fase-2)
 * [Fase P0 → Fase 1](#fase-p0--fase-1)
 * [0.1 → fase P0](#01--fase-p0)
+
+## Fase 4 → Fase 5A
+
+Nama produk dan package berganti ke **Transcendence**. API tidak berubah; hanya
+nama crate.
+
+### Cargo.toml aplikasi
+
+```toml
+# sebelum
+nusa = { path = "/repo/crates/nusa" }
+# sesudah
+transcendence = { path = "/repo/crates/transcendence" }
+```
+
+Jangan pernah memakai `nusa = "0.1"` dari crates.io: itu crate milik proyek lain.
+
+### Kode Rust
+
+| Sebelum | Sesudah |
+|---|---|
+| `use nusa::prelude::*;` | `use transcendence::prelude::*;` |
+| `nusa::launch(...)` | `transcendence::launch(...)` |
+| `nusa::testing::TestApp` | `transcendence::testing::TestApp` |
+| `nusa_core::...` | `transcendence_core::...` (sebaiknya lewat `transcendence::...`) |
+| `cargo test -p nusa-core` | `cargo test -p transcendence-core` |
+| `cargo install --path crates/nusa-cli` | `cargo install --path crates/transcendence-cli` |
+
+### Perintah CLI
+
+| Sebelum | Sesudah |
+|---|---|
+| `nusa new app --nusa-path /repo` | `transcendence new app --transcendence-path /repo` |
+| `nusa run`, `nusa dev web`, `nusa build web`, `nusa test`, ... | `transcendence run`, `transcendence dev web`, `transcendence build web`, `transcendence test`, ... |
+| `target/debug/nusa` | `target/debug/transcendence` |
+
+Executable `nusa` tidak dipasang lagi (tanpa alias). Hapus sendiri
+`~/.cargo/bin/nusa` lama bila ada (`cargo uninstall nusa-cli`).
+
+### Yang tetap sama (legacy compatibility identifiers)
+
+`NUSA_PATH`, `NUSA_DATA_DIR`, `NUSA_DEBUG`, `window.nusa`, `nusa.js`, dan prefix
+error `[nusa:*]`. Data storage aplikasi tidak berpindah lokasi.
 
 ## Fase 3 → Fase 4
 
@@ -18,16 +62,16 @@ Argumen yang salah kini gagal dengan kode keluar **2**:
 | Sebelum (kode 0 atau diabaikan) | Sesudah |
 |---|---|
 | `nusa` | kode 2, bantuan ke stderr |
-| `nusa build` | kode 2: `target build wajib diisi` |
+| `transcendence build` | kode 2: `target build wajib diisi` |
 | `nusa foo` | kode 2: `perintah tidak dikenal` |
-| `nusa build web --relase` | kode 2: `flag tidak dikenal: --relase` |
-| `nusa run -p` | kode 2: `-p membutuhkan nilai` |
-| `nusa serve dist ekstra` | kode 2: `argumen berlebih` |
+| `transcendence build web --relase` | kode 2: `flag tidak dikenal: --relase` |
+| `transcendence run -p` | kode 2: `-p membutuhkan nilai` |
+| `transcendence serve dist ekstra` | kode 2: `argumen berlebih` |
 
-Perbaiki argumennya. `nusa --help` tetap kode 0. Untuk membedakan kegagalan build dari
+Perbaiki argumennya. `transcendence --help` tetap kode 0. Untuk membedakan kegagalan build dari
 salah pakai, periksa kode keluar: 1 untuk gagal, 2 untuk pemakaian salah.
 
-`nusa build web` kini menolak versi `wasm-bindgen` CLI yang berbeda dengan `Cargo.lock`
+`transcendence build web` kini menolak versi `wasm-bindgen` CLI yang berbeda dengan `Cargo.lock`
 sebelum mulai build. Sebelumnya build gagal di tengah dengan pesan skema. Pasang versi
 yang disebut di pesan:
 
@@ -203,7 +247,7 @@ hasilnya di sinyal milik induk yang hidup lebih lama.
 
 ### Protokol patch v2
 
-`wire::PROTOCOL_VERSION` dan `nusa.version` = 2. Aplikasi yang memakai `nusa build web`
+`wire::PROTOCOL_VERSION` dan `nusa.version` = 2. Aplikasi yang memakai `transcendence build web`
 dan renderer bawaan tidak perlu melakukan apa pun: interpreter di-embed di crate. Renderer
 sendiri yang memakai salinan `nusa.js` lama harus memperbaruinya atau menambah op:
 
@@ -312,5 +356,5 @@ app.dispose();   // batalkan task/interval, lepas DOM & listener
 
 ## CLI
 
-* `nusa new` menolak nama yang bukan nama crate valid (mis. `../x`, `std`, `1app`).
+* `transcendence new` menolak nama yang bukan nama crate valid (mis. `../x`, `std`, `1app`).
 * `--port` harus 1–65535.

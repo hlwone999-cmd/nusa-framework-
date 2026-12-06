@@ -19,5 +19,9 @@
 | [015](015-router-history.md) | Router, bentuk route, dan riwayat lintas platform | Accepted (Fase 3) |
 | [016](016-ssr-input-contract.md) | Kontrak input SSR dan halaman statis per route | Accepted (Fase 3) |
 | [017](017-dx-tooling.md) | Tooling pengembang: CLI, diagnostik, utilitas tes; tanpa `nusa.toml` | Accepted (Fase 4) |
+| [018](018-distribution-crate-naming.md) | Distribusi crates.io dan nama package Transcendence | Accepted (Fase 5A; belum dipublikasikan) |
+| [019](019-phase5-owner-decisions.md) | Keputusan pemilik Fase 5: platform rilis awal, arah HTML allowlist, panic fail-fast | Accepted sebagai arah (implementasi 5B/5C) |
+| [020](020-license.md) | Lisensi `MIT OR Apache-2.0`, copyright holder Femas Syahrul Khusnaini | Accepted (Fase 5A) |
+| [021](021-cli-executable-name.md) | Nama executable CLI `transcendence` (D9) | Accepted (Fase 5A) |
 
 **Proposed** = perlu persetujuan pemilik proyek sebelum diimplementasikan.

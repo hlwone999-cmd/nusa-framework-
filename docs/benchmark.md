@@ -1,9 +1,9 @@
 # Protokol benchmark
 
-Sesuai handoff bagian 7.3. Benchmark ada di `crates/nusa-core/examples/bench.rs`.
+Sesuai handoff bagian 7.3. Benchmark ada di `crates/transcendence-core/examples/bench.rs`.
 
 ```bash
-cargo run --release -p nusa-core --example bench
+cargo run --release -p transcendence-core --example bench
 ```
 
 * Profil **release** (`opt-level = "z"`, LTO, sesuai `Cargo.toml` workspace).
@@ -25,7 +25,7 @@ Skenario Fase 1:
 Jumlah patch per skenario daftar (deterministik, bebas noise):
 
 ```bash
-cargo run --release -p nusa-core --example patchcount
+cargo run --release -p transcendence-core --example patchcount
 ```
 
 ## Fase 4 (2026-12-06)
@@ -42,7 +42,7 @@ Ukuran showcase (web, release), dengan mesin dan toolchain yang sama:
 | `nusa.js` | 8.661 B | 8.661 B |
 
 `testing` tidak dipakai aplikasi, sehingga dibuang dari build release. Dependensi baru
-(`toml`, `serde_json`, `notify`) hanya ada di `nusa-cli`, dan biner CLI tidak ikut ke
+(`toml`, `serde_json`, `notify`) hanya ada di `transcendence-cli`, dan biner CLI tidak ikut ke
 aplikasi.
 
 ## Fase 3 (2026-12-06)
@@ -70,7 +70,7 @@ Fase 2 tidak mengubah render atau diff, jadi skenario `bench` tidak diukur ulang
 berubah adalah executor (anggaran poll, pencatatan per poll):
 
 ```bash
-cargo run --release -p nusa-core --example executor
+cargo run --release -p transcendence-core --example executor
 ```
 
 A/B di mesin yang sama, tiga pasang run berselang-seling (median / min, ms):

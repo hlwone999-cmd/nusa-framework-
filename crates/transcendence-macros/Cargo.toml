@@ -1,0 +1,20 @@
+[package]
+name = "transcendence-macros"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Macro view! bergaya JSX untuk Transcendence Framework (crate implementasi; pakai crate `transcendence`)"
+readme = "README.md"
+keywords = ["ui","jsx","macro","view"]
+categories = ["gui","web-programming"]
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+
+[dev-dependencies]
+proc-macro2 = { version = "1", features = ["span-locations"] }

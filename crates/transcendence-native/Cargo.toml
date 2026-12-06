@@ -1,0 +1,21 @@
+[package]
+name = "transcendence-native"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Renderer native berbasis webview untuk Transcendence Framework (crate implementasi; pakai crate `transcendence`)"
+readme = "README.md"
+keywords = ["ui","desktop","webview","gui"]
+categories = ["gui"]
+
+[features]
+default = ["http"]
+## Klien HTTP native (ureq + rustls).
+http = ["dep:ureq"]
+
+[dependencies]
+transcendence-core.workspace = true
+tao = "0.38"
+wry = "0.58"
+ureq = { version = "3.5", optional = true }
