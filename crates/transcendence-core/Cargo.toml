@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+rust-version.workspace = true
 description = "Inti Transcendence Framework: sinyal reaktif, virtual node, diffing, router, dan SSR (crate implementasi; pakai crate `transcendence`)"
 readme = "README.md"
 keywords = ["ui","reactive","virtual-dom","ssr"]
