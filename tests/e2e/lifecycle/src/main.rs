@@ -69,7 +69,81 @@ fn e2e_log(msg: &str) {
 #[cfg(target_arch = "wasm32")]
 fn e2e_log(_msg: &str) {}
 
+/// Panel uji HTTP (Fase 2): hasil ditulis ke #h-result sebagai `ok:<status>`
+/// atau nama `ErrorKind`.
+fn http_panel(result: Signal<String>, hanging: Signal<bool>) -> Node {
+    use std::time::Duration;
+    let run = |id: &str, req: nusa::http::Request| {
+        let r = result.clone();
+        button()
+            .id(id)
+            .on_click(move || {
+                let (r, req) = (r.clone(), req.clone());
+                r.set("…".into());
+                spawn(async move {
+                    r.set(match nusa::http::send(req).await {
+                        Ok(resp) => format!("ok:{}", resp.status),
+                        Err(e) => format!("{:?}", e.kind),
+                    });
+                });
+            })
+            .child(id.to_string())
+    };
+    use nusa::http::Request;
+    let (h1, h2) = (hanging.clone(), hanging.clone());
+    div()
+        .child(span().id("h-result").child(result.get()))
+        .child({
+            let r = result.clone();
+            button()
+                .id("h-reset")
+                .on_click(move || r.set(String::new()))
+                .child("reset")
+        })
+        .child(run("h-ok", Request::new("GET", "data.json")))
+        .child(run(
+            "h-timeout",
+            Request::new("GET", "slow").timeout(Duration::from_millis(150)),
+        ))
+        .child(run(
+            "h-big",
+            Request::new("GET", "big").max_response_bytes(1024),
+        ))
+        .child(run(
+            "h-chunk",
+            Request::new("GET", "big-chunked").max_response_bytes(1024),
+        ))
+        .child(run("h-bad", Request::new("GET", "file:///etc/passwd")))
+        .child(
+            button()
+                .id("h-hang-show")
+                .on_click(move || h1.set(true))
+                .child("hang"),
+        )
+        .child(
+            button()
+                .id("h-hang-hide")
+                .on_click(move || h2.set(false))
+                .child("stop"),
+        )
+        .child(if hanging.get() {
+            // Komponen yang menjalankan request tanpa akhir; unmount → abort.
+            component((), |_| {
+                spawn(async {
+                    let _ = nusa::http::get("hang").await;
+                });
+                || span().id("h-hanging").child("menunggu").into()
+            })
+            .into()
+        } else {
+            text("")
+        })
+        .into()
+}
+
 fn app() -> impl FnMut() -> Node {
+    let http_result = Signal::new(String::new());
+    let hanging = Signal::new(false);
     let ticks = Signal::new(0u32);
     let clicks = Signal::new(0u32);
     let t = ticks.clone();
@@ -123,6 +197,7 @@ fn app() -> impl FnMut() -> Node {
                 </div>
             })
             .child(list)
+            .child(http_panel(http_result.clone(), hanging.clone()))
             .into()
     }
 }

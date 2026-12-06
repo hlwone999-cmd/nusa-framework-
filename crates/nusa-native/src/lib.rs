@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use nusa_core::http::{Request, Response};
+use nusa_core::http::{Error as HttpError, ErrorKind as HttpErrorKind, Request, Response};
 use nusa_core::storage::{StorageError, StorageErrorKind};
 use nusa_core::task::CancelToken;
 use nusa_core::{diag, storage, task, timer, wire, Config, Node, Runtime};
@@ -246,9 +246,22 @@ pub async fn sleep(ms: u32) {
     guard.disarm();
 }
 
-/// Kirim permintaan HTTP di thread latar. Pembatalan task diteruskan ke
-/// pekerja secara best-effort (lihat komentar modul di atas).
-pub async fn fetch(req: Request) -> Result<Response, String> {
+/// Kirim permintaan HTTP di thread latar.
+///
+/// * Permintaan divalidasi dulu ([`Request::validate`]).
+/// * Batas waktu ([`Request::timeout`], bawaan 30 dtk) mencakup koneksi sampai
+///   body selesai dibaca; batas ukuran body ([`Request::max_response_bytes`],
+///   bawaan 10 MiB) diperiksa dari `content-length` dan saat membaca.
+/// * Pembatalan task diteruskan ke pekerja secara best-effort (lihat komentar
+///   modul di atas); hasil yang tidak lagi dibutuhkan dibuang.
+pub async fn fetch(req: Request) -> Result<Response, HttpError> {
+    req.validate()?;
+    if req.scheme().is_none() {
+        return Err(HttpError::new(
+            HttpErrorKind::InvalidRequest,
+            format!("URL relatif hanya didukung di web: {:?}", req.url),
+        ));
+    }
     let token = CancelToken::new();
     let guard = token.drop_guard();
     let (tx, rx) = task::oneshot();
@@ -256,25 +269,53 @@ pub async fn fetch(req: Request) -> Result<Response, String> {
         let result = fetch_blocking(req, &token);
         deliver(&token, tx, result);
     });
-    let result = rx.await.unwrap_or_else(|_| Err(CANCELED.into()));
+    let result = rx.await.unwrap_or_else(|_| Err(canceled()));
     guard.disarm();
     result
 }
 
-const CANCELED: &str = "permintaan HTTP dibatalkan";
-/// Batas body, sama dengan bawaan `read_to_string` ureq.
-#[cfg(feature = "http")]
-const MAX_BODY: usize = 10 * 1024 * 1024;
+fn canceled() -> HttpError {
+    HttpError::new(HttpErrorKind::Canceled, "permintaan HTTP dibatalkan")
+}
 
 #[cfg(feature = "http")]
-fn fetch_blocking(req: Request, token: &CancelToken) -> Result<Response, String> {
+fn map_ureq(e: ureq::Error, timeout: Duration) -> HttpError {
+    match e {
+        ureq::Error::Timeout(_) => nusa_core::http::timed_out(timeout),
+        ureq::Error::Io(io) => map_io(io, timeout),
+        ureq::Error::BadUri(m) => HttpError::new(HttpErrorKind::InvalidRequest, m),
+        ureq::Error::Http(h) => HttpError::new(HttpErrorKind::InvalidRequest, h.to_string()),
+        other => HttpError::new(HttpErrorKind::Network, other.to_string()),
+    }
+}
+
+#[cfg(feature = "http")]
+fn map_io(e: std::io::Error, timeout: Duration) -> HttpError {
+    if e.kind() == std::io::ErrorKind::TimedOut {
+        return nusa_core::http::timed_out(timeout);
+    }
+    let text = e.to_string();
+    // ureq membungkus error-nya sendiri di dalam io::Error saat membaca body.
+    match e.into_inner() {
+        Some(inner) => match inner.downcast::<ureq::Error>() {
+            Ok(u) => map_ureq(*u, timeout),
+            Err(other) => HttpError::new(HttpErrorKind::Network, other.to_string()),
+        },
+        None => HttpError::new(HttpErrorKind::Network, text),
+    }
+}
+
+#[cfg(feature = "http")]
+fn fetch_blocking(req: Request, token: &CancelToken) -> Result<Response, HttpError> {
     use std::io::Read;
     if token.is_canceled() {
-        return Err(CANCELED.into());
+        return Err(canceled());
     }
+    let timeout = req.effective_timeout();
+    let limit = req.effective_max_response_bytes();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)))
+        .timeout_global(Some(timeout))
         .build()
         .into();
     let mut builder = ureq::http::Request::builder()
@@ -285,35 +326,55 @@ fn fetch_blocking(req: Request, token: &CancelToken) -> Result<Response, String>
     }
     let request = builder
         .body(req.body.unwrap_or_default())
-        .map_err(|e| e.to_string())?;
-    // Tidak bisa diinterupsi: koneksi, kirim, tunggu header.
-    let mut resp = agent.run(request).map_err(|e| e.to_string())?;
+        .map_err(|e| HttpError::new(HttpErrorKind::InvalidRequest, e.to_string()))?;
+    // Tidak bisa diinterupsi: koneksi, kirim, tunggu header (dibatasi timeout).
+    let mut resp = agent.run(request).map_err(|e| map_ureq(e, timeout))?;
+    if token.is_canceled() {
+        return Err(canceled());
+    }
     let status = resp.status().as_u16();
+    let declared = resp
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    if declared.is_some_and(|n| n > limit as u64) {
+        return Err(nusa_core::http::too_large(limit));
+    }
     let mut reader = resp
         .body_mut()
         .with_config()
-        .limit(MAX_BODY as u64)
+        .limit((limit as u64).saturating_add(1))
         .reader();
     let mut body = Vec::new();
     let mut buf = [0u8; 8192];
     loop {
         if token.is_canceled() {
-            return Err(CANCELED.into()); // koneksi ditutup saat `resp` di-drop
+            return Err(canceled()); // koneksi ditutup saat `resp` di-drop
         }
         match reader.read(&mut buf) {
             Ok(0) => break,
-            Ok(n) => body.extend_from_slice(&buf[..n]),
+            Ok(n) => {
+                body.extend_from_slice(&buf[..n]);
+                if body.len() > limit {
+                    return Err(nusa_core::http::too_large(limit));
+                }
+            }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(map_io(e, timeout)),
         }
     }
-    let body = String::from_utf8(body).map_err(|e| e.to_string())?;
+    let body = String::from_utf8(body)
+        .map_err(|e| HttpError::new(HttpErrorKind::Decode, e.to_string()))?;
     Ok(Response { status, body })
 }
 
 #[cfg(not(feature = "http"))]
-fn fetch_blocking(_req: Request, _token: &CancelToken) -> Result<Response, String> {
-    Err("fitur `http` nusa-native tidak aktif".into())
+fn fetch_blocking(_req: Request, _token: &CancelToken) -> Result<Response, HttpError> {
+    Err(HttpError::new(
+        HttpErrorKind::Unsupported,
+        "fitur `http` nusa-native tidak aktif",
+    ))
 }
 
 /// Skema yang boleh dibuka [`open_url`] (ADR-008).
@@ -816,5 +877,131 @@ mod tests {
         task::run_ready();
         assert!(!delivered.get());
         assert_eq!(discarded(), base.1 + 1);
+    }
+
+    // -----------------------------------------------------------------------
+    // Fase 2: keandalan HTTP (timeout, batas ukuran, validasi, decode)
+    // -----------------------------------------------------------------------
+
+    /// Server satu koneksi: baca request, tunggu `delay`, lalu kirim `reply`.
+    #[cfg(feature = "http")]
+    fn one_shot_server(delay: Duration, reply: &'static [u8]) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf);
+            std::thread::sleep(delay);
+            let _ = sock.write_all(reply);
+        });
+        url
+    }
+
+    /// Jalankan `fetch` sampai selesai di executor thread ini.
+    fn run_fetch(req: Request) -> (Result<Response, HttpError>, Duration) {
+        let out: Rc<RefCell<Option<Result<Response, HttpError>>>> = Rc::default();
+        let o = out.clone();
+        let start = Instant::now();
+        nusa_core::spawn(async move {
+            *o.borrow_mut() = Some(fetch(req).await);
+        });
+        wait_until(Duration::from_secs(10), || out.borrow().is_some());
+        let r = out.borrow_mut().take().unwrap();
+        (r, start.elapsed())
+    }
+
+    #[cfg(feature = "http")]
+    #[test]
+    fn http_success_returns_status_and_body() {
+        let _g = WORKER_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let url = one_shot_server(
+            Duration::ZERO,
+            b"HTTP/1.1 404 Not Found\r\ncontent-length: 5\r\n\r\nhalo!",
+        );
+        let (r, _) = run_fetch(Request::new("GET", &url));
+        let r = r.unwrap();
+        assert_eq!((r.status, r.body.as_str(), r.ok()), (404, "halo!", false));
+    }
+
+    #[cfg(feature = "http")]
+    #[test]
+    fn http_timeout_is_enforced_per_request() {
+        let _g = WORKER_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        // Server tidak pernah menjawab dalam batas waktu.
+        let url = one_shot_server(Duration::from_secs(5), b"");
+        let req = Request::new("GET", &url).timeout(Duration::from_millis(200));
+        let (r, took) = run_fetch(req);
+        let e = r.unwrap_err();
+        assert_eq!(e.kind, HttpErrorKind::Timeout, "{e}");
+        assert!(
+            took < Duration::from_secs(2),
+            "timeout 200 ms, selesai {took:?}"
+        );
+    }
+
+    #[cfg(feature = "http")]
+    #[test]
+    fn http_body_limit_rejects_declared_and_streamed_bodies() {
+        let _g = WORKER_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        // content-length melebihi batas: ditolak sebelum body dibaca.
+        let url = one_shot_server(
+            Duration::ZERO,
+            b"HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\n",
+        );
+        let req = Request::new("GET", &url).max_response_bytes(10);
+        assert_eq!(run_fetch(req).0.unwrap_err().kind, HttpErrorKind::TooLarge);
+        // Tanpa content-length (dibaca sampai koneksi ditutup): dihentikan saat
+        // batas terlampaui.
+        let url = one_shot_server(
+            Duration::ZERO,
+            b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n0123456789abcdefghij",
+        );
+        let req = Request::new("GET", &url).max_response_bytes(10);
+        assert_eq!(run_fetch(req).0.unwrap_err().kind, HttpErrorKind::TooLarge);
+        // Tepat di batas: lolos.
+        let url = one_shot_server(
+            Duration::ZERO,
+            b"HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n0123456789",
+        );
+        let req = Request::new("GET", &url).max_response_bytes(10);
+        assert_eq!(run_fetch(req).0.unwrap().body, "0123456789");
+    }
+
+    #[cfg(feature = "http")]
+    #[test]
+    fn http_non_utf8_body_is_a_decode_error() {
+        let _g = WORKER_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let url = one_shot_server(
+            Duration::ZERO,
+            b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n\xff\xfe",
+        );
+        let e = run_fetch(Request::new("GET", &url)).0.unwrap_err();
+        assert_eq!(e.kind, HttpErrorKind::Decode);
+    }
+
+    #[test]
+    fn invalid_http_request_is_rejected_without_a_worker() {
+        let _g = WORKER_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let base = active();
+        let req = Request::new("GET", "file:///etc/passwd");
+        let (r, _) = run_fetch(req);
+        assert_eq!(r.unwrap_err().kind, HttpErrorKind::InvalidRequest);
+        let (r, _) = run_fetch(Request::new("GET", "/api/relatif"));
+        assert_eq!(r.unwrap_err().kind, HttpErrorKind::InvalidRequest);
+        let req = Request::new("GET", "http://127.0.0.1/").header("X", "a\r\nb: c");
+        assert_eq!(
+            run_fetch(req).0.unwrap_err().kind,
+            HttpErrorKind::InvalidRequest
+        );
+        assert_eq!(active(), base, "tidak ada thread pekerja yang dibuat");
+    }
+
+    #[cfg(not(feature = "http"))]
+    #[test]
+    fn http_without_feature_reports_unsupported() {
+        let _g = WORKER_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let (r, _) = run_fetch(Request::new("GET", "http://127.0.0.1/"));
+        assert_eq!(r.unwrap_err().kind, HttpErrorKind::Unsupported);
     }
 }

@@ -114,3 +114,84 @@ fn clock_can_be_replaced_by_the_renderer() {
     crate::clock::set_clock(fixed);
     assert_eq!(crate::clock::now_ms(), Some(1234.5));
 }
+
+// ---------------------------------------------------------------------------
+// HTTP: validasi permintaan dan tipe error
+// ---------------------------------------------------------------------------
+
+#[test]
+fn http_requests_are_validated_before_sending() {
+    use crate::http::{ErrorKind, Request};
+    use std::time::Duration;
+    let ok = Request::new("GET", "https://contoh.id/a?b=c").header("X-Token", "abc");
+    assert_eq!(ok.validate(), Ok(()));
+    assert!(Request::new("PATCH", "HTTP://contoh.id").validate().is_ok());
+    // URL relatif tetap boleh (di web di-resolve terhadap halaman).
+    for url in ["/api/data", "data.json", "//cdn.contoh.id/x", "?q=1"] {
+        assert!(Request::new("GET", url).validate().is_ok(), "{url}");
+    }
+    assert_eq!(Request::new("GET", "/api").scheme(), None);
+    assert_eq!(Request::new("GET", "https://a.b").scheme(), Some("https"));
+
+    let invalid = |r: Request| r.validate().unwrap_err().kind;
+    for url in [
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "ftp://contoh.id",
+        "data:text/plain,hai",
+        "blob:https://a.b/1",
+        "",
+        "https://contoh.id/a b",
+        "https://contoh.id/\n",
+    ] {
+        assert_eq!(
+            invalid(Request::new("GET", url)),
+            ErrorKind::InvalidRequest,
+            "{url}"
+        );
+    }
+    for m in ["", "GE T", "GET\r\n", "GÉT"] {
+        assert_eq!(
+            invalid(Request::new(m, "https://a.b")),
+            ErrorKind::InvalidRequest,
+            "{m:?}"
+        );
+    }
+    // Header injection.
+    let r = Request::new("GET", "https://a.b").header("X-A", "1\r\nSet-Cookie: x=1");
+    assert_eq!(invalid(r), ErrorKind::InvalidRequest);
+    let r = Request::new("GET", "https://a.b").header("X A", "1");
+    assert_eq!(invalid(r), ErrorKind::InvalidRequest);
+    let r = Request::new("GET", "https://a.b").timeout(Duration::ZERO);
+    assert_eq!(invalid(r), ErrorKind::InvalidRequest);
+}
+
+#[test]
+fn http_limits_have_documented_defaults_and_can_be_overridden() {
+    use crate::http::*;
+    use std::time::Duration;
+    let r = Request::new("GET", "https://a.b");
+    assert_eq!(r.effective_timeout(), DEFAULT_TIMEOUT);
+    assert_eq!(r.effective_max_response_bytes(), DEFAULT_MAX_RESPONSE_BYTES);
+    let r = r.timeout(Duration::from_millis(250)).max_response_bytes(64);
+    assert_eq!(r.effective_timeout(), Duration::from_millis(250));
+    assert_eq!(r.effective_max_response_bytes(), 64);
+}
+
+#[test]
+fn http_errors_are_structured_and_convert_to_string() {
+    use crate::http::{timed_out, too_large, Error, ErrorKind};
+    let e = timed_out(std::time::Duration::from_millis(1500));
+    assert!(e.is_timeout() && !e.is_canceled());
+    assert_eq!(
+        e.to_string(),
+        "HTTP batas waktu habis: tidak selesai dalam 1500 ms"
+    );
+    assert_eq!(too_large(10).kind, ErrorKind::TooLarge);
+    // Kode 0.x yang memakai Result<_, String> tetap bisa memakai `?`.
+    fn lama() -> Result<(), String> {
+        Err(Error::new(ErrorKind::Canceled, "x"))?;
+        Ok(())
+    }
+    assert_eq!(lama().unwrap_err(), "HTTP dibatalkan: x");
+}

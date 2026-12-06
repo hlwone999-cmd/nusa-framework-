@@ -75,19 +75,22 @@ pub mod time {
 /// });
 /// ```
 pub mod http {
-    pub use nusa_core::http::{Request, Response};
+    pub use nusa_core::http::{
+        Error, ErrorKind, Request, Response, DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_TIMEOUT,
+    };
 
-    /// Kirim permintaan apa pun.
-    pub async fn send(req: Request) -> Result<Response, String> {
+    /// Kirim permintaan apa pun. Lihat [`Request::timeout`] dan
+    /// [`Request::max_response_bytes`] untuk batas per permintaan.
+    pub async fn send(req: Request) -> Result<Response, Error> {
         crate::backend::fetch(req).await
     }
 
-    pub async fn get(url: &str) -> Result<Response, String> {
+    pub async fn get(url: &str) -> Result<Response, Error> {
         send(Request::new("GET", url)).await
     }
 
     /// POST dengan isi JSON (string JSON yang sudah jadi).
-    pub async fn post_json(url: &str, json: &str) -> Result<Response, String> {
+    pub async fn post_json(url: &str, json: &str) -> Result<Response, Error> {
         send(
             Request::new("POST", url)
                 .header("Content-Type", "application/json")
