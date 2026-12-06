@@ -4,6 +4,48 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/).
 Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 [docs/migration.md](docs/migration.md).
 
+## [Unreleased] — Fase 3: renderer & routing
+
+### Ditambahkan
+* Router (ADR-015): `router::{normalize, url, percent_encode, percent_decode, Query,
+  Location, path, query, location, replace, back, forward}`; `Router::{redirect, nest,
+  guard, layout}`. Riwayat *back*/*forward* di web (history browser) dan native (stack di
+  `nusa.js`); redirect dan guard memakai *replace*; pengalihan dibatasi 16 langkah.
+* SSR (ADR-016): `ssr::{TrustedCss, TrustedHtml, Page, render_route, try_render_route}`;
+  `Page` untuk `lang`, `<meta>` (name/property), CSS, dan HTML `<head>` tepercaya.
+* Kontrak renderer (ADR-005): `renderer::{Renderer, RenderError, Driver, Incoming}`;
+  `Runtime::update_before_ready`. Renderer uji `testing::{TestRenderer, TestApp,
+  TestError}` (diekspor ulang sebagai `nusa::testing`).
+* Capability (ADR-008): `device::{DeviceError, DeviceErrorKind, Capability,
+  Capabilities, Permission, capabilities, permission}` di `nusa_core::device`
+  (diekspor ulang lewat `nusa::device`).
+* 30 tes baru (131 → 161): `tests_phase3.rs` 27 (router 10, SSR 3, kontrak renderer 10,
+  capability 4) dan 3 doc-test. E2E web: riwayat router, capability dengan izin
+  diberi/tidak diberi/API dihapus. E2E desktop: riwayat router.
+
+### Diubah
+* **[breaking]** `Patch::Navigate { path }` → `Patch::Navigate { path, replace }`; patch baru
+  `Patch::Go { delta }`. Protokol wire versi 3 (`["nav", 0|1, path]`, `["go", 0, delta]`);
+  interpreter kustom harus diperbarui.
+* **[breaking]** Route dinormalisasi: `/` di akhir dan `/` ganda dibuang, karakter tak-aman
+  (spasi, non-ASCII, ...) di-*encode* `%XX`. `router::current()` mengembalikan bentuk itu.
+* **[breaking]** `Params::get` mengembalikan nilai yang sudah di-*decode* (`Budi%20S` →
+  `Budi S`).
+* **[breaking]** Atribut `style` dengan `expression(`, `javascript:`, `vbscript:`,
+  `-moz-binding`, `behavior:`, `</`, atau `<!--` dibuang (DOM dan SSR;
+  `Violation::UnsafeStyle`).
+* **[breaking]** `device::{clipboard_write, clipboard_read, notify, geolocation, vibrate}`
+  mengembalikan `Result<_, DeviceError>` (sebelumnya `String`). `From<DeviceError> for
+  String` tersedia. `vibrate` gagal dengan `Unsupported` bila API tidak ada.
+* `nusa-web` dan `nusa-native` memakai `Driver` bersama; `render_page` memakai `Page`.
+
+### Diperbaiki
+* Native: hook `on_mount` tidak lagi bisa berjalan sebelum halaman mengirim `ready`.
+* SSR: komponen mewarisi konteks owner pemanggil (sebelumnya `router::current()` di
+  dalam komponen SSR membaca route bawaan thread).
+* `link` menandai `aktif` berdasarkan path tanpa query dan tanpa `/` di akhir.
+* Route web dan native kini string yang sama (browser meng-*encode* `location.hash`).
+
 ## [Unreleased] — Fase 2: async & platform bridge
 
 ### Ditambahkan

@@ -6,15 +6,17 @@
 | [002](002-component-lifecycle.md) | Lifecycle & ownership komponen | Superseded oleh 011 |
 | [003](003-nodeid-patch-order.md) | NodeId dan urutan patch | Accepted |
 | [004](004-task-cancel-panic.md) | Pembatalan task dan kebijakan panic | Accepted |
-| [005](005-renderer-contract.md) | Kontrak renderer | Proposed |
+| [005](005-renderer-contract.md) | Kontrak renderer | Accepted (Fase 3) |
 | [006](006-ssr-scope.md) | Cakupan SSR 1.0 | Accepted |
 | [007](007-platform-matrix.md) | Matriks dukungan platform native | Accepted |
-| [008](008-capabilities.md) | Capability API dan izin | Proposed (bagian P0 Accepted) |
+| [008](008-capabilities.md) | Capability API dan izin | Accepted (P0 + Fase 3) |
 | [009](009-storage.md) | Konsistensi storage | Accepted |
 | [010](010-api-stability.md) | Stabilitas API publik | Accepted |
 | [011](011-fine-grained-reactivity.md) | Reaktivitas granular hibrida, owner, lifecycle | Accepted (Fase 1) |
 | [012](012-insert-before-protocol-v2.md) | `Patch::InsertBefore` dan protokol v2 | Accepted (Fase 1) |
 | [013](013-async-platform-reliability.md) | Keandalan executor, timer, HTTP, storage | Accepted (Fase 2) |
 | [014](014-ipc-validation.md) | Validasi IPC dan kunci asal webview | Accepted (Fase 2) |
+| [015](015-router-history.md) | Router, bentuk route, dan riwayat lintas platform | Accepted (Fase 3) |
+| [016](016-ssr-input-contract.md) | Kontrak input SSR dan halaman statis per route | Accepted (Fase 3) |
 
 **Proposed** = perlu persetujuan pemilik proyek sebelum diimplementasikan.

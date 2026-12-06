@@ -28,6 +28,25 @@ Jumlah patch per skenario daftar (deterministik, bebas noise):
 cargo run --release -p nusa-core --example patchcount
 ```
 
+## Fase 3 (2026-12-06)
+
+Fase 3 tidak mengubah render, diff, atau executor, jadi `bench` dan `executor` tidak
+diukur ulang. Router kini men-*decode* parameter saat pencocokan (alokasi kecil per
+segmen, hanya saat route berubah).
+
+Ukuran showcase (web, release), `main` ba0483e vs Fase 3, mesin dan toolchain sama:
+
+| | `main` ba0483e | Fase 3 |
+|---|---|---|
+| `app_bg.wasm` | 318.198 B | 343.606 B (+25.408 B, +8,0%) |
+| `app_bg.wasm` gzip -9 | 101.762 B | 109.829 B (+8.067 B) |
+| `nusa.js` | 7.396 B | 8.661 B (+1.265 B) |
+
+Tambahan berasal dari router (query, encoding, redirect/guard/nest), kode JS capability
+yang disematkan sebagai string, dan `Driver`. Showcase memakai router dan
+`device::clipboard_write`; modul yang tidak dipakai sebagian dibuang oleh LTO
+(known issue C22).
+
 ## Fase 2 (2026-12-06)
 
 Fase 2 tidak mengubah render atau diff, jadi skenario `bench` tidak diukur ulang. Yang

@@ -37,7 +37,7 @@ fn main() {
 * **`view!`**: sintaks mirip JSX, dicek saat kompilasi dengan pesan error yang menunjuk lokasi.
 * **Reaktivitas granular**: `Signal`, `computed`, `effect`, `batch`. Hanya komponen yang membaca sinyal yang berubah yang dirender ulang (1 dari 10.000 baris: ±0,001 ms).
 * **`memo`**: lewati render dan diff bagian yang tidak berubah di render akar.
-* **Router** dengan parameter (`/user/:id`), wildcard, 404, tombol *back*, dan URL langsung.
+* **Router** dengan parameter (`/user/:id`), wildcard, query, redirect, guard, nested route + layout, 404, *back*/*forward* di web dan desktop, dan URL langsung.
 * **Async**: `spawn`, `time::sleep`, dan klien `http` lintas platform.
 * **Penyimpanan permanen**: `localStorage` di web, file di desktop/mobile.
 * **API perangkat**: clipboard, notifikasi, geolokasi, getar, buka URL, plus `js::eval` untuk Web API apa pun (kamera, sensor, audio).
@@ -238,7 +238,39 @@ view! {
 // Dari kode: navigate("/user/7");   Path aktif: nusa::router::current()
 ```
 
-Di web, route disimpan di URL (`#/user/7`), sehingga tombol *back* dan tautan langsung berfungsi. Di desktop/mobile, route dikelola di memori.
+Pengalihan, akses terbatas, dan sub-halaman:
+
+```rust
+Router::new()
+    .redirect("/profil", "/user/1")                       // replace: tidak masuk riwayat
+    .guard("/admin/*", |_| if login() { Ok(()) } else { Err("/login".into()) })
+    .nest("/admin", Router::new()
+        .route("/", |_| dasbor())
+        .route("/user/:uid", |p| admin_user(p.get("uid")))
+        .layout(|isi| view! { <main>{isi}</main> }))
+    .view();
+
+navigate(&router::url("/cari", &[("q", "kopi susu")]));  // "/cari?q=kopi%20susu"
+router::query().get("q");                                // Some("kopi susu"), sudah di-decode
+router::back(); router::forward(); router::replace("/x");
+```
+
+Di web, route disimpan di URL (`#/user/7`), sehingga tombol *back* browser dan tautan langsung berfungsi. Di desktop, riwayat *back*/*forward* disimpan di memori webview. Route selalu dalam bentuk kanonis (`/a/` → `/a`, spasi → `%20`); `Params::get` dan `query()` mengembalikan nilai yang sudah di-*decode* (ADR-015).
+
+### Menguji aplikasi tanpa browser
+
+```rust
+use nusa::testing::TestApp;
+
+let app = TestApp::new(app);            // fungsi setup yang sama dengan nusa::launch
+app.click("#tambah")?;                 // event menggelembung seperti di DOM
+app.input("#nama", "Ani")?;
+assert_eq!(app.text("#salam").as_deref(), Some("Halo, Ani"));
+app.navigate("/user/7"); app.back();
+app.on_eval(|kode| Ok("42".into()));   // jawaban untuk nusa::js::eval
+```
+
+`TestApp` memakai renderer DOM di memori yang memenuhi kontrak renderer yang sama dengan web dan desktop (ADR-005). CSS, layout, dan perilaku bawaan browser tetap butuh uji E2E.
 
 ### Async dan HTTP
 
@@ -292,6 +324,17 @@ device::clipboard_read().await?;
 device::notify("Judul", "Isi").await?;
 let (lat, lon) = device::geolocation().await?;
 device::vibrate(200).await?;
+
+// Dukungan dan izin diperiksa saat runtime (ADR-008):
+use nusa::device::{Capability, DeviceErrorKind, Permission};
+if device::capabilities().await.supports(Capability::Geolocation) {
+    match device::geolocation().await {
+        Ok((lat, lon)) => {}
+        Err(e) if e.kind == DeviceErrorKind::PermissionDenied => {}  // atau Unsupported / Platform
+        Err(_) => {}
+    }
+}
+let izin = device::permission(Capability::Notifications).await;  // Ok(Granted | Denied | Prompt | Unsupported)
 
 // Web API lain (kamera, sensor, audio, ...) lewat jembatan JS:
 let lebar = nusa::js::eval("return window.innerWidth").await?;
@@ -375,21 +418,22 @@ cargo apple open       # butuh macOS + Xcode
 
 | Area | Status |
 |---|---|
-| Inti | ✅ 131 tes di workspace (termasuk doc-test): grafik reaktif (computed, effect, batch, diamond), lifecycle dan urutan cleanup, pembatalan task/interval saat unmount, keadilan executor (anggaran poll), validasi HTTP dan pesan IPC, isolasi route/perintah/timer antar-runtime, key ganda, reuse NodeId, urutan patch, keyed diff LIS dengan jumlah perpindahan optimal, ribuan operasi daftar acak dicek terhadap DOM tiruan, kebijakan keamanan, SSR |
+| Inti | ✅ 161 tes di workspace (termasuk doc-test): router (normalisasi, encoding, redirect/guard/nested, riwayat), kontrak renderer lewat `TestApp`, capability perangkat, grafik reaktif (computed, effect, batch, diamond), lifecycle dan urutan cleanup, pembatalan task/interval saat unmount, keadilan executor (anggaran poll), validasi HTTP dan pesan IPC, isolasi route/perintah/timer antar-runtime, key ganda, reuse NodeId, urutan patch, keyed diff LIS dengan jumlah perpindahan optimal, ribuan operasi daftar acak dicek terhadap DOM tiruan, kebijakan keamanan, SSR |
 | `view!` | ✅ 4 tes + pesan error kompilasi diperiksa |
-| Web (WASM) | ✅ E2E Chromium (`tests/e2e/web.mjs`): storage setelah reload, router + back + URL langsung + 404, HTTP async, timeout/batas ukuran/abort HTTP, kuota `localStorage`, mount → dispose → mount ulang, daftar komponen ber-key diurutkan ulang (op `ib`) |
-| Desktop Linux | ✅ Dijalankan: storage, router, HTTP, jembatan JS; 21 interval pada satu thread timer; navigasi/iframe/popup ke URL asing diblokir dan tautan eksternal diteruskan ke `open_url`; tutup jendela → proses keluar bersih (`tests/e2e/desktop-close.py`) |
+| Web (WASM) | ✅ E2E Chromium (`tests/e2e/web.mjs`): storage setelah reload, router + back/forward + redirect (replace) + URL langsung + 404, capability (izin diberi/tidak diberi/API tidak ada), HTTP async, timeout/batas ukuran/abort HTTP, kuota `localStorage`, mount → dispose → mount ulang, daftar komponen ber-key diurutkan ulang (op `ib`) |
+| Desktop Linux | ✅ Dijalankan: storage, router (riwayat back/forward identik dengan web), HTTP, jembatan JS; 21 interval pada satu thread timer; navigasi/iframe/popup ke URL asing diblokir dan tautan eksternal diteruskan ke `open_url`; tutup jendela → proses keluar bersih (`tests/e2e/desktop-close.py`) |
 | CLI | ✅ Tes validasi nama/port, confinement path `serve` (termasuk symlink), `nusa dev` menghentikan aplikasi anak saat SIGTERM |
 | Windows | ✅ Lolos `cargo check` penuh, termasuk HTTPS (belum dijalankan) |
 | Android | ⚠️ Experimental. Lolos `cargo check` tanpa fitur HTTP; belum ada bukti build → install → runtime |
 | macOS / iOS | ⚠️ Experimental. Butuh SDK Apple; belum diverifikasi |
-| Notifikasi, geolokasi, getar | ⚠️ Dibuat di atas Web API standar; belum diuji otomatis |
+| Notifikasi, geolokasi, getar | ⚠️ Capability, izin, geolokasi, getar diuji di Chromium; notifikasi dan webview desktop/mobile belum diuji otomatis |
 
 ## Keterbatasan
 
 * Reaktivitas granular berlaku per komponen. Render akar yang tidak dipecah menjadi komponen tetap merender seluruh pohonnya saat sinyal yang dibacanya berubah.
 * `view!` belum punya sintaks tag untuk komponen stateful; sisipkan sebagai ekspresi `{penghitung(3)}`.
-* Di desktop/mobile, route tidak tersimpan di URL, dan tombol *back* fisik Android belum terhubung ke router.
+* Di desktop/mobile, route tidak tersimpan di URL (riwayat ada di memori dan hilang saat aplikasi ditutup), dan tombol *back* fisik Android belum terhubung ke router.
+* Web: satu aplikasi per halaman (`window.nusa` global).
 * `open_url` belum didukung di mobile.
 * Live reload memuat ulang aplikasi, sehingga state di memori hilang (state di `storage` tetap ada).
 * Pengamanan asal webview (navigasi/IPC) baru diverifikasi di Linux (WebKitGTK); di Windows dan macOS baru lolos build.

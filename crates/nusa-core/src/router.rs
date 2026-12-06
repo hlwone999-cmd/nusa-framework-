@@ -27,7 +27,10 @@
 //! * selalu diawali `/`; `#` di depan dibuang;
 //! * `/` ganda digabung (`//a` → `/a`) dan `/` di akhir dibuang (`/a/` → `/a`),
 //!   kecuali route akar `/`;
-//! * query dipertahankan apa adanya (masih ter-*encode*); `?` tanpa isi dibuang.
+//! * query dipertahankan (masih ter-*encode*); `?` tanpa isi dibuang;
+//! * byte yang tidak boleh mentah di URL (spasi, kontrol, non-ASCII,
+//!   `"<>\^`{|}`) di-*encode* `%XX`, sama dengan yang dilakukan browser pada
+//!   `location.hash`, sehingga route web dan native identik.
 //!
 //! Path dan query disimpan ter-*encode* persen. [`Params::get`], [`query`], dan
 //! [`Location`] mengembalikan nilai yang sudah di-*decode*; [`url`] membangun

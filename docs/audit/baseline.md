@@ -3,6 +3,40 @@
 Dokumen ini mencatat keadaan proyek yang terverifikasi pada titik tertentu. Bagian terbaru
 di atas; bagian lama dipertahankan sebagai riwayat.
 
+## Fase 3 — 2026-12-06 (branch `fase3/renderer-routing`)
+
+| Target | Pra-Fase 3 | Fase 3 |
+|---|---|---|
+| nusa-core (unit) | 86 | 113 (+27 di `tests_phase3.rs`) |
+| nusa-native (unit) | 23 | 23 |
+| nusa-cli | 5 | 5 |
+| nusa (tests/view.rs) | 4 | 4 |
+| Doc-test nusa / nusa_core | 2 / 11 | 2 / 14 |
+| Doc-test nusa_macros | 0 (1 ignored) | 0 (1 ignored) |
+| **Total** | **131** | **161 lulus, 0 gagal** |
+
+Tes baru per area: router 10, SSR 3, kontrak renderer (`TestApp`, `Driver`) 10,
+capability 4; doc-test `testing`, `router`, `device`/`ssr`. Dua tes lama diubah karena
+`Patch::Navigate` mendapat field `replace`.
+
+* `cargo fmt --check`: bersih. `clippy -D warnings`: bersih untuk workspace,
+  `nusa-native --no-default-features`, dan wasm32 (`nusa`, `nusa-core`, `nusa-web`,
+  fixture). `cargo check -p nusa-native --target x86_64-pc-windows-gnu`: bersih.
+  `cargo doc -p nusa-core`: tidak ada peringatan baru.
+* E2E web (Chromium) 3/3: riwayat router (back/forward tombol aplikasi dan browser,
+  redirect *replace*, URL diketik langsung dengan `%2F` dan `+`), capability dengan
+  izin diberi (`Granted`, lokasi -6.2,106.8), tidak diberi (`Prompt` →
+  `PermissionDenied`), dan API dihapus (`Unsupported`).
+* E2E desktop (Xvfb + WebKitGTK) 6/6: urutan riwayat router identik dengan web
+  (`root|r:satu dua:a b|r:baru:-|r:satu dua:a b|r:baru:-|r:satu dua:a b|root`).
+* Regresi dibuktikan: redirect dengan `navigate` alih-alih `replace` membuat 3 tes gagal
+  (`redirects_replace_history…`, `guards_block_or_allow…`,
+  `test_app_history_matches…`: entri `/lama` tertinggal di riwayat); tes SSR `render_route` dengan komponen
+  menghasilkan route bawaan thread pada kode lama; tes `on_mount_waits_for_ready…`
+  gagal sebelum `Runtime::update_before_ready`; tes riwayat `TestApp` gagal sebelum
+  normalisasi encoding (`/item/satu dua` vs `/item/satu%20dua`).
+* Ukuran: [benchmark.md](../benchmark.md#fase-3-2026-12-06).
+
 ## Pra-Fase 3 — 2026-12-06 (commit ba0483e)
 
 Titik awal Fase 3 (renderer/routing) = Fase 2 di `main`: 131 tes lulus, CI 47601091063

@@ -7,7 +7,7 @@
 //! | Input | Tipe | Perlakuan |
 //! |---|---|---|
 //! | teks node | `Node::Text` | selalu di-escape |
-//! | nilai atribut | `String` di `Element` | di-escape; nama divalidasi; atribut event, `srcdoc`, URL berbahaya, dan `style` berbahaya ditolak ([`policy`](crate::policy)) |
+//! | nilai atribut | `String` di `Element` | di-escape; nama divalidasi; atribut event, `srcdoc`, URL berbahaya, dan `style` berbahaya ditolak ([`policy`]) |
 //! | CSS halaman | [`TrustedCss`] | tidak di-escape (harus dari kode aplikasi); hanya `</` dinetralkan |
 //! | HTML mentah di `<head>` | [`TrustedHtml`] | disisipkan apa adanya; tidak ada jalur HTML mentah di dalam pohon node |
 //! | judul, meta, `lang` | `&str` | di-escape; `lang` divalidasi |
@@ -39,7 +39,7 @@ fn escape(s: &str, out: &mut String) {
 
 /// Render node menjadi HTML. Event handler diabaikan.
 ///
-/// Tag/atribut yang melanggar [`policy`](crate::policy) dibuang (dilaporkan lewat
+/// Tag/atribut yang melanggar [`policy`] dibuang (dilaporkan lewat
 /// `diag`), sama seperti di jalur DOM. Pakai [`try_render_to_string`] untuk
 /// mode ketat yang mengembalikan error.
 pub fn render_to_string(node: &Node) -> String {
