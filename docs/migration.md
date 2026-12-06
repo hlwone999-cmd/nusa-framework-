@@ -4,6 +4,51 @@
 * [Fase P0 → Fase 1](#fase-p0--fase-1)
 * [0.1 → fase P0](#01--fase-p0)
 
+## Fase 2 → Fase 3
+
+### `device::*` mengembalikan `DeviceError`
+
+```rust
+// sebelum
+let r: Result<(), String> = device::clipboard_write("x").await;
+// sesudah
+match device::clipboard_write("x").await {
+    Ok(()) => {}
+    Err(e) if e.is_permission_denied() => tampilkan("izin ditolak"),
+    Err(e) if e.is_unsupported() => sembunyikan_tombol(),
+    Err(e) => tampilkan(&e.to_string()),
+}
+```
+
+Fungsi yang memakai `?` dan mengembalikan `Result<_, String>` tetap terkompilasi
+(`From<DeviceError> for String`). `vibrate` kini gagal (`Unsupported` /
+`PermissionDenied`) alih-alih diam-diam berhasil; periksa dulu dengan
+`device::capabilities().await.supports(Capability::Vibrate)` bila perlu.
+
+### `Params::get` sudah di-*decode*
+
+Hapus pemanggilan *decode* manual. Untuk membangun route dengan nilai bebas pakai
+`router::url("/cari", &[("q", nilai)])`, bukan `format!`.
+
+### Bentuk route
+
+`router::current()` mengembalikan route kanonis: `"/a/"` → `"/a"`, `"//a"` → `"/a"`,
+`"/satu dua"` → `"/satu%20dua"`. Bandingkan dengan `router::path()` (tanpa query) atau
+cocokkan lewat `Router`/`match_path`, jangan dengan string mentah.
+
+### Patch dan protokol v3 (renderer kustom)
+
+`Patch::Navigate` punya field `replace` (`true` = ganti entri riwayat), dan ada
+`Patch::Go { delta }`. Interpreter selain `nusa.js` harus menangani op `"nav"` dengan
+id 0/1 dan op `"go"`, serta melaporkan `version: 3`. Renderer Rust sebaiknya memakai
+`renderer::Driver` (ADR-005) daripada memanggil `Runtime` langsung.
+
+### `style` yang ditolak
+
+Nilai `style` yang memuat `expression(`, `javascript:`, `vbscript:`, `-moz-binding`,
+`behavior:`, `</`, atau `<!--` kini dibuang. CSS aplikasi yang sah tidak terpengaruh.
+CSS halaman SSR sebaiknya lewat `Page::css(TrustedCss::from_trusted(..))`.
+
 ## Fase 1 → Fase 2
 
 ### HTTP mengembalikan `http::Error`

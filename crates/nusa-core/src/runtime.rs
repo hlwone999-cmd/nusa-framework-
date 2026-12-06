@@ -67,9 +67,15 @@ pub enum Patch {
         id: NodeId,
         event: String,
     },
-    /// Ubah URL hash (router).
+    /// Ubah route (router). `replace`: ganti entri riwayat saat ini alih-alih
+    /// menambah entri baru.
     Navigate {
         path: String,
+        replace: bool,
+    },
+    /// Pindah di riwayat route (`-1` = back, `1` = forward).
+    Go {
+        delta: i32,
     },
     /// Jalankan JavaScript dan kirim hasilnya kembali (lihat [`crate::js`]).
     Eval {
@@ -370,6 +376,16 @@ impl Runtime {
         // Hook on_mount dari batch sebelumnya (bila renderer tidak memanggil
         // `after_apply`).
         reactive::run_mount_hooks(&self.ctx);
+        self.render_dirty()
+    }
+
+    /// Seperti [`update_if_dirty`](Runtime::update_if_dirty) tetapi tanpa
+    /// menjalankan hook `on_mount`: untuk renderer yang targetnya belum siap
+    /// (webview native sebelum event `ready`).
+    pub fn update_before_ready(&mut self) -> Vec<Patch> {
+        if self.disposed {
+            return Vec::new();
+        }
         self.render_dirty()
     }
 

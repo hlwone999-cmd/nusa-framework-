@@ -162,6 +162,90 @@ fn http_panel(result: Signal<String>, hanging: Signal<bool>) -> Node {
         .into()
 }
 
+/// Panel uji router (Fase 3): query, encoding, redirect (replace), back/forward.
+fn router_panel() -> Node {
+    use nusa::router::{self, url, Router};
+    div()
+        .child(
+            span().id("r-view").child(
+                Router::new()
+                    .route("/r/:x", |p| {
+                        text(format!(
+                            "r:{}:{}",
+                            p.get("x"),
+                            router::query().get("q").unwrap_or("-")
+                        ))
+                    })
+                    .redirect("/lama", "/r/baru")
+                    .fallback(|| text("root"))
+                    .view(),
+            ),
+        )
+        .child(
+            button()
+                .id("r-a")
+                .on_click(|| router::navigate(&url("/r/satu dua", &[("q", "a b")])))
+                .child("r-a"),
+        )
+        .child(
+            button()
+                .id("r-b")
+                .on_click(|| router::navigate("/lama"))
+                .child("r-b"),
+        )
+        .child(button().id("r-back").on_click(router::back).child("back"))
+        .child(button().id("r-fwd").on_click(router::forward).child("fwd"))
+        .into()
+}
+
+/// Panel uji capability (Fase 3, ADR-008): dukungan, status izin, dan jenis
+/// error yang eksplisit. Hasil: `caps|perm|geo|vib` di `#d-out`.
+fn device_panel(out: Signal<String>) -> Node {
+    use nusa::device::{self, Capability, DeviceError};
+    let o = out.clone();
+    let kind = |e: DeviceError| format!("{:?}", e.kind);
+    div()
+        .child(
+            button()
+                .id("d-run")
+                .on_click(move || {
+                    let o = o.clone();
+                    o.set("…".into());
+                    spawn(async move {
+                        let caps = device::capabilities().await;
+                        let caps: Vec<String> =
+                            caps.supported().iter().map(|c| format!("{c:?}")).collect();
+                        let perm = device::permission(Capability::Geolocation).await;
+                        let geo = match device::geolocation().await {
+                            Ok((a, b)) => format!("{a},{b}"),
+                            Err(e) => kind(e),
+                        };
+                        let vib = match device::vibrate(10).await {
+                            Ok(()) => "ok".to_string(),
+                            Err(e) => kind(e),
+                        };
+                        o.set(format!("{}|{perm:?}|{geo}|{vib}", caps.join(",")));
+                    });
+                })
+                .child("device"),
+        )
+        .child(span().id("d-out").child(out.get()))
+        .into()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+const ROUTER_PROBE: &str = r##"
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const view = () => document.querySelector("#r-view").textContent;
+const out = [view()];
+for (const id of ["r-a", "r-b", "r-back", "r-fwd", "r-back", "r-back"]) {
+  document.querySelector("#" + id).click();
+  await wait(150);
+  out.push(view());
+}
+return out.join("|");
+"##;
+
 #[cfg(not(target_arch = "wasm32"))]
 const IPC_PROBE: &str = r#"
 const base = "http://127.0.0.1:PORT";
@@ -191,6 +275,7 @@ return [before, nav, frame, popup === null ? "popup-null" : "popup-ada", locatio
 fn app() -> impl FnMut() -> Node {
     let http_result = Signal::new(String::new());
     let hanging = Signal::new(false);
+    let device_out = Signal::new(String::new());
     let ticks = Signal::new(0u32);
     let clicks = Signal::new(0u32);
     let t = ticks.clone();
@@ -214,6 +299,11 @@ fn app() -> impl FnMut() -> Node {
             on_mount(move || {
                 let code = IPC_PROBE.replace("PORT", &port);
                 spawn(async move {
+                    let r = nusa::js::eval(ROUTER_PROBE).await;
+                    e2e_log(&format!(
+                        "router={}",
+                        r.unwrap_or_else(|e| format!("err:{e}"))
+                    ));
                     let r = nusa::js::eval(&code).await;
                     e2e_log(&format!(
                         "probe={}",
@@ -261,6 +351,8 @@ fn app() -> impl FnMut() -> Node {
             })
             .child(list)
             .child(http_panel(http_result.clone(), hanging.clone()))
+            .child(router_panel())
+            .child(device_panel(device_out.clone()))
             .into()
     }
 }

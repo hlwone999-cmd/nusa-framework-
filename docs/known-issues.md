@@ -37,22 +37,27 @@ Status: **Terbuka** · **Fase 1** = dijadwalkan di Fase 1 · **Selesai** = diper
 | C17 | `fetch` web tanpa `content-length` (chunked) membaca seluruh body lewat `arrayBuffer()` sebelum batas ukuran diperiksa. | Respons besar tanpa `content-length` tetap memakan memori browser sebelum ditolak `TooLarge`. Native membaca bertahap dan berhenti di batas | Terbuka (perlu pembacaan `ReadableStream`) |
 | C18 | Anggaran executor berupa jumlah poll (256), bukan waktu; satu poll yang lambat tetap memblokir UI. | Poll > 50 ms dilaporkan sekali per task; tidak dipotong | Terbuka (disengaja; pakai `yield_now` atau thread pekerja) |
 | C19 | Diagnostik executor menambah ≈0,07 µs per poll. | Micro-benchmark 10.000 task × 11 poll: 35–37 → 42–44 ms (min) | Terbuka (diterima) |
+| C20 | Kontrak renderer tidak atomik: patch gagal dilewati dan sisanya diterapkan. | DOM bisa berbeda dari VDOM setelah error; dilaporkan `diag::error` (ADR-005) | Terbuka (disengaja) |
+| C21 | `TestRenderer` meniru `nusa.js` tetapi bukan DOM sungguhan: tidak ada CSS, layout, fokus, atau default action browser (submit, klik tautan). Selektor hanya `#id`, `.kelas`, `tag`, `[attr=nilai]`. | Perilaku khas browser tetap perlu E2E | Terbuka (disengaja) |
+| C22 | Ukuran wasm showcase naik 8,0% di Fase 3 (318.198 → 343.606 B; gzip +8.067 B). | Router, capability, dan kontrak renderer ikut terkompilasi walau tidak dipakai | Terbuka |
 
 ## Platform
 
 | # | Masalah | Dampak / bukti | Status |
 |---|---|---|---|
-| P1 | WebKitGTK macet pada `history.pushState` di halaman `load_html`; route desktop tidak disimpan di URL. | Ditangani dengan `urlSync=false` | Terbuka (workaround) |
+| P1 | WebKitGTK macet pada `history.pushState` di halaman `load_html`; route desktop tidak disimpan di URL. | Ditangani dengan `urlSync=false`; sejak Fase 3 riwayat back/forward disimpan di stack `nusa.js` (maks. 200 entri, hilang saat aplikasi ditutup) | Terbuka (workaround; riwayat **Selesai**, ADR-015) |
 | P2 | Android/iOS belum dibuktikan (build → install → runtime). Build Android dengan fitur `http` butuh clang NDK untuk `ring`. | Mobile berstatus experimental | Terbuka (butuh mesin NDK/Xcode) |
-| P3 | `open_url` belum didukung di mobile; tombol back fisik Android belum ke router. | | Terbuka |
+| P3 | `open_url` belum didukung di mobile; tombol back fisik Android belum ke router. | `router::back()` sudah ada (Fase 3); tinggal menghubungkan tombol fisik | Terbuka |
 | P4 | Windows dan macOS: lulus build/tes di CI, tetapi aplikasi belum dijalankan dengan jendela sungguhan. | | Terbuka |
-| P5 | Notifikasi, geolokasi, getar belum diuji otomatis; clipboard desktop hanya diverifikasi "melaporkan sukses". | | Terbuka |
+| P5 | Notifikasi, geolokasi, getar belum diuji otomatis; clipboard desktop hanya diverifikasi "melaporkan sukses". | Fase 3: capability, izin, geolokasi, getar, dan `Unsupported` diuji di Chromium (ADR-008). Notifikasi dan clipboard read belum diuji di browser; WebKitGTK/WebView2/WKWebView belum diuji sama sekali | Terbuka (sebagian) |
 | P6 | Web: hanya satu aplikasi per halaman (`WebError::AlreadyMounted`), karena interpreter memakai `window.nusa`. | | Terbuka |
 | P7 | Desktop: setiap interval memakai satu thread tidur; thread interval yang dibatalkan baru keluar pada tick berikutnya (paling lama satu periode). `sleep` native sudah bisa diinterupsi (R2). | Boros untuk banyak timer | **Selesai** (Fase 2, ADR-013): satu thread `nusa-timer` dengan coalescing; E2E: 21 interval → 1 thread |
 | P8 | Kunci asal webview (navigasi, jendela baru, IPC) dan pencegatan tautan eksternal baru diverifikasi di WebKitGTK (Linux). | Windows (WebView2) dan macOS (WKWebView) lolos build, tetapi belum dijalankan; perilaku `about:blank`/URI IPC bisa berbeda | Terbuka (lihat P4) |
 | P9 | Kunci asal memakai *trust on first use*: URL pertama yang terlihat dianggap asal halaman. | Aman selama navigasi awal berasal dari HTML renderer (selalu, saat ini). Halaman protokol kustom (`nusa://`) akan memberi asal yang pasti | Terbuka (ADR-014) |
 | P10 | URI IPC di WebKitGTK adalah URI main frame, bukan frame pengirim. | Pemeriksaan IPC tidak bisa membedakan iframe; pertahanan utama adalah pemblokiran navigasi iframe asing | Terbuka (batasan wry) |
 | P11 | Storage desktop menulis ulang seluruh file pada setiap `set`/`remove`. | O(ukuran data) per tulis; cocok untuk data kecil (ADR-009) | Terbuka |
+| P12 | `permission()` memakai `navigator.permissions.query`, yang tidak mengenal semua nama di semua browser (mis. `clipboard-read` di Firefox/Safari). | Hasilnya `Prompt` (bukan error) bila tidak bisa ditanyakan | Terbuka |
+| P13 | Kebijakan `style` adalah denylist vektor skrip yang dikenal, bukan sanitasi CSS. | `url()` ke domain luar tetap diizinkan (ADR-016) | Terbuka (disengaja) |
 
 ## Tooling & proses
 

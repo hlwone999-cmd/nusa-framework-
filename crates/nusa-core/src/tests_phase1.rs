@@ -624,17 +624,22 @@ fn routes_are_per_runtime() {
     assert!(rt2.update_if_dirty().is_empty());
     // navigate() dari handler rt1: perintah Navigate hanya di patch rt1.
     let p = rt1.dispatch(find(&p1, "nav"), ev("click"));
-    assert!(p.contains(&Navigate { path: "/b".into() }));
+    assert!(p.contains(&Navigate {
+        path: "/b".into(),
+        replace: false
+    }));
     assert!(rt2.update_if_dirty().is_empty());
     assert_eq!(rt2.route(), "/");
     // navigate() di luar runtime mana pun: semua runtime (kompatibel 0.1).
     navigate("/c");
-    assert!(rt1
-        .update_if_dirty()
-        .contains(&Navigate { path: "/c".into() }));
-    assert!(rt2
-        .update_if_dirty()
-        .contains(&Navigate { path: "/c".into() }));
+    assert!(rt1.update_if_dirty().contains(&Navigate {
+        path: "/c".into(),
+        replace: false
+    }));
+    assert!(rt2.update_if_dirty().contains(&Navigate {
+        path: "/c".into(),
+        replace: false
+    }));
 }
 
 #[test]
@@ -796,8 +801,10 @@ fn insert_before_patch_is_encoded_on_the_wire() {
         before: 3,
     }]);
     assert_eq!(json, r#"[["ib",1,7,3]]"#);
-    assert_eq!(crate::wire::PROTOCOL_VERSION, 2);
-    assert!(crate::wire::INTERPRETER_JS.contains("version: 2"));
+    // "ib" ada sejak v2; versi Rust dan interpreter harus sama.
+    const { assert!(crate::wire::PROTOCOL_VERSION >= 2) };
+    assert!(crate::wire::INTERPRETER_JS
+        .contains(&format!("version: {},", crate::wire::PROTOCOL_VERSION)));
     assert!(crate::wire::INTERPRETER_JS.contains(r#"case "ib""#));
 }
 

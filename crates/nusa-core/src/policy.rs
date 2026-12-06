@@ -17,7 +17,12 @@ pub enum Violation {
     InvalidAttrName(String),
     EventAttr(String),
     RawHtmlAttr(String),
-    UnsafeUrl { attr: String, value: String },
+    UnsafeUrl {
+        attr: String,
+        value: String,
+    },
+    /// Nilai `style` yang bisa menjalankan kode atau keluar dari konteks CSS.
+    UnsafeStyle(String),
 }
 
 impl fmt::Display for Violation {
@@ -38,6 +43,7 @@ impl fmt::Display for Violation {
             Violation::UnsafeUrl { attr, value } => {
                 write!(f, "URL tidak aman pada atribut {attr:?} ditolak: {value:?}")
             }
+            Violation::UnsafeStyle(v) => write!(f, "nilai style tidak aman ditolak: {v:?}"),
         }
     }
 }
@@ -93,6 +99,9 @@ pub fn check_attr(name: &str, value: &str) -> Result<(), Violation> {
     if lower == "srcdoc" {
         return Err(Violation::RawHtmlAttr(name.into()));
     }
+    if lower == "style" && is_unsafe_style(value) {
+        return Err(Violation::UnsafeStyle(value.chars().take(60).collect()));
+    }
     if URL_ATTRS.contains(&lower.as_str()) && is_unsafe_url(value) {
         return Err(Violation::UnsafeUrl {
             attr: name.into(),
@@ -113,6 +122,36 @@ fn is_unsafe_url(value: &str) -> bool {
     norm.starts_with("javascript:")
         || norm.starts_with("vbscript:")
         || norm.starts_with("data:text/html")
+}
+
+/// Konstruksi CSS inline yang bisa menjalankan kode (IE `expression`,
+/// `behavior`, `-moz-binding`), memuat skema skrip lewat `url()`, atau
+/// keluar dari konteks atribut/`<style>`. Spasi, komentar `/* */`, dan escape
+/// `\` dibuang lebih dulu agar tidak bisa dipakai menyamarkan kata kunci.
+fn is_unsafe_style(value: &str) -> bool {
+    let mut norm = String::with_capacity(value.len());
+    let mut rest = value;
+    while let Some(i) = rest.find("/*") {
+        norm.push_str(&rest[..i]);
+        rest = rest[i + 2..].split_once("*/").map_or("", |(_, r)| r);
+    }
+    norm.push_str(rest);
+    let norm: String = norm
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control() && *c != '\\')
+        .collect::<String>()
+        .to_ascii_lowercase();
+    [
+        "expression(",
+        "javascript:",
+        "vbscript:",
+        "-moz-binding",
+        "behavior:",
+        "</",
+        "<!--",
+    ]
+    .iter()
+    .any(|k| norm.contains(k))
 }
 
 /// Laporkan pelanggaran sekali per pesan (render berulang tidak membanjiri log).

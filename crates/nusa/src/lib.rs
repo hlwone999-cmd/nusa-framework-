@@ -100,11 +100,11 @@ pub mod http {
     }
 }
 
-/// Fitur perangkat. Semuanya bekerja di web, desktop, dan mobile karena UI
-/// Nusa selalu berada di browser/webview. Untuk Web API lain (kamera,
-/// sensor, audio) gunakan [`nusa_core::js::eval`].
+/// Fitur perangkat lewat Web API (ADR-008); dukungan dan izin diperiksa
+/// saat runtime dengan [`device::capabilities`] dan [`device::permission`].
+/// Untuk Web API lain (kamera, sensor, audio) gunakan [`nusa_core::js::eval`].
 pub mod device {
-    use nusa_core::js::{eval, quote};
+    pub use nusa_core::device::*;
 
     /// `"web"`, `"windows"`, `"macos"`, `"linux"`, `"android"`, atau `"ios"`.
     pub fn platform() -> &'static str {
@@ -123,64 +123,10 @@ pub mod device {
         }
     }
 
-    /// Buka URL di browser sistem (desktop) atau tab baru (web).
+    /// Buka URL di browser sistem (desktop) atau tab baru (web). Hanya
+    /// `http`, `https`, `mailto` (ADR-008).
     pub fn open_url(url: &str) -> Result<(), String> {
         crate::backend::open_url(url)
-    }
-
-    /// Salin teks ke clipboard.
-    pub async fn clipboard_write(text: &str) -> Result<(), String> {
-        let t = quote(text);
-        eval(&format!(
-            "try {{ await navigator.clipboard.writeText({t}); }} catch (e) {{
-                const a = document.createElement('textarea'); a.value = {t};
-                document.body.appendChild(a); a.select();
-                const ok = document.execCommand('copy'); a.remove();
-                if (!ok) throw e;
-            }}"
-        ))
-        .await
-        .map(|_| ())
-    }
-
-    /// Baca teks dari clipboard (browser dapat meminta izin pengguna).
-    pub async fn clipboard_read() -> Result<String, String> {
-        eval("return await navigator.clipboard.readText()").await
-    }
-
-    /// Tampilkan notifikasi sistem (meminta izin bila perlu).
-    pub async fn notify(title: &str, body: &str) -> Result<(), String> {
-        eval(&format!(
-            "if (!('Notification' in window)) throw new Error('notifikasi tidak didukung');
-             if (Notification.permission !== 'granted' && await Notification.requestPermission() !== 'granted')
-                 throw new Error('izin notifikasi ditolak');
-             new Notification({}, {{ body: {} }});",
-            quote(title),
-            quote(body)
-        ))
-        .await
-        .map(|_| ())
-    }
-
-    /// Lokasi perangkat sebagai (lintang, bujur).
-    pub async fn geolocation() -> Result<(f64, f64), String> {
-        let r = eval(
-            "const p = await new Promise((ok, err) => navigator.geolocation.getCurrentPosition(ok, err));
-             return p.coords.latitude + ',' + p.coords.longitude;",
-        )
-        .await?;
-        let (a, b) = r.split_once(',').ok_or("format lokasi tidak valid")?;
-        Ok((
-            a.parse().map_err(|_| "lintang tidak valid")?,
-            b.parse().map_err(|_| "bujur tidak valid")?,
-        ))
-    }
-
-    /// Getarkan perangkat (mobile).
-    pub async fn vibrate(ms: u32) -> Result<(), String> {
-        eval(&format!("if (navigator.vibrate) navigator.vibrate({ms});"))
-            .await
-            .map(|_| ())
     }
 }
 

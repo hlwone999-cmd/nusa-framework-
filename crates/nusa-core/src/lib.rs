@@ -16,18 +16,21 @@
 //! * [`storage`]: penyimpanan persisten.
 
 pub mod clock;
+pub mod device;
 pub mod diag;
 pub mod http;
 pub mod js;
 pub mod node;
 pub mod policy;
 pub mod reactive;
+pub mod renderer;
 pub mod router;
 pub mod runtime;
 pub mod signal;
 pub mod ssr;
 pub mod storage;
 pub mod task;
+pub mod testing;
 pub mod timer;
 pub mod wire;
 
@@ -152,3 +155,5 @@ mod tests;
 mod tests_phase1;
 #[cfg(test)]
 mod tests_phase2;
+#[cfg(test)]
+mod tests_phase3;

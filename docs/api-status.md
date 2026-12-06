@@ -23,20 +23,24 @@
 | `interval`, `IntervalHandle` | Stable | |
 | `task::oneshot`, `Canceled` | Experimental | `send` membuang nilai bila penerima sudah di-drop |
 | `task::{CancelToken, CancelGuard}` | Experimental | pembatalan ke thread pekerja (ADR-004) |
-| `router::{Router, link, navigate, current, Params}` | Experimental | route per runtime (Fase 1) |
+| `router::{Router, link, navigate, current, Params}` | Experimental | route per runtime (Fase 1); `Params` ter-*decode* (Fase 3) |
+| `router::{normalize, url, percent_encode, percent_decode, Query, Location, path, query, location, replace, back, forward}`, `Router::{redirect, nest, guard, layout}` | Experimental | Fase 3 (ADR-015) |
 | `http::{Request, Response}`, `nusa::http::{get, post_json, send}` | Experimental | Fase 2: error `http::Error`, timeout & batas body (ADR-013) |
 | `http::{Error, ErrorKind, DEFAULT_TIMEOUT, DEFAULT_MAX_RESPONSE_BYTES}` | Experimental | Fase 2 |
 | `http::{too_large, timed_out}` | Internal | pesan error seragam untuk renderer |
 | `storage::{get, set, remove}`, `StorageError` | Stable | |
 | `storage::Backend`, `set_backend` | Experimental | |
 | `ssr::{render_to_string, try_render_to_string, render_page}` | Stable | HTML statis saja (ADR-006) |
+| `ssr::{Page, TrustedCss, TrustedHtml, render_route, try_render_route}` | Experimental | Fase 3 (ADR-016) |
 | `policy::{check_tag, check_attr, Violation}` | Experimental | |
 | `diag::{set_sink, warn, error, Level}` | Experimental | |
 | `js::{eval, quote}` | Experimental | |
-| `device::*` | Experimental | notifikasi/geolokasi/getar belum diuji otomatis |
+| `device::*` (`DeviceError`, `Capability`, `capabilities`, `permission`, ...) | Experimental | Fase 3 (ADR-008); diuji di Chromium, belum di WebKitGTK/WebView2/WKWebView |
+| `renderer::{Renderer, RenderError, Driver, Incoming}` | Experimental | Fase 3 (ADR-005); untuk renderer kustom |
+| `testing::{TestApp, TestRenderer, TestError}` | Experimental | Fase 3; uji aplikasi utuh tanpa browser |
 | `nusa_web::{mount, AppHandle, WebError}` | Experimental | |
 | `nusa_native::{check_open_url, OPEN_URL_SCHEMES, data_dir}` | Experimental | |
-| `Runtime`, `Patch`, `NodeId` | Internal | dipakai renderer; `Patch::InsertBefore` sejak protokol v2 |
+| `Runtime`, `Patch`, `NodeId` | Internal | dipakai renderer; `Patch::InsertBefore` sejak protokol v2; `Patch::Go` dan `Navigate.replace` sejak v3 |
 | `wire::*` (`patches_to_json`, `decode_event`, `parse_event`, `EventError`, `report_event_error`, batas `MAX_*`, `SYSTEM_EVENTS`, `INTERPRETER_JS`, `PROTOCOL_VERSION`) | Internal | format kabel bisa berubah bersama `PROTOCOL_VERSION`; aturan validasi di ADR-014 |
 | `task::{run_ready, set_notifier, shutdown, pending_count}`, `timer::{set_scheduler, clear_scheduler, take_pending, cancel_all}` | Internal | |
 | `mark_dirty` | Internal | |

@@ -46,19 +46,49 @@
 
   // Route aktif disimpan sendiri; URL hanya dicerminkan bila webview mengizinkan
   // (halaman native dimuat dari HTML langsung sehingga hash tidak selalu berfungsi).
-  let current = location.hash.slice(1) || "/";
-  if (current.charAt(0) !== "/") current = "/" + current;
+  // Sama dengan router::normalize di Rust: "/" di depan, tanpa "/" ganda atau
+  // di akhir, query dipertahankan.
+  // Karakter yang tidak boleh mentah di URL di-encode %XX (UTF-8), seperti
+  // encode_unsafe di Rust; %XX yang sudah ada dibiarkan.
+  function enc(c) { try { return encodeURIComponent(c); } catch (e) { return "%EF%BF%BD"; } }
+  function canon(s) { return s.replace(/[\ud800-\udbff][\udc00-\udfff]|[\u0000-\u0020"<>\\^`{|}\u007f-\uffff]/g, enc); }
+  function normalize(r) {
+    const i = r.indexOf("?");
+    const path = (i < 0 ? r : r.slice(0, i)).split("/").filter((s) => s).join("/");
+    const q = i < 0 ? "" : r.slice(i + 1);
+    return canon("/" + path + (q ? "?" + q : ""));
+  }
+  let current = normalize(location.hash.slice(1));
+  // Riwayat sendiri bila URL tidak dicerminkan (webview native).
+  const stack = [current];
+  let pos = 0;
   function route() { return current; }
-  function setUrl(path) {
-    if (!nusa.urlSync) return;
-    try { if ((location.hash.slice(1) || "/") !== path) history.pushState(null, "", "#" + path); } catch (e) {}
+  function setUrl(path, replace) {
+    if (nusa.urlSync) {
+      try {
+        if (normalize(location.hash.slice(1)) !== path) history[replace ? "replaceState" : "pushState"](null, "", "#" + path);
+      } catch (e) {}
+      return;
+    }
+    if (replace) { stack[pos] = path; return; }
+    stack.length = pos + 1;
+    stack.push(path);
+    pos++;
+    if (stack.length > 200) { stack.shift(); pos--; }
   }
   function go(path, fromUrl) {
-    if (path.charAt(0) !== "/") path = "/" + path; // "#halaman" → "/halaman"
+    path = normalize(path);
     if (path === current) return;
     current = path;
-    if (!fromUrl) setUrl(path);
+    if (!fromUrl) setUrl(path, false);
     emit(0, "route", path, false, "");
+  }
+  function travel(delta) {
+    if (nusa.urlSync) { history.go(delta); return; }
+    const to = pos + delta;
+    if (to < 0 || to >= stack.length) return;
+    pos = to;
+    if (stack[pos] !== current) { current = stack[pos]; emit(0, "route", current, false, ""); }
   }
 
   function evaluate(id, code) {
@@ -78,7 +108,7 @@
   }
 
   const nusa = {
-    version: 2, // harus sama dengan wire::PROTOCOL_VERSION
+    version: 3, // harus sama dengan wire::PROTOCOL_VERSION
     send: function () {},
     // Cerminkan route ke URL/riwayat browser. Dimatikan di webview native:
     // halaman dimuat dari HTML langsung dan WebKitGTK bisa macet pada pushState.
@@ -149,7 +179,8 @@
       case "ib": nodes.get(id).insertBefore(nodes.get(a), nodes.get(b)); break;
       case "rp": { const old = nodes.get(id); old.replaceWith(nodes.get(a)); forget(old); break; }
       case "rm": { const n = nodes.get(id); n.remove(); forget(n); break; }
-      case "nav": if (current !== a) { current = a; setUrl(a); } break;
+      case "nav": if (current !== a) { current = a; setUrl(a, id === 1); } break;
+      case "go": travel(Number(a)); break;
       case "ev": evaluate(id, a); break;
       case "on": {
         const el = nodes.get(id);
