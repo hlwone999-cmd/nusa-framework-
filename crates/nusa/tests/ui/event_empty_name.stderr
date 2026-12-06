@@ -1,0 +1,5 @@
+error: view!: nama setelah `on:` kosong, mis. `on:click`
+ --> tests/ui/event_empty_name.rs:4:36
+  |
+4 |     let _n: Node = view! { <button on:={|_e: Event| {}}>"x"</button> };
+  |                                    ^^

@@ -1,0 +1,5 @@
+error: view!: nilai atribut harus "teks" atau {ekspresi}
+ --> tests/ui/attr_value.rs:4:36
+  |
+4 |     let _n: Node = view! { <a href=x /> };
+  |                                    ^

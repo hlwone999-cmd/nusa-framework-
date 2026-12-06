@@ -18,5 +18,6 @@
 | [014](014-ipc-validation.md) | Validasi IPC dan kunci asal webview | Accepted (Fase 2) |
 | [015](015-router-history.md) | Router, bentuk route, dan riwayat lintas platform | Accepted (Fase 3) |
 | [016](016-ssr-input-contract.md) | Kontrak input SSR dan halaman statis per route | Accepted (Fase 3) |
+| [017](017-dx-tooling.md) | Tooling pengembang: CLI, diagnostik, utilitas tes; tanpa `nusa.toml` | Accepted (Fase 4) |
 
 **Proposed** = perlu persetujuan pemilik proyek sebelum diimplementasikan.

@@ -1,8 +1,56 @@
 # Panduan migrasi
 
+* [Fase 3 → Fase 4](#fase-3--fase-4)
+* [Fase 2 → Fase 3](#fase-2--fase-3)
 * [Fase 1 → Fase 2](#fase-1--fase-2)
 * [Fase P0 → Fase 1](#fase-p0--fase-1)
 * [0.1 → fase P0](#01--fase-p0)
+
+## Fase 3 → Fase 4
+
+Tidak ada perubahan API runtime (`nusa`, `nusa-core`, `nusa-web`, `nusa-native`). Yang
+berubah adalah CLI dan perilaku `TestApp`.
+
+### Skrip yang memanggil `nusa`
+
+Argumen yang salah kini gagal dengan kode keluar **2**:
+
+| Sebelum (kode 0 atau diabaikan) | Sesudah |
+|---|---|
+| `nusa` | kode 2, bantuan ke stderr |
+| `nusa build` | kode 2: `target build wajib diisi` |
+| `nusa foo` | kode 2: `perintah tidak dikenal` |
+| `nusa build web --relase` | kode 2: `flag tidak dikenal: --relase` |
+| `nusa run -p` | kode 2: `-p membutuhkan nilai` |
+| `nusa serve dist ekstra` | kode 2: `argumen berlebih` |
+
+Perbaiki argumennya. `nusa --help` tetap kode 0. Untuk membedakan kegagalan build dari
+salah pakai, periksa kode keluar: 1 untuk gagal, 2 untuk pemakaian salah.
+
+`nusa build web` kini menolak versi `wasm-bindgen` CLI yang berbeda dengan `Cargo.lock`
+sebelum mulai build. Sebelumnya build gagal di tengah dengan pesan skema. Pasang versi
+yang disebut di pesan:
+
+```bash
+cargo install wasm-bindgen-cli --version <versi di Cargo.lock> --locked
+```
+
+### Tes `TestApp`
+
+* **Selektor tidak valid kini panic.** Sebelumnya `exists("a:hover")` hanya bernilai `false`. Pakai bentuk yang didukung (lihat [testing.md](testing.md#selektor)).
+* **Spasi dan `>` kini bermakna keturunan dan anak.** Selektor seperti `"ul li"` dulu tidak pernah cocok; sekarang cocok.
+* **Interval tidak lagi masuk ke antrean `timer::take_pending()` (Internal).** Interval di dalam `TestApp` kini berjalan di jam palsu. Ganti pemanggilan timer manual dengan `app.advance(ms)`:
+
+  ```rust
+  // sebelum
+  for t in nusa_core::timer::take_pending() { (t.callback)(); }
+  app.settle();
+  // sesudah
+  app.advance(1000);
+  ```
+* **Pengganti assertion manual.**
+  * `assert_eq!(app.text(sel).as_deref(), Some(x))` boleh diganti `app.assert_text(sel, x)`, yang pesannya memuat HTML.
+  * `exists(sel)` → `assert_exists(sel)`.
 
 ## Fase 2 → Fase 3
 

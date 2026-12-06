@@ -1,0 +1,5 @@
+error: view!: `on:click` membutuhkan handler, mis. on:click={move || ...}
+ --> tests/ui/event_missing_handler.rs:4:36
+  |
+4 |     let _n: Node = view! { <button on:click>"x"</button> };
+  |                                    ^^

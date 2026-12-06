@@ -1,0 +1,5 @@
+error: view!: teks harus dalam tanda kutip ("...") dan ekspresi dalam {...}; tulis "halo" atau {halo}
+ --> tests/ui/bare_text.rs:4:31
+  |
+4 |     let _n: Node = view! { <p>halo</p> };
+  |                               ^^^^

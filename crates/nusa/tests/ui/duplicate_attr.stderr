@@ -1,0 +1,5 @@
+error: view!: atribut `id` ditulis dua kali
+ --> tests/ui/duplicate_attr.rs:4:38
+  |
+4 |     let _n: Node = view! { <a id="1" id="2" /> };
+  |                                      ^^

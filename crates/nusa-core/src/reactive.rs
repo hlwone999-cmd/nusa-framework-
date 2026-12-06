@@ -1,4 +1,4 @@
-//! Inti reaktivitas granular (ADR-011): sumber ([`Signal`](crate::Signal),
+//! Inti reaktivitas granular (ADR-011): sumber ([`Signal`],
 //! [`Computed`]), observer (render komponen, `computed`, `effect`), dan owner
 //! scope yang mengikat sumber daya ke umur komponen/runtime.
 //!

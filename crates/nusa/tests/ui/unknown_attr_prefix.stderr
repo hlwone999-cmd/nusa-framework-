@@ -1,0 +1,5 @@
+error: view!: awalan atribut `foo:bar` tidak dikenal (pakai on: atau class:)
+ --> tests/ui/unknown_attr_prefix.rs:4:31
+  |
+4 |     let _n: Node = view! { <a foo:bar={1} /> };
+  |                               ^^^

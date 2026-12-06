@@ -1,0 +1,5 @@
+error: view!: fragment `<>` tidak didukung; tulis beberapa elemen berurutan (hasilnya Vec<Node>)
+ --> tests/ui/fragment.rs:4:33
+  |
+4 |     let _n: Vec<Node> = view! { <>"a"</> };
+  |                                 ^

@@ -1,286 +1,319 @@
-//! CLI Nusa.
+//! CLI Nusa. Lihat `docs/cli.md` untuk dokumentasi lengkap.
 //!
-//!   nusa new <nama>                 buat proyek baru
-//!   nusa run   [-p paket]           jalankan sebagai aplikasi desktop
-//!   nusa build web [-p paket] [--release]   build ke folder dist/
-//!   nusa serve [dir] [--port 8080]  sajikan folder (default dist/)
-//!   nusa dev [web] [-p paket]       build ulang otomatis saat kode berubah
+//! Kode keluar: 0 = berhasil, 1 = perintah gagal, 2 = pemakaian salah,
+//! 130 = dihentikan Ctrl+C.
+
+mod args;
+mod doctor;
+mod error;
+mod project;
+mod serve;
+mod template;
+mod watch;
 
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{exit, Child, Command};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
 
-const USAGE: &str = "Penggunaan:
-  nusa new <nama>                        Buat proyek baru
-  nusa run [-p <paket>]                  Jalankan sebagai aplikasi desktop
-  nusa build web [-p <paket>] [--release]  Build versi web ke dist/
-  nusa serve [dir] [--port <port>]       Sajikan dist/ di http://localhost:8080
-  nusa dev [-p <paket>]                  Desktop: build & jalankan ulang saat kode berubah
-  nusa dev web [-p <paket>] [--port <port>]  Web: build ulang & muat ulang browser otomatis";
+use args::{Args, Spec};
+use error::{Error, Result};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const WASM_TARGET: &str = "wasm32-unknown-unknown";
+
+const USAGE: &str = "Nusa — satu kode Rust untuk desktop dan web.
+
+Penggunaan: nusa <perintah> [opsi]
+
+Perintah:
+  new <nama> [--nusa-path <dir>]            Buat proyek baru (dengan contoh tes)
+  run [-p <paket>] [--release]              Jalankan sebagai aplikasi desktop
+  build web [-p <paket>] [--release]        Build versi web ke dist/
+  build desktop [-p <paket>] [--release]    Build aplikasi desktop
+  serve [dir] [--port <port>]               Sajikan dist/ di http://localhost:8080
+  dev [-p <paket>] [--poll]                 Desktop: build & jalankan ulang saat kode berubah
+  dev web [-p <paket>] [--port <port>] [--poll]
+                                            Web: build ulang & muat ulang browser otomatis
+  test [-p <paket>] [--release] [-- <arg>]  Jalankan tes (cargo test)
+  doctor                                    Periksa toolchain & dependensi platform
+  info                                      Ringkasan proyek dan toolchain
+  clean [-p <paket>] [--all]                Hapus dist/ dan hasil build paket
+
+Opsi umum: -h/--help, -V/--version
+Kode keluar: 0 berhasil, 1 gagal, 2 pemakaian salah, 130 Ctrl+C.";
+
+const PKG: (&str, bool) = ("-p", true);
+const RELEASE: (&str, bool) = ("--release", false);
+const PORT: (&str, bool) = ("--port", true);
+const POLL: (&str, bool) = ("--poll", false);
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let flag = |name: &str| {
-        args.iter()
-            .position(|a| a == name)
-            .and_then(|i| args.get(i + 1))
-            .cloned()
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    match dispatch(&raw) {
+        Ok(()) => {}
+        Err(e) => {
+            eprintln!("error: {e}");
+            exit(e.code);
+        }
+    }
+}
+
+fn dispatch(raw: &[String]) -> Result<()> {
+    let Some(cmd) = raw.first() else {
+        eprintln!("{USAGE}");
+        return Err(Error::usage("perintah wajib diisi").hint("nusa --help"));
     };
-    let result = match args.first().map(String::as_str) {
-        Some("new") => match args.get(1) {
-            Some(name) => new_project(name),
-            None => Err("nama proyek wajib diisi".into()),
-        },
-        Some("run") => {
-            let mut cmd = Command::new("cargo");
-            cmd.arg("run");
-            if let Some(p) = flag("-p") {
-                cmd.args(["-p", &p]);
+    let rest = &raw[1..];
+    // `nusa <perintah> --help` (sebelum `--`).
+    if rest
+        .iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a == "-h" || a == "--help")
+    {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let parse = |spec: Spec, max: usize| -> Result<Args> {
+        let a = Args::parse(rest, spec, max)?;
+        if !a.rest.is_empty() && cmd != "test" {
+            return Err(Error::usage(format!(
+                "nusa {cmd} tidak menerima argumen setelah `--`"
+            )));
+        }
+        Ok(a)
+    };
+    match cmd.as_str() {
+        "-h" | "--help" | "help" => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        "-V" | "--version" | "version" => {
+            parse(&[], 0)?;
+            println!("nusa {VERSION}");
+            Ok(())
+        }
+        "new" => {
+            let a = parse(&[("--nusa-path", true)], 1)?;
+            let name = a
+                .pos(0)
+                .ok_or_else(|| Error::usage("nama proyek wajib diisi").hint("nusa new <nama>"))?;
+            new_project(name, a.value("--nusa-path"))
+        }
+        "run" => {
+            let a = parse(&[PKG, RELEASE], 0)?;
+            let mut cmd = cargo("run", a.value("-p"), a.has("--release"));
+            run(&mut cmd)
+        }
+        "build" => {
+            let a = parse(&[PKG, RELEASE], 1)?;
+            let pkg = a.value("-p");
+            let release = a.has("--release");
+            match a.pos(0) {
+                Some("web") => build_web(pkg, release),
+                Some("desktop") => run(&mut cargo("build", pkg, release)),
+                Some(p @ ("android" | "ios")) => Err(mobile_unsupported(p)),
+                Some(other) => Err(Error::usage(format!("target build tidak dikenal: {other}"))
+                    .hint("target yang tersedia: web, desktop")),
+                None => Err(Error::usage("target build wajib diisi")
+                    .hint("nusa build web   atau   nusa build desktop")),
+            }
+        }
+        "serve" => {
+            let a = parse(&[PORT], 1)?;
+            let port = parse_port(a.value("--port"))?;
+            let dir = PathBuf::from(a.pos(0).unwrap_or("dist"));
+            serve::serve(dir, port, None).map_err(Error::from)
+        }
+        "dev" => {
+            let a = parse(&[PKG, PORT, POLL], 1)?;
+            let poll = a.has("--poll");
+            match a.pos(0) {
+                Some("web") => dev_web(a.value("-p"), parse_port(a.value("--port"))?, poll),
+                Some("desktop") | None => {
+                    if a.has("--port") {
+                        return Err(Error::usage("--port hanya untuk `nusa dev web`"));
+                    }
+                    dev_desktop(a.value("-p"), poll)
+                }
+                Some(p @ ("android" | "ios")) => Err(mobile_unsupported(p)),
+                Some(other) => Err(Error::usage(format!("target dev tidak dikenal: {other}"))
+                    .hint("nusa dev   atau   nusa dev web")),
+            }
+        }
+        "test" => {
+            let a = parse(&[PKG, RELEASE], 0)?;
+            let mut cmd = cargo("test", a.value("-p"), a.has("--release"));
+            if !a.rest.is_empty() {
+                cmd.arg("--").args(&a.rest);
             }
             run(&mut cmd)
         }
-        Some("build") if args.get(1).map(String::as_str) == Some("web") => {
-            build_web(flag("-p"), args.iter().any(|a| a == "--release"))
+        "doctor" => {
+            parse(&[], 0)?;
+            if doctor::report(&doctor::run_checks()) {
+                Ok(())
+            } else {
+                Err(Error::new("ada pemeriksaan yang gagal")
+                    .hint("ikuti saran (→) di atas, lalu jalankan `nusa doctor` lagi"))
+            }
         }
-        Some("serve") => {
-            let dir = args
-                .get(1)
-                .filter(|a| !a.starts_with('-'))
-                .cloned()
-                .unwrap_or("dist".into());
-            parse_port(flag("--port")).and_then(|port| serve(PathBuf::from(dir), port, None))
+        "info" => {
+            parse(&[], 0)?;
+            info();
+            Ok(())
         }
-        Some("dev") if args.get(1).map(String::as_str) == Some("web") => {
-            parse_port(flag("--port")).and_then(|port| dev_web(flag("-p"), port))
+        "clean" => {
+            let a = parse(&[PKG, ("--all", false)], 0)?;
+            clean(a.value("-p"), a.has("--all"))
         }
-        Some("dev") => dev_desktop(flag("-p")),
-        _ => {
-            println!("{USAGE}");
-            return;
-        }
-    };
-    if let Err(e) = result {
-        eprintln!("error: {e}");
-        exit(1);
+        other => Err(
+            Error::usage(format!("perintah tidak dikenal: {other}")).hint(
+                suggest(other).map_or_else(
+                    || "lihat daftar perintah: nusa --help".to_string(),
+                    |s| format!("maksud Anda `nusa {s}`?"),
+                ),
+            ),
+        ),
     }
+}
+
+const COMMANDS: &[&str] = &[
+    "new", "run", "build", "serve", "dev", "test", "doctor", "info", "clean", "help", "version",
+];
+
+/// Perintah terdekat (jarak edit ≤ 2) untuk salah ketik.
+fn suggest(input: &str) -> Option<&'static str> {
+    fn distance(a: &str, b: &str) -> usize {
+        let b: Vec<char> = b.chars().collect();
+        let mut prev: Vec<usize> = (0..=b.len()).collect();
+        for (i, ca) in a.chars().enumerate() {
+            let mut cur = vec![i + 1];
+            for (j, cb) in b.iter().enumerate() {
+                let sub = prev[j] + usize::from(ca != *cb);
+                cur.push(sub.min(prev[j + 1] + 1).min(cur[j] + 1));
+            }
+            prev = cur;
+        }
+        prev[b.len()]
+    }
+    COMMANDS
+        .iter()
+        .map(|c| (distance(input, c), *c))
+        .filter(|(d, _)| *d <= 2)
+        .min()
+        .map(|(_, c)| c)
+}
+
+fn mobile_unsupported(platform: &str) -> Error {
+    let prereq = match platform {
+        "android" => {
+            "Android SDK (ANDROID_HOME), NDK (ANDROID_NDK_HOME), target aarch64-linux-android"
+        }
+        _ => "macOS dengan Xcode, target aarch64-apple-ios",
+    };
+    Error::new(format!(
+        "`{platform}` belum didukung CLI: backend {platform} masih experimental \
+         (belum ada bukti build → install → runtime, lihat ADR-007)"
+    ))
+    .hint(format!(
+        "prasyarat yang nanti dibutuhkan: {prereq}\nperiksa toolchain Anda: nusa doctor"
+    ))
 }
 
 /// Port dari `--port`; default 8080. 0 ditolak (port acak tidak berguna
 /// untuk dibuka di browser).
-fn parse_port(arg: Option<String>) -> Result<u16, String> {
+fn parse_port(arg: Option<&str>) -> Result<u16> {
     match arg {
         None => Ok(8080),
         Some(p) => match p.parse::<u16>() {
             Ok(n) if n > 0 => Ok(n),
-            _ => Err(format!("port tidak valid: {p:?} (harus 1-65535)")),
+            _ => Err(Error::usage(format!(
+                "port tidak valid: {p:?} (harus 1-65535)"
+            ))),
         },
     }
 }
 
-/// Nama paket yang aman dipakai sebagai nama crate, nama folder, dan nama
-/// file: `[A-Za-z0-9_-]`, diawali huruf, maks. 64, bukan kata kunci Rust/nama
-/// crate bawaan/nama perangkat Windows.
-fn validate_package_name(name: &str) -> Result<(), String> {
-    const RESERVED: &[&str] = &[
-        "self",
-        "super",
-        "crate",
-        "Self",
-        "std",
-        "core",
-        "alloc",
-        "proc_macro",
-        "test",
-        "fn",
-        "mod",
-        "struct",
-        "enum",
-        "impl",
-        "use",
-        "pub",
-        "let",
-        "match",
-        "async",
-        "await",
-        "dyn",
-        "type",
-        "loop",
-        "while",
-        "for",
-        "if",
-        "else",
-        "return",
-        "static",
-        "const",
-        "con",
-        "prn",
-        "aux",
-        "nul",
-        "com1",
-        "com2",
-        "com3",
-        "com4",
-        "com5",
-        "com6",
-        "com7",
-        "com8",
-        "com9",
-        "lpt1",
-        "lpt2",
-        "lpt3",
-        "lpt4",
-        "lpt5",
-        "lpt6",
-        "lpt7",
-        "lpt8",
-        "lpt9",
-    ];
-    let err = |why: &str| Err(format!("nama paket {name:?} tidak valid: {why}"));
-    if name.is_empty() || name.len() > 64 {
-        return err("panjang harus 1-64 karakter");
-    }
-    if !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
-        return err("harus diawali huruf");
-    }
-    if !name
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
-        return err("hanya huruf, angka, '-' dan '_'");
-    }
-    if RESERVED.contains(&name.to_ascii_lowercase().as_str()) || RESERVED.contains(&name) {
-        return err("nama ini dicadangkan");
-    }
-    Ok(())
-}
-
-/// String TOML dasar dengan escape (untuk NUSA_PATH di Cargo.toml).
-fn toml_string(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c if c.is_control() => out.push_str(&format!("\\u{:04X}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-fn run(cmd: &mut Command) -> Result<(), String> {
-    let status = cmd
-        .status()
-        .map_err(|e| format!("gagal menjalankan {cmd:?}: {e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("perintah gagal: {cmd:?}"))
-    }
-}
-
-fn new_project(name: &str) -> Result<(), String> {
-    validate_package_name(name)?;
-    let dir = Path::new(name);
-    if dir.exists() {
-        return Err(format!("folder '{name}' sudah ada"));
-    }
-    fs::create_dir(dir).map_err(|e| format!("gagal membuat folder '{name}': {e}"))?;
-    fs::create_dir(dir.join("src")).map_err(|e| e.to_string())?;
-    let nusa_dep = match std::env::var("NUSA_PATH") {
-        Ok(p) => format!("{{ path = {} }}", toml_string(&format!("{p}/crates/nusa"))),
-        Err(_) => "\"0.1\"".into(),
-    };
-    let files = [
-        (
-            "Cargo.toml",
-            format!(
-                "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
-                 [dependencies]\nnusa = {nusa_dep}\n"
-            ),
-        ),
-        (
-            "src/main.rs",
-            format!(
-                r#"use nusa::prelude::*;
-
-fn main() {{
-    nusa::launch(Config::new("{name}"), || {{
-        let count = Signal::new(0);
-        move || {{
-            let c = count.clone();
-            div()
-                .child(h1().child("Halo dari Nusa!"))
-                .child(button()
-                    .child(format!("Diklik {{}} kali", count.get()))
-                    .on_click(move || c.update(|n| *n += 1)))
-                .into()
-        }}
-    }});
-}}
-"#
-            ),
-        ),
-        (".gitignore", "/target\ndist/\n".into()),
-    ];
-    for (path, content) in files {
-        fs::write(dir.join(path), content).map_err(|e| e.to_string())?;
-    }
-    println!("Proyek '{name}' dibuat.\n\n  cd {name}\n  nusa run          # desktop\n  nusa build web    # web\n  nusa serve");
-    Ok(())
-}
-
-fn package_name(pkg: &Option<String>) -> Result<String, String> {
-    if let Some(p) = pkg {
-        validate_package_name(p)?;
-        return Ok(p.clone());
-    }
-    let toml = fs::read_to_string("Cargo.toml")
-        .map_err(|_| "Cargo.toml tidak ditemukan; pakai -p <paket>")?;
-    toml.lines()
-        .skip_while(|l| l.trim() != "[package]")
-        .find_map(|l| {
-            l.trim().strip_prefix("name").map(|r| {
-                r.trim_start_matches([' ', '='])
-                    .trim_matches('"')
-                    .to_string()
-            })
-        })
-        .ok_or_else(|| "nama paket tidak ditemukan; pakai -p <paket>".to_string())
-        .and_then(|n| validate_package_name(&n).map(|_| n))
-}
-
-fn target_dir() -> PathBuf {
-    let out = Command::new("cargo")
-        .args(["metadata", "--format-version", "1", "--no-deps"])
-        .output()
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-        .unwrap_or_default();
-    out.split("\"target_directory\":\"")
-        .nth(1)
-        .and_then(|r| r.split('"').next())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("target"))
-}
-
-fn build_web(pkg: Option<String>, release: bool) -> Result<(), String> {
-    let name = package_name(&pkg)?;
+fn cargo(sub: &str, pkg: Option<&str>, release: bool) -> Command {
     let mut cmd = Command::new("cargo");
-    cmd.args(["build", "-p", &name, "--target", "wasm32-unknown-unknown"]);
+    cmd.arg(sub);
+    if let Some(p) = pkg {
+        cmd.args(["-p", p]);
+    }
     if release {
         cmd.arg("--release");
     }
+    cmd
+}
+
+fn describe(cmd: &Command) -> String {
+    std::iter::once(cmd.get_program())
+        .chain(cmd.get_args())
+        .map(|s| s.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn run(cmd: &mut Command) -> Result<()> {
+    let status = cmd.status().map_err(|e| {
+        let e = Error::new(format!("gagal menjalankan `{}`: {e}", describe(cmd)));
+        if cmd.get_program() == "cargo" {
+            e.hint("pasang Rust: https://rustup.rs")
+        } else {
+            e
+        }
+    })?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(Error::new(format!("perintah gagal: `{}`", describe(cmd))))
+    }
+}
+
+fn new_project(name: &str, nusa_path: Option<&str>) -> Result<()> {
+    let src = template::resolve_source(nusa_path)?;
+    template::create(name, &src)?;
+    let dep = match &src {
+        template::NusaSource::Path(p) => format!("nusa dari {}", p.display()),
+        template::NusaSource::Version(v) => {
+            eprintln!(
+                "peringatan: repo Nusa tidak ditemukan; memakai nusa = \"{v}\" dari crates.io.\n  \
+                 saran: pakai --nusa-path <repo> atau NUSA_PATH bila belum dipublikasikan"
+            );
+            format!("nusa {v} dari crates.io")
+        }
+    };
+    println!(
+        "Proyek '{name}' dibuat ({dep}).\n\n  cd {name}\n  nusa run          # desktop\n  \
+         nusa dev web      # web dengan muat ulang otomatis\n  nusa test         # tes"
+    );
+    Ok(())
+}
+
+fn rustup_has_target(target: &str) -> Option<bool> {
+    doctor::probe("rustup", &["target", "list", "--installed"])
+        .map(|l| l.lines().any(|t| t.trim() == target))
+}
+
+fn build_web(pkg: Option<&str>, release: bool) -> Result<()> {
+    let name = project::package_name(pkg)?;
+    // Prasyarat diperiksa sebelum build agar pesannya jelas.
+    if rustup_has_target(WASM_TARGET) == Some(false) {
+        return Err(Error::new(format!("target {WASM_TARGET} belum terpasang"))
+            .hint(format!("rustup target add {WASM_TARGET}")));
+    }
+    let lock = project::read_lock().and_then(|l| project::lock_version(&l, "wasm-bindgen"));
+    let cli = project::wasm_bindgen_cli_version();
+    project::check_wasm_bindgen(cli.as_deref(), lock.as_deref())?;
+
+    let mut cmd = cargo("build", Some(&name), release);
+    cmd.args(["--target", WASM_TARGET]);
     run(&mut cmd)?;
     let profile = if release { "release" } else { "debug" };
-    let wasm = target_dir()
-        .join("wasm32-unknown-unknown")
+    let wasm = project::target_dir()
+        .join(WASM_TARGET)
         .join(profile)
         .join(format!("{}.wasm", name.replace('-', "_")));
     let wasm = if wasm.exists() {
@@ -288,7 +321,13 @@ fn build_web(pkg: Option<String>, release: bool) -> Result<(), String> {
     } else {
         wasm.with_file_name(format!("{name}.wasm"))
     };
-    fs::create_dir_all("dist").map_err(|e| e.to_string())?;
+    if !wasm.exists() {
+        return Err(
+            Error::new(format!("hasil build tidak ditemukan: {}", wasm.display()))
+                .hint("pastikan paket ini binary (punya src/main.rs), bukan library"),
+        );
+    }
+    fs::create_dir_all("dist").map_err(|e| Error::new(format!("gagal membuat dist/: {e}")))?;
     run(Command::new("wasm-bindgen").arg(&wasm).args([
         "--target",
         "web",
@@ -297,8 +336,7 @@ fn build_web(pkg: Option<String>, release: bool) -> Result<(), String> {
         "dist",
         "--out-name",
         "app",
-    ]))
-    .map_err(|e| format!("{e}\nPasang dulu: cargo install wasm-bindgen-cli"))?;
+    ]))?;
     fs::write(
         "dist/index.html",
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
@@ -307,189 +345,19 @@ fn build_web(pkg: Option<String>, release: bool) -> Result<(), String> {
          <body><div id=\"app\"></div><script type=\"module\">\
          import init from './app.js'; init();</script></body></html>\n",
     )
-    .map_err(|e| e.to_string())?;
+    .map_err(|e| Error::new(format!("gagal menulis dist/index.html: {e}")))?;
     println!("Selesai: dist/ siap disajikan (nusa serve).");
     Ok(())
 }
 
-const RELOAD_JS: &str = "<script>(function(){let v=null;setInterval(async()=>{try{\
-const r=await fetch('/__nusa/version');const t=await r.text();\
-if(v!==null&&t!==v)location.reload();v=t;}catch(e){}},400);})();</script>";
-
-/// Decode `%XX` pada path URL. `None` bila encoding rusak atau hasilnya
-/// bukan UTF-8.
-fn percent_decode(s: &str) -> Option<String> {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' {
-            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
+fn watcher(poll: bool) -> Result<watch::Watcher> {
+    let w = watch::Watcher::new(Path::new("."), poll).map_err(Error::from)?;
+    println!("[nusa dev] mengawasi perubahan ({}).", w.mode());
+    Ok(w)
 }
 
-/// Ubah path URL menjadi file di dalam `root` (sudah dikanonikalisasi).
-/// Menolak `..`, segmen tersembunyi (`.git`), backslash, NUL, dan symlink yang
-/// mengarah keluar dari `root`.
-fn resolve_path(root: &Path, url_path: &str) -> Option<PathBuf> {
-    let path = url_path.split(['?', '#']).next().unwrap_or("/");
-    let path = percent_decode(path)?;
-    if !path.starts_with('/') || path.contains(['\\', '\0']) {
-        return None;
-    }
-    let mut file = root.to_path_buf();
-    for seg in path.split('/').filter(|s| !s.is_empty()) {
-        if seg.starts_with('.') || seg.contains(':') {
-            return None;
-        }
-        file.push(seg);
-    }
-    let mut file = file.canonicalize().ok()?;
-    if file.is_dir() {
-        file = file.join("index.html").canonicalize().ok()?;
-    }
-    (file.starts_with(root) && file.is_file()).then_some(file)
-}
-
-/// Sajikan folder (hanya di 127.0.0.1). Bila `version` diisi, halaman HTML
-/// disuntik skrip yang memuat ulang halaman setiap kali versi berubah.
-fn serve(dir: PathBuf, port: u16, version: Option<Arc<AtomicU64>>) -> Result<(), String> {
-    let root = dir
-        .canonicalize()
-        .map_err(|e| format!("folder {} tidak bisa dibuka: {e}", dir.display()))?;
-    let listener = TcpListener::bind(("127.0.0.1", port))
-        .map_err(|e| format!("tidak bisa memakai port {port}: {e}"))?;
-    println!("Menyajikan {} di http://localhost:{port}", dir.display());
-    for stream in listener.incoming().flatten() {
-        let root = root.clone();
-        let version = version.clone();
-        // Satu thread per koneksi + batas waktu: klien lambat tidak memblokir server.
-        std::thread::spawn(move || {
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-            let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
-            handle(&stream, &root, version.as_deref());
-        });
-    }
-    Ok(())
-}
-
-fn respond(mut out: &std::net::TcpStream, status: &str, mime: &str, body: &[u8], head: bool) {
-    let _ = write!(
-        out,
-        "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nCache-Control: no-store\r\n\
-         X-Content-Type-Options: nosniff\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
-    );
-    if !head {
-        let _ = out.write_all(body);
-    }
-}
-
-fn handle(stream: &std::net::TcpStream, root: &Path, version: Option<&AtomicU64>) {
-    let mut reader = BufReader::new(stream.take(8192));
-    let mut line = String::new();
-    if reader.read_line(&mut line).is_err() {
-        return;
-    }
-    let mut parts = line.split_whitespace();
-    let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-    let head = method == "HEAD";
-    if method != "GET" && !head {
-        return respond(stream, "405 Method Not Allowed", "text/plain", b"", false);
-    }
-    if let (Some(v), "/__nusa/version") = (version, target) {
-        let body = v.load(Ordering::SeqCst).to_string();
-        return respond(stream, "200 OK", "text/plain", body.as_bytes(), head);
-    }
-    let Some(file) = resolve_path(root, target) else {
-        return respond(
-            stream,
-            "404 Not Found",
-            "text/plain",
-            b"tidak ditemukan",
-            head,
-        );
-    };
-    let Ok(mut body) = fs::read(&file) else {
-        return respond(
-            stream,
-            "404 Not Found",
-            "text/plain",
-            b"tidak ditemukan",
-            head,
-        );
-    };
-    let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("");
-    if version.is_some() && ext == "html" {
-        body.extend_from_slice(RELOAD_JS.as_bytes());
-    }
-    let mime = match ext {
-        "html" => "text/html; charset=utf-8",
-        "js" | "mjs" => "text/javascript",
-        "wasm" => "application/wasm",
-        "css" => "text/css",
-        "json" => "application/json",
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "ico" => "image/x-icon",
-        _ => "application/octet-stream",
-    };
-    respond(stream, "200 OK", mime, &body, head);
-}
-
-/// Waktu modifikasi terbaru dari file sumber di bawah `dir`.
-fn latest_change(dir: &Path) -> SystemTime {
-    let mut latest = SystemTime::UNIX_EPOCH;
-    let Ok(entries) = fs::read_dir(dir) else {
-        return latest;
-    };
-    for e in entries.flatten() {
-        let path = e.path();
-        let name = e.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with('.') || name == "target" || name == "dist" {
-            continue;
-        }
-        let t = if path.is_dir() {
-            latest_change(&path)
-        } else if matches!(
-            path.extension().and_then(|x| x.to_str()),
-            Some("rs" | "toml" | "css" | "html" | "js")
-        ) {
-            e.metadata()
-                .and_then(|m| m.modified())
-                .unwrap_or(SystemTime::UNIX_EPOCH)
-        } else {
-            continue;
-        };
-        latest = latest.max(t);
-    }
-    latest
-}
-
-/// Tunggu sampai ada file yang berubah.
-fn wait_for_change(since: SystemTime) -> SystemTime {
-    loop {
-        std::thread::sleep(Duration::from_millis(300));
-        let t = latest_change(Path::new("."));
-        if t > since {
-            // Beri jeda agar editor selesai menyimpan semua file.
-            std::thread::sleep(Duration::from_millis(150));
-            return latest_change(Path::new("."));
-        }
-    }
-}
-
-fn dev_desktop(pkg: Option<String>) -> Result<(), String> {
-    let name = package_name(&pkg)?;
+fn dev_desktop(pkg: Option<&str>, poll: bool) -> Result<()> {
+    let name = project::package_name(pkg)?;
     let child: Arc<Mutex<Option<Child>>> = Default::default();
     let c = child.clone();
     // Ctrl+C / SIGTERM / SIGHUP: hentikan aplikasi yang dijalankan sebelum keluar.
@@ -500,8 +368,11 @@ fn dev_desktop(pkg: Option<String>) -> Result<(), String> {
         }
         exit(130);
     })
-    .map_err(|e| format!("gagal memasang handler Ctrl+C: {e}"))?;
-    let mut stamp = latest_change(Path::new("."));
+    .map_err(|e| Error::new(format!("gagal memasang handler Ctrl+C: {e}")))?;
+    let w = watcher(poll)?;
+    let exe = project::target_dir()
+        .join("debug")
+        .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     loop {
         println!("[nusa dev] build {name}...");
         if run(Command::new("cargo").args(["build", "-p", &name])).is_ok() {
@@ -510,9 +381,6 @@ fn dev_desktop(pkg: Option<String>) -> Result<(), String> {
                 let _ = c.kill();
                 let _ = c.wait();
             }
-            let exe = target_dir()
-                .join("debug")
-                .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
             match Command::new(&exe).spawn() {
                 Ok(c) => {
                     println!("[nusa dev] berjalan. Simpan file untuk memuat ulang (Ctrl+C untuk berhenti).");
@@ -525,26 +393,26 @@ fn dev_desktop(pkg: Option<String>) -> Result<(), String> {
                 "[nusa dev] build gagal; aplikasi lama tetap berjalan. Perbaiki lalu simpan lagi."
             );
         }
-        stamp = wait_for_change(stamp);
+        w.wait(None);
     }
 }
 
-fn dev_web(pkg: Option<String>, port: u16) -> Result<(), String> {
+fn dev_web(pkg: Option<&str>, port: u16, poll: bool) -> Result<()> {
     let version = Arc::new(AtomicU64::new(0));
-    build_web(pkg.clone(), false)?;
+    build_web(pkg, false)?;
     let v = version.clone();
     std::thread::spawn(move || {
-        if let Err(e) = serve(PathBuf::from("dist"), port, Some(v)) {
-            eprintln!("[nusa dev] server gagal: {e}");
+        if let Err(e) = serve::serve(PathBuf::from("dist"), port, Some(v)) {
+            eprintln!("error: server gagal: {e}");
             exit(1);
         }
     });
+    let w = watcher(poll)?;
     println!("[nusa dev] buka http://localhost:{port} — halaman dimuat ulang otomatis saat kode berubah.");
-    let mut stamp = latest_change(Path::new("."));
     loop {
-        stamp = wait_for_change(stamp);
+        w.wait(None);
         println!("[nusa dev] perubahan terdeteksi, build ulang...");
-        match build_web(pkg.clone(), false) {
+        match build_web(pkg, false) {
             Ok(()) => {
                 version.fetch_add(1, Ordering::SeqCst);
             }
@@ -553,84 +421,139 @@ fn dev_web(pkg: Option<String>, port: u16) -> Result<(), String> {
     }
 }
 
+fn info() {
+    let line = |k: &str, v: &str| println!("  {k:<26} {v}");
+    let or = |v: Option<String>| v.unwrap_or_else(|| "-".into());
+    println!("Nusa CLI {VERSION}");
+    line(
+        "platform host",
+        &format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+    );
+    line("rustc", &or(doctor::probe("rustc", &["--version"])));
+    line("cargo", &or(doctor::probe("cargo", &["--version"])));
+    line("wasm-bindgen CLI", &or(project::wasm_bindgen_cli_version()));
+    println!("\nProyek");
+    match project::package_name(None) {
+        Ok(n) => line("paket", &n),
+        Err(e) => line("paket", &format!("- ({})", e.message)),
+    }
+    let meta = project::metadata();
+    line(
+        "root workspace",
+        &or(meta
+            .as_ref()
+            .map(|m| m.workspace_root.display().to_string())),
+    );
+    line(
+        "folder target",
+        &or(meta.as_ref().map(|m| m.target_dir.display().to_string())),
+    );
+    let lock = project::read_lock();
+    let ver = |n: &str| or(lock.as_deref().and_then(|l| project::lock_version(l, n)));
+    line("nusa (Cargo.lock)", &ver("nusa"));
+    line("wasm-bindgen (Cargo.lock)", &ver("wasm-bindgen"));
+    line(
+        "dist/",
+        if Path::new("dist/index.html").is_file() {
+            "ada"
+        } else {
+            "belum dibuild"
+        },
+    );
+    println!("\nJalankan `nusa doctor` untuk pemeriksaan lengkap.");
+}
+
+fn clean(pkg: Option<&str>, all: bool) -> Result<()> {
+    if Path::new("dist").is_dir() {
+        fs::remove_dir_all("dist")
+            .map_err(|e| Error::new(format!("gagal menghapus dist/: {e}")))?;
+        println!("dist/ dihapus.");
+    }
+    if all {
+        return run(Command::new("cargo").arg("clean"));
+    }
+    let name = project::package_name(pkg)?;
+    run(Command::new("cargo").args(["clean", "-p", &name]))?;
+    // Hasil build web; abaikan bila belum pernah dibuild untuk wasm32.
+    if project::target_dir().join(WASM_TARGET).is_dir() {
+        run(Command::new("cargo").args(["clean", "-p", &name, "--target", WASM_TARGET]))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn package_names() {
-        for ok in ["app", "todo-nusa", "my_app2", "A"] {
-            assert!(validate_package_name(ok).is_ok(), "{ok}");
-        }
-        for bad in [
-            "", "1app", "-app", "../x", "a/b", "a b", "a\"b", "a.b", "self", "std", "CON", "nul",
-            "é", "a\nb",
-        ] {
-            assert!(validate_package_name(bad).is_err(), "{bad:?}");
-        }
-        assert!(validate_package_name(&"a".repeat(65)).is_err());
+    fn v(s: &[&str]) -> Vec<String> {
+        s.iter().map(|x| x.to_string()).collect()
     }
 
-    #[test]
-    fn toml_escaping() {
-        assert_eq!(toml_string(r#"C:\x"y"#), r#""C:\\x\"y""#);
-        assert_eq!(toml_string("a\nb"), "\"a\\u000Ab\"");
+    fn code(s: &[&str]) -> i32 {
+        dispatch(&v(s)).err().map_or(0, |e| e.code)
     }
 
     #[test]
     fn ports() {
-        assert_eq!(parse_port(None), Ok(8080));
-        assert_eq!(parse_port(Some("3000".into())), Ok(3000));
+        assert_eq!(parse_port(None).unwrap(), 8080);
+        assert_eq!(parse_port(Some("3000")).unwrap(), 3000);
         for bad in ["0", "65536", "-1", "abc", ""] {
-            assert!(parse_port(Some(bad.into())).is_err(), "{bad}");
+            assert_eq!(parse_port(Some(bad)).unwrap_err().code, 2, "{bad}");
         }
     }
 
     #[test]
-    fn percent_decoding() {
-        assert_eq!(percent_decode("/a%20b").as_deref(), Some("/a b"));
-        assert_eq!(percent_decode("/%2e%2e/x").as_deref(), Some("/../x"));
-        assert_eq!(percent_decode("/%zz"), None);
-        assert_eq!(percent_decode("/%2"), None);
-        assert_eq!(percent_decode("/%ff"), None);
-    }
-
-    #[test]
-    fn path_confinement() {
-        let base = std::env::temp_dir().join(format!("nusa-serve-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        let root = base.join("dist");
-        fs::create_dir_all(root.join("sub")).unwrap();
-        fs::write(root.join("index.html"), "i").unwrap();
-        fs::write(root.join("sub/index.html"), "s").unwrap();
-        fs::write(root.join("app.js"), "j").unwrap();
-        fs::write(root.join(".env"), "rahasia").unwrap();
-        fs::write(base.join("rahasia.txt"), "r").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(base.join("rahasia.txt"), root.join("tautan.txt")).unwrap();
-        let root = root.canonicalize().unwrap();
-
-        let ok = |p: &str| resolve_path(&root, p).map(|f| fs::read_to_string(f).unwrap());
-        assert_eq!(ok("/").as_deref(), Some("i"));
-        assert_eq!(ok("/index.html?v=1").as_deref(), Some("i"));
-        assert_eq!(ok("/sub/").as_deref(), Some("s"));
-        assert_eq!(ok("/app%2Ejs").as_deref(), Some("j"));
+    fn usage_errors_exit_with_code_2() {
+        // Sebelum Fase 4 semua ini keluar dengan kode 0.
         for bad in [
-            "/../rahasia.txt",
-            "/%2e%2e/rahasia.txt",
-            "/sub/../../rahasia.txt",
-            "/..%2frahasia.txt",
-            "/..\\rahasia.txt",
-            "/.env",
-            "/tautan.txt",
-            "/tidak-ada",
-            "rahasia.txt",
-            "/a%00b",
-            "/%zz",
-            "/C:/x",
+            &[][..],
+            &["foo"],
+            &["build"],
+            &["build", "mobile"],
+            &["build", "web", "--relase"],
+            &["run", "ekstra"],
+            &["serve", "--port"],
+            &["serve", "--port", "0"],
+            &["dev", "--port", "3000"],
+            &["doctor", "--x"],
+            &["--version", "x"],
+            &["new"],
+            &["new", "../luar"],
+            &["run", "--", "x"],
         ] {
-            assert_eq!(ok(bad), None, "{bad}");
+            assert_eq!(code(bad), 2, "{bad:?}");
         }
-        let _ = fs::remove_dir_all(base);
+        for ok in [
+            &["--help"][..],
+            &["-h"],
+            &["help"],
+            &["build", "--help"],
+            &["--version"],
+            &["-V"],
+        ] {
+            assert_eq!(code(ok), 0, "{ok:?}");
+        }
+    }
+
+    #[test]
+    fn mobile_targets_explain_prerequisites() {
+        for p in ["android", "ios"] {
+            let e = dispatch(&v(&["build", p])).unwrap_err();
+            assert_eq!(e.code, 1);
+            assert!(e.message.contains("experimental"), "{e}");
+            assert!(e.hint.as_deref().unwrap().contains("nusa doctor"), "{e}");
+        }
+        let e = dispatch(&v(&["build", "android"])).unwrap_err();
+        assert!(e.to_string().contains("ANDROID_HOME"), "{e}");
+    }
+
+    #[test]
+    fn typos_get_suggestions() {
+        assert_eq!(suggest("biuld"), Some("build"));
+        assert_eq!(suggest("doctr"), Some("doctor"));
+        assert_eq!(suggest("serv"), Some("serve"));
+        assert_eq!(suggest("deploy"), None);
+        let e = dispatch(&v(&["tset"])).unwrap_err();
+        assert!(e.to_string().contains("nusa test"), "{e}");
     }
 }

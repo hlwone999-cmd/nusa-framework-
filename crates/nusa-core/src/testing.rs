@@ -16,6 +16,29 @@
 //! });
 //! app.click("#tambah").unwrap();
 //! assert_eq!(app.text("#tambah").as_deref(), Some("1"));
+//! app.assert_text("button#tambah", "1"); // gagal dengan pesan + HTML
+//! ```
+//!
+//! Selektor: `tag`, `*`, `#id`, `.kelas`, `[attr]`, `[attr=nilai]`,
+//! gabungannya (`button.utama[type=submit]`), keturunan (`ul li`), dan anak
+//! langsung (`ul > li`). Selektor lain (mis. `:hover`, `a, b`) membuat tes
+//! panic dengan pesan jelas, bukan diam-diam tidak cocok.
+//!
+//! [`interval`](crate::interval) berjalan di jam palsu yang hanya maju lewat
+//! [`TestApp::advance`]:
+//!
+//! ```
+//! use nusa_core::prelude::*;
+//! use nusa_core::testing::TestApp;
+//!
+//! let app = TestApp::new(|| {
+//!     let detik = Signal::new(0);
+//!     let d = detik.clone();
+//!     interval(1000, move || d.update(|x| *x += 1));
+//!     move || p().child(detik.get()).into()
+//! });
+//! app.advance(3000);
+//! app.assert_text("p", "3");
 //! ```
 //!
 //! Perilaku yang ditiru sama dengan `nusa.js` di webview native: event
@@ -23,7 +46,7 @@
 //! `forward`, `replace`), dan `js::eval` dijawab oleh [`TestApp::on_eval`]
 //! (bawaan: gagal dengan pesan jelas).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::rc::Rc;
@@ -32,6 +55,7 @@ use crate::node::{Event, Node};
 use crate::renderer::{Driver, Incoming, RenderError, Renderer};
 use crate::router::normalize;
 use crate::runtime::{NodeId, Patch, Runtime};
+use crate::timer::Timer;
 
 #[derive(Debug, Clone)]
 enum Kind {
@@ -311,43 +335,206 @@ impl Dom {
         }
     }
 
-    /// Cari elemen terpasang pertama (urutan dokumen) yang cocok dengan
-    /// selektor sederhana: `#id`, `.kelas`, `tag`, atau `[attr=nilai]`.
-    fn find(&self, sel: &str) -> Option<NodeId> {
+    /// Elemen terpasang yang cocok dengan `sel`, urutan dokumen.
+    fn find_all(&self, sel: &str) -> Vec<NodeId> {
+        let parts =
+            parse_selector(sel).unwrap_or_else(|e| panic!("selektor {sel:?} tidak valid: {e}"));
+        let mut out = Vec::new();
         let mut stack = vec![0];
         while let Some(id) = stack.pop() {
-            let n = self.nodes.get(&id)?;
-            if id != 0 && matches(&n.kind, sel) {
-                return Some(id);
+            let Some(n) = self.nodes.get(&id) else {
+                continue;
+            };
+            if id != 0 && self.matches(id, &parts) {
+                out.push(id);
             }
             stack.extend(n.children.iter().rev());
         }
-        None
+        out
+    }
+
+    fn find(&self, sel: &str) -> Option<NodeId> {
+        self.find_all(sel).into_iter().next()
+    }
+
+    fn matches(&self, id: NodeId, parts: &[(Comb, Compound)]) -> bool {
+        let Some(((comb, last), rest)) = parts.split_last() else {
+            return false;
+        };
+        self.nodes.get(&id).is_some_and(|n| last.matches(&n.kind)) && self.match_up(id, rest, *comb)
+    }
+
+    /// Cocokkan `rest` (kanan ke kiri) pada leluhur `id`; `comb` = hubungan
+    /// `id` dengan bagian terakhir `rest`.
+    fn match_up(&self, id: NodeId, rest: &[(Comb, Compound)], comb: Comb) -> bool {
+        let Some(((next_comb, c), before)) = rest.split_last() else {
+            return true;
+        };
+        let mut cur = self.nodes.get(&id).and_then(|n| n.parent);
+        while let Some(p) = cur.filter(|p| *p != 0) {
+            let Some(n) = self.nodes.get(&p) else {
+                return false;
+            };
+            if c.matches(&n.kind) && self.match_up(p, before, *next_comb) {
+                return true;
+            }
+            if comb == Comb::Child {
+                return false;
+            }
+            cur = n.parent;
+        }
+        false
     }
 }
 
-fn matches(kind: &Kind, sel: &str) -> bool {
-    let Kind::Element { tag, attrs, .. } = kind else {
-        return false;
-    };
-    let attr = |name: &str| {
-        attrs
-            .iter()
-            .find(|(n, _)| n == name)
-            .map(|(_, v)| v.as_str())
-    };
-    if let Some(id) = sel.strip_prefix('#') {
-        attr("id") == Some(id)
-    } else if let Some(class) = sel.strip_prefix('.') {
-        attr("class").is_some_and(|c| c.split_whitespace().any(|x| x == class))
-    } else if let Some(inner) = sel.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        match inner.split_once('=') {
-            Some((k, v)) => attr(k) == Some(v.trim_matches('"')),
-            None => attr(inner).is_some(),
-        }
-    } else {
-        tag.eq_ignore_ascii_case(sel)
+/// Hubungan dengan bagian selektor sebelumnya.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Comb {
+    /// `a b`
+    Descendant,
+    /// `a > b`
+    Child,
+}
+
+/// Satu selektor majemuk: `tag#id.kelas[attr=nilai]`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Compound {
+    tag: Option<String>,
+    id: Option<String>,
+    classes: Vec<String>,
+    attrs: Vec<(String, Option<String>)>,
+}
+
+impl Compound {
+    fn is_empty(&self) -> bool {
+        *self == Compound::default()
     }
+
+    fn matches(&self, kind: &Kind) -> bool {
+        let Kind::Element { tag, attrs, .. } = kind else {
+            return false;
+        };
+        let attr = |name: &str| {
+            attrs
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.as_str())
+        };
+        self.tag
+            .as_ref()
+            .is_none_or(|t| t == "*" || t.eq_ignore_ascii_case(tag))
+            && self.id.as_ref().is_none_or(|i| attr("id") == Some(i))
+            && self
+                .classes
+                .iter()
+                .all(|c| attr("class").is_some_and(|have| have.split_whitespace().any(|x| x == c)))
+            && self.attrs.iter().all(|(k, v)| match v {
+                Some(v) => attr(k) == Some(v),
+                None => attr(k).is_some(),
+            })
+    }
+}
+
+/// Selektor yang didukung: `tag`, `*`, `#id`, `.kelas`, `[attr]`,
+/// `[attr=nilai]`/`[attr="nilai"]`, digabung (`button.utama[type=submit]`),
+/// keturunan (`ul li`), dan anak langsung (`ul > li`).
+fn parse_selector(sel: &str) -> Result<Vec<(Comb, Compound)>, String> {
+    fn ident(chars: &[char], i: &mut usize) -> Result<String, String> {
+        let start = *i;
+        while *i < chars.len() && (chars[*i].is_alphanumeric() || matches!(chars[*i], '-' | '_')) {
+            *i += 1;
+        }
+        if *i == start {
+            return Err(format!("nama diharapkan di posisi {start}"));
+        }
+        Ok(chars[start..*i].iter().collect())
+    }
+    let chars: Vec<char> = sel.chars().collect();
+    let mut parts = Vec::new();
+    let mut cur = Compound::default();
+    let mut comb = Comb::Descendant;
+    let flush = |cur: &mut Compound, comb: &mut Comb, parts: &mut Vec<(Comb, Compound)>| {
+        if !cur.is_empty() {
+            parts.push((*comb, std::mem::take(cur)));
+            *comb = Comb::Descendant;
+        }
+    };
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            c if c.is_whitespace() => {
+                flush(&mut cur, &mut comb, &mut parts);
+                i += 1;
+            }
+            '>' => {
+                flush(&mut cur, &mut comb, &mut parts);
+                if parts.is_empty() || comb == Comb::Child {
+                    return Err("`>` harus berada di antara dua selektor".into());
+                }
+                comb = Comb::Child;
+                i += 1;
+            }
+            '#' => {
+                i += 1;
+                if cur.id.replace(ident(&chars, &mut i)?).is_some() {
+                    return Err("dua #id dalam satu selektor".into());
+                }
+            }
+            '.' => {
+                i += 1;
+                cur.classes.push(ident(&chars, &mut i)?);
+            }
+            '[' => {
+                i += 1;
+                let name = ident(&chars, &mut i)?;
+                let value = if chars.get(i) == Some(&'=') {
+                    i += 1;
+                    let quote = chars.get(i).copied().filter(|c| matches!(c, '"' | '\''));
+                    let mut v = String::new();
+                    if let Some(q) = quote {
+                        i += 1;
+                        while i < chars.len() && chars[i] != q {
+                            v.push(chars[i]);
+                            i += 1;
+                        }
+                        if i == chars.len() {
+                            return Err("kutip nilai atribut tidak ditutup".into());
+                        }
+                        i += 1;
+                    } else {
+                        while i < chars.len() && chars[i] != ']' {
+                            v.push(chars[i]);
+                            i += 1;
+                        }
+                    }
+                    Some(v)
+                } else {
+                    None
+                };
+                if chars.get(i) != Some(&']') {
+                    return Err("`]` diharapkan".into());
+                }
+                i += 1;
+                cur.attrs.push((name, value));
+            }
+            '*' if cur.is_empty() => {
+                cur.tag = Some("*".into());
+                i += 1;
+            }
+            c if c.is_alphanumeric() && cur.is_empty() => {
+                cur.tag = Some(ident(&chars, &mut i)?);
+            }
+            c => return Err(format!("karakter {c:?} tidak didukung di posisi {i}")),
+        }
+    }
+    flush(&mut cur, &mut comb, &mut parts);
+    if parts.is_empty() {
+        return Err("selektor kosong".into());
+    }
+    if comb == Comb::Child {
+        return Err("`>` harus berada di antara dua selektor".into());
+    }
+    Ok(parts)
 }
 
 fn escape(s: &str) -> String {
@@ -406,9 +593,58 @@ impl fmt::Display for TestError {
 
 impl std::error::Error for TestError {}
 
+/// Interval yang dijadwalkan jam palsu [`TestApp`].
+struct FakeTimer {
+    due: u64,
+    seq: u64,
+    timer: Timer,
+}
+
+#[derive(Default)]
+struct FakeClock {
+    now: Cell<u64>,
+    seq: Cell<u64>,
+    timers: RefCell<Vec<FakeTimer>>,
+}
+
+impl FakeClock {
+    fn schedule(&self, timer: Timer) {
+        let seq = self.seq.get() + 1;
+        self.seq.set(seq);
+        self.timers.borrow_mut().push(FakeTimer {
+            due: self.now.get() + u64::from(timer.ms),
+            seq,
+            timer,
+        });
+    }
+
+    /// Timer berikutnya yang jatuh tempo paling lambat `until`; jadwalnya
+    /// langsung dimajukan satu periode.
+    fn next_due(&self, until: u64) -> Option<(u64, Rc<dyn Fn()>)> {
+        let mut timers = self.timers.borrow_mut();
+        timers.retain(|t| !t.timer.is_cancelled());
+        let t = timers
+            .iter_mut()
+            .filter(|t| t.due <= until)
+            .min_by_key(|t| (t.due, t.seq))?;
+        let due = t.due;
+        t.due += u64::from(t.timer.ms);
+        Some((due, t.timer.callback.clone()))
+    }
+}
+
+/// Batas panjang HTML di pesan assertion.
+const MAX_HTML_IN_MESSAGE: usize = 4000;
+
 /// Aplikasi Nusa yang dipasang ke [`TestRenderer`].
+///
+/// [`interval`](crate::interval) memakai jam palsu: tidak berjalan sendiri,
+/// hanya maju lewat [`TestApp::advance`]. Jam itu terpasang per thread
+/// (seperti penjadwal timer platform), jadi pakai satu `TestApp` aktif per
+/// tes; aplikasi yang dibuat belakangan mengambil alih interval baru.
 pub struct TestApp {
     driver: Driver<TestRenderer>,
+    clock: Rc<FakeClock>,
 }
 
 /// Batas putaran [`TestApp::settle`] (mencegah tes menggantung).
@@ -420,8 +656,12 @@ impl TestApp {
     where
         R: FnMut() -> Node + 'static,
     {
+        let clock = Rc::new(FakeClock::default());
+        let c = clock.clone();
+        crate::timer::set_scheduler(move |t| c.schedule(t));
         let app = TestApp {
             driver: Driver::new(Runtime::with_setup(setup), TestRenderer::default()),
+            clock,
         };
         app.driver.mount();
         app.settle();
@@ -505,6 +745,124 @@ impl TestApp {
 
     pub fn exists(&self, sel: &str) -> bool {
         self.driver.renderer().dom.borrow().find(sel).is_some()
+    }
+
+    /// Jumlah elemen yang cocok.
+    pub fn count(&self, sel: &str) -> usize {
+        self.driver.renderer().dom.borrow().find_all(sel).len()
+    }
+
+    /// `textContent` semua elemen yang cocok, urutan dokumen.
+    pub fn texts(&self, sel: &str) -> Vec<String> {
+        let dom = self.driver.renderer().dom.borrow();
+        dom.find_all(sel)
+            .into_iter()
+            .map(|id| {
+                let mut out = String::new();
+                dom.text(id, &mut out);
+                out
+            })
+            .collect()
+    }
+
+    // --- Assertion: gagal dengan selektor dan HTML aplikasi saat itu ------
+
+    #[track_caller]
+    fn fail(&self, what: String) -> ! {
+        let mut html = self.html();
+        if html.len() > MAX_HTML_IN_MESSAGE {
+            let mut end = MAX_HTML_IN_MESSAGE;
+            while !html.is_char_boundary(end) {
+                end -= 1;
+            }
+            html.truncate(end);
+            html.push_str("…(dipotong)");
+        }
+        panic!("{what}\n  HTML: {html}");
+    }
+
+    /// Pastikan `textContent` elemen pertama yang cocok sama dengan `expected`.
+    #[track_caller]
+    pub fn assert_text(&self, sel: &str, expected: &str) {
+        match self.text(sel) {
+            Some(t) if t == expected => {}
+            Some(t) => self.fail(format!(
+                "teks {sel:?} salah\n  diharapkan: {expected:?}\n  sebenarnya: {t:?}"
+            )),
+            None => self.fail(format!(
+                "tidak ada elemen {sel:?} (diharapkan teks {expected:?})"
+            )),
+        }
+    }
+
+    /// Pastikan atribut `name` elemen pertama yang cocok bernilai `expected`
+    /// (`None` = atribut tidak ada).
+    #[track_caller]
+    pub fn assert_attr(&self, sel: &str, name: &str, expected: Option<&str>) {
+        if !self.exists(sel) {
+            self.fail(format!(
+                "tidak ada elemen {sel:?} (memeriksa atribut {name:?})"
+            ));
+        }
+        let got = self.attr(sel, name);
+        if got.as_deref() != expected {
+            self.fail(format!(
+                "atribut {name:?} pada {sel:?} salah\n  diharapkan: {expected:?}\n  sebenarnya: {got:?}"
+            ));
+        }
+    }
+
+    #[track_caller]
+    pub fn assert_exists(&self, sel: &str) {
+        if !self.exists(sel) {
+            self.fail(format!("tidak ada elemen {sel:?}"));
+        }
+    }
+
+    #[track_caller]
+    pub fn assert_missing(&self, sel: &str) {
+        let n = self.count(sel);
+        if n > 0 {
+            self.fail(format!("{sel:?} seharusnya tidak ada, ditemukan {n}"));
+        }
+    }
+
+    #[track_caller]
+    pub fn assert_count(&self, sel: &str, expected: usize) {
+        let n = self.count(sel);
+        if n != expected {
+            self.fail(format!(
+                "jumlah {sel:?} salah\n  diharapkan: {expected}\n  sebenarnya: {n}"
+            ));
+        }
+    }
+
+    // --- Jam palsu ----------------------------------------------------------
+
+    /// Majukan jam palsu `ms` milidetik: setiap interval yang jatuh tempo
+    /// dijalankan berurutan (termasuk beberapa kali bila periodenya lebih
+    /// pendek dari `ms`), masing-masing diikuti [`settle`](TestApp::settle).
+    pub fn advance(&self, ms: u64) {
+        let until = self.clock.now.get().saturating_add(ms);
+        while let Some((due, callback)) = self.clock.next_due(until) {
+            self.clock.now.set(due);
+            callback();
+            self.settle();
+        }
+        self.clock.now.set(until);
+        self.settle();
+    }
+
+    /// Waktu jam palsu (ms sejak aplikasi dibuat).
+    pub fn now(&self) -> u64 {
+        self.clock.now.get()
+    }
+
+    /// Jumlah interval yang masih aktif.
+    pub fn active_intervals(&self) -> usize {
+        let mut timers = self.clock.timers.borrow_mut();
+        timers.retain(|t| !t.timer.is_cancelled());
+        timers.len()
     }
 
     /// Picu event pada elemen pertama yang cocok; event menggelembung ke
@@ -634,6 +992,8 @@ impl TestApp {
     /// Lepas aplikasi (cleanup komponen, batalkan task/interval, kosongkan DOM).
     pub fn dispose(&self) {
         self.driver.dispose();
+        crate::timer::clear_scheduler();
+        self.clock.timers.borrow_mut().clear();
     }
 }
 
@@ -641,5 +1001,59 @@ fn ev(name: &str) -> Event {
     Event {
         name: name.into(),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selectors_parse_compound_descendant_and_child() {
+        let p = parse_selector(r#"ul.daftar > li[data-x="a b"]#satu .ikon"#).unwrap();
+        assert_eq!(p.len(), 3);
+        assert_eq!(p[0].0, Comb::Descendant);
+        assert_eq!(p[0].1.tag.as_deref(), Some("ul"));
+        assert_eq!(p[0].1.classes, ["daftar"]);
+        assert_eq!(p[1].0, Comb::Child);
+        assert_eq!(p[1].1.id.as_deref(), Some("satu"));
+        assert_eq!(
+            p[1].1.attrs,
+            [("data-x".to_string(), Some("a b".to_string()))]
+        );
+        assert_eq!(p[2].0, Comb::Descendant);
+        assert_eq!(p[2].1.classes, ["ikon"]);
+        // Bentuk lama tetap sama artinya.
+        for (sel, n) in [
+            ("#id", 1),
+            (".k", 1),
+            ("div", 1),
+            ("[a=b]", 1),
+            ("[a]", 1),
+            ("a>b", 2),
+        ] {
+            assert_eq!(parse_selector(sel).unwrap().len(), n, "{sel}");
+        }
+    }
+
+    #[test]
+    fn invalid_selectors_are_errors() {
+        for bad in [
+            "",
+            "  ",
+            "> a",
+            "a >",
+            "a > > b",
+            "#",
+            ".",
+            "[a",
+            "[a=\"b]",
+            "a:hover",
+            "div#x#y",
+            "#x div:first",
+            "a,b",
+        ] {
+            assert!(parse_selector(bad).is_err(), "{bad:?}");
+        }
     }
 }

@@ -1,0 +1,12 @@
+error[E0593]: closure is expected to take 1 argument, but it takes 0 arguments
+ --> tests/ui/event_wrong_closure.rs:4:35
+  |
+4 |     let _n: Node = view! { <input on:input={|| ()} /> };
+  |                                   ^^        -- takes 0 arguments
+  |                                   |
+  |                                   expected closure that takes 1 argument
+  |
+help: consider changing the closure to take and ignore the expected argument
+  |
+4 |     let _n: Node = view! { <input on:input={|_| ()} /> };
+  |                                              +
