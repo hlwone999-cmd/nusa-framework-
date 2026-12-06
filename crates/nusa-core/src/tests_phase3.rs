@@ -290,3 +290,118 @@ fn navigate_replace_back_and_forward_emit_history_commands() {
         r#"[["nav",1,"/y"],["go",0,"-1"]]"#
     );
 }
+
+// ---------------------------------------------------------------------------
+// SSR
+// ---------------------------------------------------------------------------
+
+#[test]
+fn unsafe_inline_styles_are_rejected_in_ssr_and_dom() {
+    use crate::policy::{check_attr, Violation};
+    for bad in [
+        "width: expression(alert(1))",
+        "background:url(javascript:alert(1))",
+        "background:url( J a v a S c r i p t :x)",
+        "x:ex/**/pression(1)",
+        "x:exp\\ression(1)",
+        "behavior: url(x.htc)",
+        "-moz-binding:url(x)",
+        "color:red</style><script>",
+        "a:b<!--",
+    ] {
+        assert!(
+            matches!(check_attr("style", bad), Err(Violation::UnsafeStyle(_))),
+            "{bad:?}"
+        );
+    }
+    for ok in [
+        "color: red; margin: 0 auto",
+        "background:url(/img/a.png)",
+        "background-image:url(data:image/png;base64,AAAA)",
+        "font-family:'Expression Sans'",
+    ] {
+        assert!(check_attr("style", ok).is_ok(), "{ok:?}");
+    }
+    let n: Node = el("p").attr("style", "x:expression(1)").child("a").into();
+    assert_eq!(crate::ssr::render_to_string(&n), "<p>a</p>");
+    assert!(crate::ssr::try_render_to_string(&n).is_err());
+    // Jalur DOM memakai kebijakan yang sama.
+    let mut rt = Runtime::new(|| el("p").attr("style", "x:expression(1)").into());
+    assert!(!rt
+        .mount()
+        .iter()
+        .any(|p| matches!(p, Patch::SetAttr { name, .. } if name == "style")));
+}
+
+#[test]
+fn page_metadata_is_escaped_and_trusted_inputs_are_explicit() {
+    use crate::ssr::{Page, TrustedCss, TrustedHtml};
+    let body: Node = el("main").child("<isi>").into();
+    let html = Page::new("A & <B>")
+        .lang("id")
+        .meta("description", "\"kutip\" <b>")
+        .property("og:title", "Judul")
+        .css(TrustedCss::from_trusted(
+            "a::after{content:'</style><script>'}",
+        ))
+        .head(TrustedHtml::from_trusted(
+            r#"<link rel="icon" href="/i.png">"#,
+        ))
+        .render(&body);
+    assert!(
+        html.starts_with(r#"<!DOCTYPE html><html lang="id"><head>"#),
+        "{html}"
+    );
+    assert!(html.contains("<title>A &amp; &lt;B&gt;</title>"));
+    assert!(html.contains(r#"<meta name="description" content="&quot;kutip&quot; &lt;b&gt;">"#));
+    assert!(html.contains(r#"<meta property="og:title" content="Judul">"#));
+    assert!(html.contains(r#"<style>a::after{content:'<\/style><script>'}</style>"#));
+    assert!(html.contains(r#"<link rel="icon" href="/i.png"></head>"#));
+    assert!(html.ends_with("<body><main>&lt;isi&gt;</main></body></html>"));
+    // lang tidak valid diabaikan
+    let html = Page::new("x").lang("id\" onload=\"x").render(&text(""));
+    assert!(html.starts_with("<!DOCTYPE html><html><head>"));
+    // render_page lama tetap menghasilkan dokumen yang sama bentuknya.
+    assert_eq!(
+        crate::ssr::render_page("T", "b{}", &text("x")),
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" \
+         content=\"width=device-width,initial-scale=1\"><title>T</title><style>b{}</style>\
+         </head><body>x</body></html>"
+    );
+}
+
+#[test]
+fn render_route_renders_each_page_in_isolation() {
+    use crate::node::component;
+    let site = || {
+        Router::new()
+            .route("/", |_| text("beranda"))
+            .route("/produk/:id", |p| {
+                let id = p.get("id").to_string();
+                // Komponen di dalam halaman membaca route yang sama.
+                component((), move |_| {
+                    let id = id.clone();
+                    move || text(format!("produk {id} @ {}", router::path()))
+                })
+                .into()
+            })
+            .redirect("/p/:id", "/produk/:id")
+            .fallback(|| text("404"))
+            .view()
+    };
+    assert_eq!(crate::ssr::render_route("/", site), "beranda");
+    assert_eq!(
+        crate::ssr::render_route("/produk/Kopi%20Susu", site),
+        "produk Kopi Susu @ /produk/Kopi%20Susu"
+    );
+    assert_eq!(crate::ssr::render_route("/zzz", site), "404");
+    assert_eq!(
+        crate::ssr::render_route("/p/7", site),
+        "produk 7 @ /produk/7",
+        "redirect diikuti saat render statis"
+    );
+    // Route global/runtime lain tidak berubah.
+    assert_eq!(router::current(), "/");
+    let page = crate::ssr::Page::new("P").render_route("/produk/1", site);
+    assert!(page.contains("<body>produk 1 @ /produk/1</body>"));
+}

@@ -1,9 +1,23 @@
-//! Server-side rendering: ubah pohon UI menjadi string HTML.
-//! Berguna untuk halaman statis, SEO, atau backend web di Rust.
+//! Server-side rendering: ubah pohon UI menjadi string HTML statis (tanpa
+//! hydration, ADR-006). Berguna untuk halaman statis, SEO, atau backend web
+//! di Rust.
+//!
+//! # Kontrak input (ADR-016)
+//!
+//! | Input | Tipe | Perlakuan |
+//! |---|---|---|
+//! | teks node | `Node::Text` | selalu di-escape |
+//! | nilai atribut | `String` di `Element` | di-escape; nama divalidasi; atribut event, `srcdoc`, URL berbahaya, dan `style` berbahaya ditolak ([`policy`](crate::policy)) |
+//! | CSS halaman | [`TrustedCss`] | tidak di-escape (harus dari kode aplikasi); hanya `</` dinetralkan |
+//! | HTML mentah di `<head>` | [`TrustedHtml`] | disisipkan apa adanya; tidak ada jalur HTML mentah di dalam pohon node |
+//! | judul, meta, `lang` | `&str` | di-escape; `lang` divalidasi |
+//!
+//! Escaping **bukan** sanitasi: `TrustedHtml`/`TrustedCss` tidak boleh dibuat
+//! dari input pengguna.
 
 use crate::node::Node;
 use crate::policy::{self, Violation};
-use crate::reactive::{untrack, with_owner, Owner};
+use crate::reactive::{current_owner, untrack, with_owner, Owner, RuntimeCtx};
 
 const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track",
@@ -55,7 +69,9 @@ fn write(node: &Node, out: &mut String, strict: bool) -> Result<(), Violation> {
         Node::Memo(m) => write(&(m.render)(), out, strict)?,
         Node::Component(c) => {
             // Render sekali di owner sementara, lalu bersihkan (tanpa hydration).
-            let owner = Owner::detached(None, true, None);
+            // Warisi konteks runtime (route) pemanggil.
+            let ctx = current_owner().and_then(|o| o.ctx.clone());
+            let owner = Owner::detached(None, true, ctx);
             let setup = with_owner(Some(owner.clone()), || untrack(|| c.spec.setup()));
             let result = match setup {
                 Some((mut render, _props)) => {
@@ -112,18 +128,196 @@ fn write(node: &Node, out: &mut String, strict: bool) -> Result<(), Violation> {
 }
 
 /// Bungkus HTML menjadi dokumen lengkap. `css` diperlakukan sebagai CSS
-/// tepercaya, tetapi urutan `</style` dinetralkan agar tidak bisa keluar dari
-/// elemen `<style>`.
+/// tepercaya ([`TrustedCss`]), tetapi urutan `</style` dinetralkan agar tidak
+/// bisa keluar dari elemen `<style>`. Untuk metadata per halaman pakai [`Page`].
 pub fn render_page(title: &str, css: &str, body: &Node) -> String {
-    let mut t = String::new();
-    escape(title, &mut t);
-    let css = escape_style(css);
-    format!(
-        "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
-         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <title>{t}</title><style>{css}</style></head><body>{}</body></html>",
-        render_to_string(body)
-    )
+    Page::new(title)
+        .css(TrustedCss::from_trusted(css))
+        .render(body)
+}
+
+/// Render `view` seolah-olah route aktif adalah `route` (untuk halaman statis
+/// per route). Dijalankan di konteks terpisah: route aplikasi lain di thread
+/// ini tidak berubah; komponen dan effect yang dibuat dibersihkan setelahnya.
+pub fn render_route(route: &str, view: impl FnOnce() -> Node) -> String {
+    with_route(route, render_to_string, view)
+}
+
+/// Seperti [`render_route`], tetapi gagal pada pelanggaran kebijakan pertama.
+pub fn try_render_route(route: &str, view: impl FnOnce() -> Node) -> Result<String, Violation> {
+    with_route(route, try_render_to_string, view)
+}
+
+fn with_route<T>(route: &str, write: impl FnOnce(&Node) -> T, view: impl FnOnce() -> Node) -> T {
+    let ctx = RuntimeCtx::new();
+    crate::router::set_in(&ctx, route);
+    let owner = Owner::detached(None, true, Some(ctx));
+    let out = with_owner(Some(owner.clone()), || {
+        let node = untrack(view);
+        write(&node)
+    });
+    owner.dispose();
+    out
+}
+
+/// CSS yang **dipercaya** (ditulis oleh pengembang, bukan input pengguna). Tidak
+/// di-escape; hanya `</` yang dinetralkan agar tidak bisa menutup `<style>`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrustedCss(String);
+
+impl TrustedCss {
+    /// Tandai CSS sebagai tepercaya. Jangan dipakai untuk input pengguna.
+    pub fn from_trusted(css: impl Into<String>) -> Self {
+        TrustedCss(css.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// HTML yang **dipercaya**, hanya untuk `<head>` dokumen ([`Page::head`]),
+/// mis. tag `<link>` atau skrip analitik milik aplikasi. Tidak bisa dimasukkan
+/// ke pohon node: konten dinamis selalu lewat `Node`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TrustedHtml(String);
+
+impl TrustedHtml {
+    /// Tandai HTML sebagai tepercaya. Jangan dipakai untuk input pengguna.
+    pub fn from_trusted(html: impl Into<String>) -> Self {
+        TrustedHtml(html.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Dokumen HTML lengkap dengan metadata per halaman.
+///
+/// ```
+/// use nusa_core::prelude::*;
+/// use nusa_core::ssr::{Page, TrustedCss};
+///
+/// let html = Page::new("Produk <Baru>")
+///     .lang("id")
+///     .meta("description", "Daftar produk & harga")
+///     .property("og:title", "Produk")
+///     .css(TrustedCss::from_trusted("body{margin:0}"))
+///     .render(&h1().child("Halo").into());
+/// assert!(html.contains("<title>Produk &lt;Baru&gt;</title>"));
+/// assert!(html.contains(r#"<meta name="description" content="Daftar produk &amp; harga">"#));
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct Page {
+    title: String,
+    lang: Option<String>,
+    metas: Vec<(&'static str, String, String)>,
+    css: Vec<TrustedCss>,
+    head: Vec<TrustedHtml>,
+}
+
+impl Page {
+    pub fn new(title: &str) -> Self {
+        Page {
+            title: title.into(),
+            ..Default::default()
+        }
+    }
+
+    /// Bahasa dokumen (`<html lang>`), mis. `"id"` atau `"en-US"`. Nilai yang
+    /// bukan tag bahasa (`[A-Za-z0-9-]`, ≤ 35) diabaikan dengan diagnostik.
+    pub fn lang(mut self, lang: &str) -> Self {
+        let ok = !lang.is_empty()
+            && lang.len() <= 35
+            && lang.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        if ok {
+            self.lang = Some(lang.into());
+        } else {
+            crate::diag::warn_once(format!("SSR: atribut lang tidak valid diabaikan: {lang:?}"));
+        }
+        self
+    }
+
+    /// `<meta name=".." content="..">` (keduanya di-escape).
+    pub fn meta(mut self, name: &str, content: &str) -> Self {
+        self.metas.push(("name", name.into(), content.into()));
+        self
+    }
+
+    /// `<meta property=".." content="..">`, mis. Open Graph.
+    pub fn property(mut self, property: &str, content: &str) -> Self {
+        self.metas
+            .push(("property", property.into(), content.into()));
+        self
+    }
+
+    /// Tambah stylesheet tepercaya.
+    pub fn css(mut self, css: TrustedCss) -> Self {
+        self.css.push(css);
+        self
+    }
+
+    /// Tambah HTML tepercaya ke `<head>`.
+    pub fn head(mut self, html: TrustedHtml) -> Self {
+        self.head.push(html);
+        self
+    }
+
+    /// Render dokumen dengan `body` (kebijakan longgar, seperti
+    /// [`render_to_string`]).
+    pub fn render(&self, body: &Node) -> String {
+        self.wrap(&render_to_string(body))
+    }
+
+    /// Seperti [`render`](Page::render), tetapi gagal pada pelanggaran pertama.
+    pub fn try_render(&self, body: &Node) -> Result<String, Violation> {
+        Ok(self.wrap(&try_render_to_string(body)?))
+    }
+
+    /// Render dokumen untuk satu route (lihat [`render_route`]).
+    pub fn render_route(&self, route: &str, view: impl FnOnce() -> Node) -> String {
+        self.wrap(&render_route(route, view))
+    }
+
+    fn wrap(&self, body: &str) -> String {
+        let mut out = String::from("<!DOCTYPE html><html");
+        if let Some(l) = &self.lang {
+            out.push_str(" lang=\"");
+            out.push_str(l);
+            out.push('"');
+        }
+        out.push_str(
+            "><head><meta charset=\"utf-8\">\
+             <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>",
+        );
+        escape(&self.title, &mut out);
+        out.push_str("</title>");
+        for (kind, name, content) in &self.metas {
+            out.push_str("<meta ");
+            out.push_str(kind);
+            out.push_str("=\"");
+            escape(name, &mut out);
+            out.push_str("\" content=\"");
+            escape(content, &mut out);
+            out.push_str("\">");
+        }
+        if self.css.is_empty() {
+            out.push_str("<style></style>");
+        }
+        for css in &self.css {
+            out.push_str("<style>");
+            out.push_str(&escape_style(css.as_str()));
+            out.push_str("</style>");
+        }
+        for h in &self.head {
+            out.push_str(h.as_str());
+        }
+        out.push_str("</head><body>");
+        out.push_str(body);
+        out.push_str("</body></html>");
+        out
+    }
 }
 
 /// Netralkan `</` di dalam CSS (`<\/` adalah escape CSS yang sah).
