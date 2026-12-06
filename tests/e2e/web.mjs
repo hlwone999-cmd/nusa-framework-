@@ -155,6 +155,7 @@ test("lifecycle: dispose menghentikan interval, melepas DOM, dan bisa mount ulan
     const r = await pg.textContent("#h-result");
     return r;
   };
+  assert.equal(await http("s-quota"), "Quota|false|true", "kuota localStorage → Quota, tulis kecil tetap bisa");
   assert.equal(await http("h-ok"), "ok:200", "URL relatif berfungsi");
   const t0 = Date.now();
   assert.equal(await http("h-timeout"), "Timeout");

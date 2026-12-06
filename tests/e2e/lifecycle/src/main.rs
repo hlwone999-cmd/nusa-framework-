@@ -94,6 +94,27 @@ fn http_panel(result: Signal<String>, hanging: Signal<bool>) -> Node {
     div()
         .child(span().id("h-result").child(result.get()))
         .child({
+            // Fase 2: kuota localStorage → StorageErrorKind::Quota, data lama utuh.
+            let r = result.clone();
+            button()
+                .id("s-quota")
+                .on_click(move || {
+                    let big = "x".repeat(12 * 1024 * 1024);
+                    let res = nusa::storage::set("e2e-big", &big);
+                    let small = nusa::storage::set("e2e-kecil", "ok");
+                    r.set(format!(
+                        "{}|{}|{}",
+                        match res {
+                            Ok(()) => "Ok".to_string(),
+                            Err(e) => format!("{:?}", e.kind),
+                        },
+                        nusa::storage::get("e2e-big").is_some(),
+                        small.is_ok()
+                    ));
+                })
+                .child("s-quota")
+        })
+        .child({
             let r = result.clone();
             button()
                 .id("h-reset")

@@ -206,7 +206,8 @@ fn storage_err(e: JsValue) -> StorageError {
         .ok()
         .and_then(|n| n.as_string())
         .unwrap_or_default();
-    let kind = if name == "QuotaExceededError" {
+    // Firefox lama memakai NS_ERROR_DOM_QUOTA_REACHED.
+    let kind = if name == "QuotaExceededError" || name == "NS_ERROR_DOM_QUOTA_REACHED" {
         StorageErrorKind::Quota
     } else {
         StorageErrorKind::Io

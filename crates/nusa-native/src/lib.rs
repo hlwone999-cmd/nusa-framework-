@@ -84,10 +84,14 @@ pub fn data_dir(app_id: &str) -> PathBuf {
     base.join(app_id)
 }
 
-/// Penyimpanan key-value dalam satu file teks.
+/// Penyimpanan key-value dalam satu file teks (`storage.tsv`). Lihat ADR-013
+/// untuk perilaku saat file rusak.
 struct FileStorage {
     path: PathBuf,
     data: HashMap<String, String>,
+    /// `Some(alasan)`: file ada tetapi tidak bisa dibaca atau dicadangkan;
+    /// penulisan ditolak agar isinya tidak tertimpa.
+    read_only: Option<String>,
 }
 
 fn esc(s: &str) -> String {
@@ -117,19 +121,60 @@ fn unesc(s: &str) -> String {
 impl FileStorage {
     fn open(dir: PathBuf) -> Self {
         let path = dir.join("storage.tsv");
-        let data = match std::fs::read_to_string(&path) {
-            Ok(text) => text
-                .lines()
-                .filter_map(|l| l.split_once('\t'))
-                .map(|(k, v)| (unesc(k), unesc(v)))
-                .collect(),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+        let mut read_only = None;
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            // Tidak ada file (atau induknya bukan folder): tidak ada yang perlu dilindungi.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Vec::new()
+            }
             Err(e) => {
-                diag::error(format!("gagal membaca {}: {e}", path.display()));
-                HashMap::new()
+                let why = format!("gagal membaca {}: {e}", path.display());
+                diag::error(format!(
+                    "{why}; storage hanya-baca agar file tidak tertimpa"
+                ));
+                read_only = Some(why);
+                Vec::new()
             }
         };
-        FileStorage { path, data }
+        let (data, damage) = parse_storage(&bytes);
+        if let Some(damage) = damage {
+            match backup_corrupt(&path) {
+                Ok(backup) => diag::error(format!(
+                    "{} rusak ({damage}); salinan asli disimpan di {}, data yang terbaca dipakai",
+                    path.display(),
+                    backup.display()
+                )),
+                Err(e) => {
+                    let why = format!(
+                        "{} rusak ({damage}) dan gagal dicadangkan: {e}",
+                        path.display()
+                    );
+                    diag::error(format!("{why}; storage hanya-baca"));
+                    read_only = Some(why);
+                }
+            }
+        }
+        FileStorage {
+            path,
+            data,
+            read_only,
+        }
+    }
+
+    fn writable(&self) -> Result<(), StorageError> {
+        match &self.read_only {
+            Some(why) => Err(StorageError::new(
+                StorageErrorKind::Unavailable,
+                why.clone(),
+            )),
+            None => Ok(()),
+        }
     }
 
     /// Tulis seluruh isi `data` secara atomik (file sementara lalu rename).
@@ -153,12 +198,68 @@ impl FileStorage {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
         let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, text).map_err(io)?;
-        std::fs::rename(&tmp, path).map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            io(e)
-        })
+        // fsync sebelum rename: setelah listrik padam, isinya lama atau baru,
+        // bukan file kosong.
+        let write = || -> std::io::Result<()> {
+            use std::io::Write;
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(text.as_bytes())?;
+            f.sync_all()
+        };
+        write()
+            .and_then(|()| std::fs::rename(&tmp, path))
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&tmp);
+                io(e)
+            })?;
+        // Catatan rename di direktori juga harus sampai ke disk (best-effort).
+        #[cfg(unix)]
+        if let Some(dir) = path.parent() {
+            if let Ok(d) = std::fs::File::open(dir) {
+                let _ = d.sync_all();
+            }
+        }
+        Ok(())
     }
+}
+
+/// Urai `storage.tsv`. Mengembalikan data yang terbaca dan, bila file rusak,
+/// keterangan kerusakannya. UTF-8 tidak valid dibaca *lossy*; baris tanpa tab
+/// dilewati.
+fn parse_storage(bytes: &[u8]) -> (HashMap<String, String>, Option<String>) {
+    let text = String::from_utf8_lossy(bytes);
+    let mut damage = Vec::new();
+    if matches!(text, std::borrow::Cow::Owned(_)) {
+        damage.push("bukan UTF-8 yang valid".to_string());
+    }
+    let mut data = HashMap::new();
+    let mut bad_lines = 0;
+    for line in text.lines().filter(|l| !l.is_empty()) {
+        match line.split_once('\t') {
+            Some((k, v)) => {
+                data.insert(unesc(k), unesc(v));
+            }
+            None => bad_lines += 1,
+        }
+    }
+    if bad_lines > 0 {
+        damage.push(format!("{bad_lines} baris tanpa pemisah tab"));
+    }
+    let damage = (!damage.is_empty()).then(|| damage.join(", "));
+    (data, damage)
+}
+
+/// Salin file rusak ke `storage.tsv.corrupt-<ms>` sebelum ditimpa.
+fn backup_corrupt(path: &std::path::Path) -> std::io::Result<PathBuf> {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".corrupt-{ms}"));
+    let backup = path.with_file_name(name);
+    std::fs::copy(path, &backup)?;
+    Ok(backup)
 }
 
 impl storage::Backend for FileStorage {
@@ -167,6 +268,7 @@ impl storage::Backend for FileStorage {
     }
     // Perubahan baru berlaku di memori setelah file berhasil ditulis.
     fn set(&mut self, key: &str, value: &str) -> Result<(), StorageError> {
+        self.writable()?;
         if self.data.get(key).map(String::as_str) == Some(value) {
             return Ok(());
         }
@@ -177,6 +279,7 @@ impl storage::Backend for FileStorage {
         Ok(())
     }
     fn remove(&mut self, key: &str) -> Result<(), StorageError> {
+        self.writable()?;
         if !self.data.contains_key(key) {
             return Ok(());
         }
@@ -639,6 +742,85 @@ mod tests {
         assert_eq!(err.kind, StorageErrorKind::Io);
         assert_eq!(s.get("k"), None, "memori tidak berubah bila tulis gagal");
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    fn backups(dir: &std::path::Path) -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.to_string_lossy().contains("storage.tsv.corrupt-"))
+            .collect()
+    }
+
+    #[test]
+    fn corrupt_utf8_storage_is_backed_up_before_overwrite() {
+        let dir = tmpdir("utf8");
+        std::fs::create_dir_all(&dir).unwrap();
+        let original = b"a\t1\nb\t\xff\xfe\n".to_vec();
+        std::fs::write(dir.join("storage.tsv"), &original).unwrap();
+        let mut s = FileStorage::open(dir.clone());
+        assert_eq!(
+            s.get("a").as_deref(),
+            Some("1"),
+            "baris yang valid tetap terbaca"
+        );
+        let b = backups(&dir);
+        assert_eq!(b.len(), 1);
+        assert_eq!(
+            std::fs::read(&b[0]).unwrap(),
+            original,
+            "salinan identik dengan asli"
+        );
+        s.set("c", "3").unwrap();
+        let s2 = FileStorage::open(dir.clone());
+        assert_eq!(s2.get("c").as_deref(), Some("3"));
+        assert_eq!(
+            backups(&dir).len(),
+            1,
+            "file yang sudah sehat tidak dicadangkan lagi"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn malformed_lines_are_skipped_and_backed_up() {
+        let dir = tmpdir("lines");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("storage.tsv"), "a\t1\nsampah tanpa tab\nb\t2\n").unwrap();
+        let s = FileStorage::open(dir.clone());
+        assert_eq!(s.get("a").as_deref(), Some("1"));
+        assert_eq!(s.get("b").as_deref(), Some("2"));
+        assert_eq!(backups(&dir).len(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn unreadable_storage_becomes_read_only_instead_of_overwritten() {
+        let dir = tmpdir("ro");
+        // storage.tsv berupa direktori → tidak bisa dibaca.
+        std::fs::create_dir_all(dir.join("storage.tsv")).unwrap();
+        std::fs::write(dir.join("storage.tsv/isi"), "jangan dihapus").unwrap();
+        let mut s = FileStorage::open(dir.clone());
+        let err = s.set("k", "v").unwrap_err();
+        assert_eq!(err.kind, StorageErrorKind::Unavailable);
+        assert_eq!(
+            s.remove("k").unwrap_err().kind,
+            StorageErrorKind::Unavailable
+        );
+        assert_eq!(s.get("k"), None);
+        assert!(dir.join("storage.tsv/isi").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn healthy_storage_creates_no_backup() {
+        let dir = tmpdir("sehat");
+        let mut s = FileStorage::open(dir.clone());
+        s.set("x", "y").unwrap();
+        let _ = FileStorage::open(dir.clone());
+        assert!(backups(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
