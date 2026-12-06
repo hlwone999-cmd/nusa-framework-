@@ -14,5 +14,7 @@
 | [010](010-api-stability.md) | Stabilitas API publik | Accepted |
 | [011](011-fine-grained-reactivity.md) | Reaktivitas granular hibrida, owner, lifecycle | Accepted (Fase 1) |
 | [012](012-insert-before-protocol-v2.md) | `Patch::InsertBefore` dan protokol v2 | Accepted (Fase 1) |
+| [013](013-async-platform-reliability.md) | Keandalan executor, timer, HTTP, storage | Accepted (Fase 2) |
+| [014](014-ipc-validation.md) | Validasi IPC dan kunci asal webview | Accepted (Fase 2) |
 
 **Proposed** = perlu persetujuan pemilik proyek sebelum diimplementasikan.

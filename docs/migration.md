@@ -1,7 +1,71 @@
 # Panduan migrasi
 
+* [Fase 1 → Fase 2](#fase-1--fase-2)
 * [Fase P0 → Fase 1](#fase-p0--fase-1)
 * [0.1 → fase P0](#01--fase-p0)
+
+## Fase 1 → Fase 2
+
+### HTTP mengembalikan `http::Error`
+
+```rust
+// sebelum
+let r: Result<Response, String> = nusa::http::get(url).await;
+error.set(e);                       // e: String
+// sesudah
+let r: Result<Response, nusa::http::Error> = nusa::http::get(url).await;
+error.set(e.to_string());           // atau: let s: String = e.into();
+if e.is_timeout() { /* ... */ }     // e.kind: ErrorKind
+```
+
+Fungsi yang meneruskan error dengan `?` ke `Result<_, String>` tetap bisa dikompilasi
+karena tersedia `From<http::Error> for String`.
+
+### Field baru di `http::Request`
+
+Literal struct perlu `..Default::default()`; builder (`Request::new(..).header(..)`)
+tidak perlu diubah. Batas bawaan: timeout 30 dtk, body 10 MiB. Untuk unduhan besar atau
+lambat:
+
+```rust
+Request::new("GET", url)
+    .timeout(Duration::from_secs(120))
+    .max_response_bytes(100 * 1024 * 1024)
+```
+
+### Permintaan yang kini ditolak
+
+* Skema selain `http`/`https` (`file:`, `data:`, `javascript:`, …).
+* Nilai header berisi CR, LF, atau NUL.
+* Desktop/mobile: URL relatif (`/api`); pakai URL absolut.
+
+Semuanya gagal dengan `ErrorKind::InvalidRequest` tanpa mengirim apa pun.
+
+### `run_ready` dibatasi anggaran
+
+Hanya untuk renderer pihak ketiga: `task::run_ready()` mem-poll paling banyak
+`task::POLL_BUDGET` task, lalu memanggil notifier (`task::set_notifier`) bila masih ada
+yang siap. Pasang notifier yang menjadwalkan `run_ready` lagi, atau panggil
+`while task::run_ready() {}` bila memang ingin menguras antrean.
+
+### Event IPC ketat
+
+Renderer bawaan tidak perlu diubah. Event kustom (`.on("nama", ..)`) harus bernama
+1–64 karakter `[A-Za-z0-9_.:-]`. Kode yang membuat pesan event sendiri harus mengirim
+tepat lima field dengan `checked` `"0"`/`"1"`.
+
+### Desktop: tidak ada navigasi keluar
+
+`js::eval("location.href = 'https://…'")` dan `<a href="https://…">` tidak lagi
+memindahkan webview. Klik tautan `http`/`https`/`mailto` dibuka di browser sistem; dari
+Rust pakai `nusa::device::open_url(url)`.
+
+### Storage hanya-baca
+
+Bila `storage.tsv` ada tetapi tidak bisa dibaca, `storage::set` kini gagal dengan
+`StorageErrorKind::Unavailable` (sebelumnya berhasil dan menimpa file). Tampilkan error
+ke pengguna; file rusak yang masih bisa dibaca dicadangkan otomatis ke
+`storage.tsv.corrupt-<ms>`.
 
 ## Fase P0 → Fase 1
 

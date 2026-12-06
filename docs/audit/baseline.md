@@ -3,6 +3,32 @@
 Dokumen ini mencatat keadaan proyek yang terverifikasi pada titik tertentu. Bagian terbaru
 di atas; bagian lama dipertahankan sebagai riwayat.
 
+## Fase 2 — 2026-12-06 (branch `fase2/async-platform`)
+
+| Target | Pra-Fase 2 | Fase 2 |
+|---|---|---|
+| nusa-core (unit) | 75 | 86 |
+| nusa-native (unit) | 8 | 23 (18 tanpa fitur `http`) |
+| nusa-cli | 5 | 5 |
+| nusa (tests/view.rs) | 4 | 4 |
+| Doc-test nusa / nusa_core | 2 / 11 | 2 / 11 |
+| Doc-test nusa_macros | 0 (1 ignored) | 0 (1 ignored) |
+| **Total** | **105** | **131 lulus, 0 gagal** |
+
+* `cargo fmt --check`: bersih. `clippy -D warnings`: bersih untuk workspace (native),
+  `nusa-native --no-default-features`, dan `nusa-web` + fixture (wasm32).
+  `cargo check -p nusa-native --target x86_64-pc-windows-gnu`: bersih.
+* E2E web (Chromium) 2/2: termasuk HTTP (sukses, timeout 150 ms, `TooLarge` dengan dan
+  tanpa `content-length`, `file:` ditolak, abort saat unmount) dan kuota `localStorage`.
+* E2E desktop (Xvfb + WebKitGTK), 3 run berturut-turut lulus:
+  * 21 interval → 1 thread `nusa-timer`;
+  * navigasi, iframe, dan popup ke server lokal: 0 permintaan;
+  * tautan eksternal sampai ke `xdg-open`;
+  * keluar 0,02 dtk.
+* Regresi dibuktikan: tanpa kunci navigasi, E2E desktop gagal (server menerima `/nav`).
+  Tes storage dan IPC gagal di kode lama karena perilaku yang diuji belum ada.
+* Benchmark executor dan ukuran: [benchmark.md](../benchmark.md#fase-2-2026-12-06).
+
 ## Pra-Fase 2 — 2026-12-06 (commit 2317375)
 
 Titik awal Fase 2 (async/platform bridge) = Fase 1 + perbaikan review (P0-01, P0-02).
