@@ -3,6 +3,36 @@
 Dokumen ini mencatat keadaan proyek yang terverifikasi pada titik tertentu. Bagian terbaru
 di atas; bagian lama dipertahankan sebagai riwayat.
 
+## Fase 4 — 2026-12-06 (branch `fase4/dx-tooling`)
+
+Hasil terverifikasi di container Linux (rustc 1.97.0):
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test --workspace` | 204 lulus: core 128, CLI 26, native 23, macro 5, `view` 4, `compile_fail` 1 (12 kasus), doc-test 2 + 15 |
+| `cargo fmt --all --check` | lulus |
+| `cargo clippy --workspace --all-targets -D warnings` | lulus |
+| `cargo clippy -p nusa-native --no-default-features` | lulus |
+| `cargo clippy -p nusa-web -p showcase --target wasm32-unknown-unknown` | lulus |
+| `cargo check -p showcase --target x86_64-pc-windows-gnu` | lulus |
+| `cargo doc --workspace --no-deps` | tanpa peringatan dari kode Nusa (sisa: tabrakan nama `nusa` lib/bin) |
+| E2E web | 6/6 (termasuk `nusa serve` dan `nusa dev web` sungguhan pada proyek `nusa new`) |
+| E2E desktop | 6/6 |
+| `nusa doctor` | 0 gagal, 3 peringatan (xdg-open, Android SDK/NDK) |
+
+Temuan baseline yang ditutup, dengan bukti regresinya:
+
+| Temuan | Bukti |
+|---|---|
+| `nusa foo`/`nusa build`/flag salah keluar dengan kode 0 | `tests::usage_errors_exit_with_code_2`, 14 kasus |
+| `name = 'kutip'` ditolak dan `namespace-x` dibaca sebagai nama paket | `project::tests::manifests_are_parsed_as_toml` |
+| `cargo metadata` diurai dengan `split` | `metadata_json_handles_windows_paths` |
+| polling 300 ms | `watch::tests` menguji backend notify dan polling, dan lulus di Linux/Windows/macOS CI |
+| `wasm-bindgen` tidak cocok tidak terdeteksi | `wasm_bindgen_versions_must_match` dan pemeriksaan sebelum `build web` |
+| template tanpa tes | CI menjalankan `nusa new` → `nusa test` → `nusa build web`, plus E2E |
+| `view!` tanpa compile-fail | 12 kasus `trybuild`; dengan macro lama, 8 dari 12 berbeda dan `duplicate_attr` terkompilasi diam-diam |
+| `TestApp` tanpa selektor bertingkat, assertion, dan timer | `tests_phase4` (9) dan `testing::tests` (2) |
+
 ## Pra-Fase 4 — 2026-12-06 (commit aceda4f)
 
 Titik awal Fase 4 (DX/tooling) = Fase 3 + review pra-Fase 4 di `main`: 165 tes lulus,

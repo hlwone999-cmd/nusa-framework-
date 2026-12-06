@@ -4,6 +4,65 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/).
 Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 [docs/migration.md](docs/migration.md).
 
+## [Unreleased] — Fase 4: DX & tooling
+
+### Ditambahkan
+* CLI (ADR-017, [docs/cli.md](docs/cli.md)):
+  * perintah `nusa doctor` (toolchain host/web wajib; Android/iOS peringatan), `nusa info`,
+    `nusa test [-- arg]`, `nusa clean [--all]`, `nusa build desktop`, `nusa --version`,
+    serta `--help` untuk setiap perintah;
+  * `nusa dev --poll`: notifikasi filesystem (`notify`) dengan fallback polling dan debounce 200 ms;
+  * `nusa build web` memeriksa target wasm32 dan kecocokan versi `wasm-bindgen` CLI dengan
+    `Cargo.lock` sebelum build, lalu mencetak perintah perbaikan yang tepat;
+  * `build`/`dev` untuk `android`/`ios` gagal dengan penjelasan prasyarat (masih experimental);
+  * error menyertakan `saran:`; salah ketik perintah diberi usulan;
+  * MIME `serve`: font (woff/woff2/ttf/otf), webp, avif, gif, txt, map, webmanifest, xml,
+    audio/video umum, dan pdf.
+* Template `nusa new` ([docs/cli.md](docs/cli.md#nusa-new-nama---nusa-path-dir)):
+  * `view!`, fungsi `app()` yang dipakai bersama oleh `main` dan tes `TestApp`, README,
+    dan `[workspace]` kosong;
+  * `--nusa-path`, lalu repo tempat CLI dibangun dipakai sebelum crates.io.
+* `TestApp` ([docs/testing.md](docs/testing.md)):
+  * selektor gabungan (`button.utama[type=submit]`), keturunan (`ul li`), dan anak (`ul > li`);
+  * `count`, `texts`;
+  * `assert_text`, `assert_attr`, `assert_exists`, `assert_missing`, `assert_count` dengan
+    pesan berisi nilai dan HTML;
+  * jam palsu untuk `interval`: `advance(ms)`, `now()`, `active_intervals()`.
+* `view!`: diagnostik yang menunjuk token yang salah untuk tag tidak ditutup (menunjuk
+  tag pembuka), tag penutup tanpa pembuka, fragment `<>`, atribut ganda, teks tanpa kutip,
+  handler event berupa string, handler hilang, dan nama `on:`/`class:` kosong.
+  Grammar ada di [docs/view-macro.md](docs/view-macro.md).
+* Tes:
+  * 39 tes baru (165 → 204):
+    * CLI 21 (5 → 26);
+    * `testing`/`tests_phase4` 11;
+    * macro 5 unit (span);
+    * `trybuild` 1 (12 kasus compile-fail);
+    * 1 doc-test.
+  * E2E web 4 → 6: proyek `nusa new` disajikan oleh `nusa serve` sungguhan (MIME,
+    `nosniff`, klik) dan `nusa dev web` membuild ulang serta memuat ulang halaman saat
+    `src/main.rs` diubah.
+  * CI menjalankan `nusa doctor` dan template `new → test` (Linux) serta
+    `new → build web` (web).
+
+### Diubah
+* **[breaking]** CLI: perintah tak dikenal, perintah tak lengkap, flag tak dikenal, flag
+  tanpa nilai, nilai tidak valid, dan argumen berlebih kini keluar dengan **kode 2**.
+  Sebelumnya ada yang mencetak bantuan dengan kode 0 dan ada yang diabaikan diam-diam.
+  `nusa` tanpa perintah juga kode 2.
+* **[breaking]** `TestApp`:
+  * selektor yang tidak valid membuat tes panic; sebelumnya diam-diam tidak cocok;
+  * `interval` di dalam `TestApp` kini dijadwalkan ke jam palsu, bukan antrean
+    `timer::take_pending` (Internal).
+* CLI membaca `Cargo.toml`/`Cargo.lock` dengan crate `toml` dan `cargo metadata` dengan
+  `serde_json`. `name = 'kutip'` kini diterima, dan root workspace memberi error yang
+  menyebut anggotanya.
+
+### Diperbaiki
+* `nusa build`/`run`/`dev` tidak lagi salah membaca kunci seperti `namespace-x` sebagai
+  nama paket.
+* Path Windows yang di-escape di `cargo metadata` diurai dengan benar.
+
 ## [Unreleased] — Review pra-Fase 4
 
 ### Diperbaiki

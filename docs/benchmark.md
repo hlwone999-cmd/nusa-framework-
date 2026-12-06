@@ -28,6 +28,23 @@ Jumlah patch per skenario daftar (deterministik, bebas noise):
 cargo run --release -p nusa-core --example patchcount
 ```
 
+## Fase 4 (2026-12-06)
+
+Fase 4 hanya mengubah tooling: CLI, macro (waktu kompilasi), dan `testing`. Render,
+diff, dan executor tidak berubah, jadi `bench` tidak diukur ulang.
+
+Ukuran showcase (web, release), dengan mesin dan toolchain yang sama:
+
+| | `main` aceda4f | Fase 4 |
+|---|---|---|
+| `app_bg.wasm` | 344.184 B | 344.074 B (−110 B) |
+| `app_bg.wasm` gzip -9 | — | 110.245 B |
+| `nusa.js` | 8.661 B | 8.661 B |
+
+`testing` tidak dipakai aplikasi, sehingga dibuang dari build release. Dependensi baru
+(`toml`, `serde_json`, `notify`) hanya ada di `nusa-cli`, dan biner CLI tidak ikut ke
+aplikasi.
+
 ## Fase 3 (2026-12-06)
 
 Fase 3 tidak mengubah render, diff, atau executor, jadi `bench` dan `executor` tidak

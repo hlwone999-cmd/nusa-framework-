@@ -43,7 +43,7 @@ fn main() {
 * **API perangkat**: clipboard, notifikasi, geolokasi, getar, buka URL, plus `js::eval` untuk Web API apa pun (kamera, sensor, audio).
 * **Komponen** stateless dengan props (`<Kartu judul="..."/>`) dan komponen stateful (`component(..)`) dengan lifecycle `on_mount`/`on_cleanup`/`on_unmount`.
 * **SSR**: render ke HTML untuk halaman statis/SEO.
-* **Live reload** (`nusa dev`) dan mode debug (`NUSA_DEBUG=1`).
+* **Live reload** (`nusa dev`, notifikasi filesystem), `nusa doctor`, dan mode debug (`NUSA_DEBUG=1`).
 * **Aman secara bawaan**: teks/atribut selalu di-escape, atribut event mentah dan URL `javascript:` ditolak (SSR dan DOM), `open_url` hanya http/https/mailto.
 * **Lifecycle jelas**: task dan interval milik komponen otomatis dibatalkan saat unmount; aplikasi web bisa di-`dispose`.
 * **Keyed diff minimal**: perpindahan dihitung dengan LIS dan `InsertBefore` (prepend ke 10.000 baris: 7 patch, bukan 10.007).
@@ -95,14 +95,18 @@ cargo install wasm-bindgen-cli --version 0.2.130
 # Pasang CLI dari repo ini
 cargo install --path crates/nusa-cli
 
-# Buat proyek
-NUSA_PATH=/path/ke/nusa nusa new aplikasiku
+# Buat proyek (memakai repo tempat CLI dibangun; atau --nusa-path /path/ke/nusa)
+nusa new aplikasiku
 cd aplikasiku
 
+nusa doctor              # periksa toolchain (Rust, wasm-bindgen, WebKitGTK/WebView2, ...)
 nusa dev                 # desktop, dijalankan ulang otomatis saat kode disimpan
 nusa dev web             # web di http://localhost:8080, dimuat ulang otomatis
+nusa test                # tes TestApp bawaan template (tanpa browser)
 nusa build web --release # build produksi → dist/
 ```
+
+Semua perintah dan kode keluarnya: [docs/cli.md](docs/cli.md).
 
 Contoh di repo ini:
 
@@ -268,9 +272,11 @@ app.input("#nama", "Ani")?;
 assert_eq!(app.text("#salam").as_deref(), Some("Halo, Ani"));
 app.navigate("/user/7"); app.back();
 app.on_eval(|kode| Ok("42".into()));   // jawaban untuk nusa::js::eval
+app.assert_text("ul.daftar > li.aktif", "Ani");  // gagal dengan pesan + HTML
+app.advance(1000);                     // jalankan interval yang jatuh tempo (jam palsu)
 ```
 
-`TestApp` memakai renderer DOM di memori yang memenuhi kontrak renderer yang sama dengan web dan desktop (ADR-005). CSS, layout, dan perilaku bawaan browser tetap butuh uji E2E.
+`TestApp` memakai renderer DOM di memori yang memenuhi kontrak renderer yang sama dengan web dan desktop (ADR-005). CSS, layout, dan perilaku bawaan browser tetap butuh uji E2E. Panduan lengkap: [docs/testing.md](docs/testing.md).
 
 ### Async dan HTTP
 
@@ -418,11 +424,11 @@ cargo apple open       # butuh macOS + Xcode
 
 | Area | Status |
 |---|---|
-| Inti | ✅ 165 tes di workspace (termasuk doc-test): router (normalisasi, encoding, redirect/guard/nested, riwayat), kontrak renderer lewat `TestApp`, capability perangkat, grafik reaktif (computed, effect, batch, diamond), lifecycle dan urutan cleanup, pembatalan task/interval saat unmount, keadilan executor (anggaran poll), validasi HTTP dan pesan IPC, isolasi route/perintah/timer antar-runtime, key ganda, reuse NodeId, urutan patch, keyed diff LIS dengan jumlah perpindahan optimal, ribuan operasi daftar acak dicek terhadap DOM tiruan, kebijakan keamanan, SSR |
-| `view!` | ✅ 4 tes + pesan error kompilasi diperiksa |
-| Web (WASM) | ✅ E2E Chromium (`tests/e2e/web.mjs`): storage setelah reload, router + back/forward + redirect (replace) + URL langsung + 404, capability (izin diberi/tidak diberi/API tidak ada), jam diagnostik tahan perubahan jam sistem, HTTP async, timeout/batas ukuran/abort HTTP, kuota `localStorage`, mount → dispose → mount ulang, daftar komponen ber-key diurutkan ulang (op `ib`) |
+| Inti | ✅ 204 tes di workspace (termasuk doc-test): router (normalisasi, encoding, redirect/guard/nested, riwayat), kontrak renderer lewat `TestApp` (selektor, assertion, jam palsu interval, cleanup per komponen), capability perangkat, grafik reaktif (computed, effect, batch, diamond), lifecycle dan urutan cleanup, pembatalan task/interval saat unmount, keadilan executor (anggaran poll), validasi HTTP dan pesan IPC, isolasi route/perintah/timer antar-runtime, key ganda, reuse NodeId, urutan patch, keyed diff LIS dengan jumlah perpindahan optimal, ribuan operasi daftar acak dicek terhadap DOM tiruan, kebijakan keamanan, SSR |
+| `view!` | ✅ 4 tes + 5 tes span diagnostik + 12 kasus compile-fail (`trybuild`); grammar di [docs/view-macro.md](docs/view-macro.md) |
+| Web (WASM) | ✅ E2E Chromium (`tests/e2e/web.mjs`): storage setelah reload, router + back/forward + redirect (replace) + URL langsung + 404, capability (izin diberi/tidak diberi/API tidak ada), jam diagnostik tahan perubahan jam sistem, HTTP async, timeout/batas ukuran/abort HTTP, kuota `localStorage`, mount → dispose → mount ulang, daftar komponen ber-key diurutkan ulang (op `ib`), proyek `nusa new` lewat `nusa serve` dan live reload `nusa dev web` |
 | Desktop Linux | ✅ Dijalankan: storage, router (riwayat back/forward identik dengan web), HTTP, jembatan JS; 21 interval pada satu thread timer; navigasi/iframe/popup ke URL asing diblokir dan tautan eksternal diteruskan ke `open_url`; tutup jendela → proses keluar bersih (`tests/e2e/desktop-close.py`) |
-| CLI | ✅ Tes validasi nama/port, confinement path `serve` (termasuk symlink), `nusa dev` menghentikan aplikasi anak saat SIGTERM |
+| CLI | ✅ 26 tes: argumen ketat (kode keluar 2), Cargo.toml/Cargo.lock/`cargo metadata` diurai benar, kecocokan `wasm-bindgen`, `doctor`, template, watcher notify dan polling (Linux, Windows, macOS), MIME, confinement path `serve` (termasuk symlink); CI menjalankan `nusa doctor` dan `nusa new` → `nusa test` → `nusa build web` |
 | Windows | ✅ Lolos `cargo check` penuh, termasuk HTTPS (belum dijalankan) |
 | Android | ⚠️ Experimental. Lolos `cargo check` tanpa fitur HTTP; belum ada bukti build → install → runtime |
 | macOS / iOS | ⚠️ Experimental. Butuh SDK Apple; belum diverifikasi |
@@ -456,7 +462,7 @@ examples/
   todo/          aplikasi todo (API builder)
   counter/       penghitung + timer
 tests/e2e/       uji browser (web.mjs), uji tutup jendela (desktop-close.py), fixture lifecycle
-docs/            ADR, benchmark, audit baseline, status API, migrasi, masalah diketahui
+docs/            ADR, CLI, testing, grammar view!, benchmark, audit baseline, status API, migrasi, masalah diketahui
 ```
 
 Lisensi: MIT OR Apache-2.0

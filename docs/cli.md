@@ -1,0 +1,148 @@
+# CLI `nusa`
+
+Pasang dari repo: `cargo install --path crates/nusa-cli`. Keputusan desain ada di
+[ADR-017](adr/017-dx-tooling.md).
+
+```
+nusa <perintah> [opsi]        nusa --help        nusa --version
+```
+
+Semua perintah dijalankan dari folder proyek (yang berisi `Cargo.toml`). Di root
+workspace, pilih paket dengan `-p <paket>`.
+
+## Kode keluar
+
+| Kode | Arti |
+|---|---|
+| 0 | berhasil |
+| 1 | perintah gagal (build gagal, prasyarat tidak ada, `doctor` menemukan kegagalan) |
+| 2 | pemakaian salah: perintah/flag tak dikenal, flag tanpa nilai, nilai tidak valid, argumen berlebih |
+| 130 | dihentikan dengan Ctrl+C (`nusa dev`) |
+
+Error dicetak ke stderr sebagai `error: ...`, diikuti `saran: ...` bila ada langkah
+perbaikan:
+
+```
+$ nusa biuld web
+error: perintah tidak dikenal: biuld
+  saran: maksud Anda `nusa build`?
+```
+
+## Perintah
+
+### `nusa new <nama> [--nusa-path <dir>]`
+
+Membuat proyek baru di folder `<nama>`:
+
+| File | Isi |
+|---|---|
+| `Cargo.toml` | dependensi `nusa` dan `[workspace]` kosong, agar proyek berdiri sendiri walau dibuat di dalam workspace lain |
+| `src/main.rs` | fungsi `app()` dengan `view!`, `main` yang menjalankannya, dan tes `TestApp` |
+| `README.md` | ringkasan perintah |
+| `.gitignore` | |
+
+Aturan nama: 1–64 karakter, `[A-Za-z0-9_-]`, diawali huruf, dan bukan nama yang
+dicadangkan (kata kunci Rust, `std`, `con`, `nul`, ...).
+
+Asal crate `nusa`, diperiksa berurutan:
+
+1. `--nusa-path <repo>`;
+2. variabel `NUSA_PATH`;
+3. repo tempat CLI dibangun, bila masih ada;
+4. `nusa = "0.1"` dari crates.io, dengan peringatan.
+
+Path yang diberikan harus berisi `crates/nusa/Cargo.toml`.
+
+### `nusa run [-p <paket>] [--release]`
+
+Menjalankan `cargo run` (aplikasi desktop).
+
+### `nusa build <web|desktop> [-p <paket>] [--release]`
+
+* `web`:
+  1. memeriksa prasyarat lebih dulu:
+     * target `wasm32-unknown-unknown` terpasang;
+     * versi `wasm-bindgen` CLI **sama persis** dengan crate `wasm-bindgen` di `Cargo.lock`.
+
+     Bila ada yang tidak cocok, CLI mencetak perintah perbaikan yang tepat, mis. `cargo install wasm-bindgen-cli --version 0.2.130 --locked`.
+  2. menjalankan `cargo build --target wasm32-unknown-unknown`;
+  3. menjalankan `wasm-bindgen`;
+  4. menulis `dist/` (`index.html`, `app.js`, `app_bg.wasm`).
+* `desktop`: `cargo build`.
+* `android`, `ios`: belum didukung (experimental, ADR-007). Perintah ini gagal dengan kode 1, menyebut prasyaratnya, dan menyarankan `nusa doctor`.
+
+### `nusa serve [dir] [--port <port>]`
+
+Menyajikan `dir` (bawaan `dist/`) di `http://localhost:8080`, khusus untuk
+pengembangan. Server hanya mendengarkan `127.0.0.1`.
+
+* **Path confinement.** Path di luar folder ditolak, termasuk `..` yang di-encode dan symlink ke luar. File tersembunyi (`.env`) juga ditolak.
+* **Header.** Respons memakai `X-Content-Type-Options: nosniff` dan `Cache-Control: no-store`.
+* **MIME.** html, js/mjs, css, wasm, json, svg, png, jpg, gif, webp, avif, ico, font (woff, woff2, ttf, otf), txt, map, webmanifest, xml, audio/video umum, dan pdf. Ekstensi lain disajikan sebagai `application/octet-stream`.
+
+### `nusa dev [desktop|web] [-p <paket>] [--port <port>] [--poll]`
+
+Build ulang otomatis saat file berubah.
+
+* **Desktop** (bawaan): build, jalankan, lalu ganti proses lama setelah build berikutnya berhasil. Bila build gagal, aplikasi lama tetap berjalan. Ctrl+C, SIGTERM, dan SIGHUP menghentikan aplikasi anak sebelum CLI keluar (kode 130).
+* **Web**: build web, lalu sajikan `dist/` dengan skrip muat ulang. Halaman dimuat ulang setelah build berikutnya berhasil.
+
+Pengawasan file:
+
+* Memakai notifikasi filesystem (inotify, FSEvents, ReadDirectoryChangesW). Bila tidak tersedia, CLI kembali ke polling tiap 500 ms dan mencetak alasannya.
+* `--poll` memaksa polling, mis. untuk folder jaringan, bind mount Docker, atau WSL ke drive Windows.
+* Yang memicu build: `*.rs`, `*.toml`, `*.css`, `*.html`, `*.js`.
+* Yang diabaikan: `target/`, `dist/`, `node_modules/`, dan path tersembunyi.
+* Perubahan beruntun dalam 200 ms digabung.
+
+State di memori hilang saat aplikasi dimuat ulang (known issue T1).
+
+### `nusa test [-p <paket>] [--release] [-- <arg cargo test>]`
+
+Menjalankan `cargo test`. Argumen setelah `--` diteruskan ke biner tes, mis.
+`nusa test -- --nocapture`. Tes `TestApp` berjalan tanpa browser maupun webview;
+lihat [testing.md](testing.md).
+
+### `nusa doctor`
+
+Memeriksa toolchain dan dependensi platform, lalu mencetak saran untuk setiap masalah.
+
+| Kelompok | Pemeriksaan | Bila tidak ada |
+|---|---|---|
+| Rust | `rustc`, `cargo` | gagal |
+| Web | target `wasm32-unknown-unknown`; `wasm-bindgen` CLI = versi di `Cargo.lock` | gagal |
+| Desktop Linux | `webkit2gtk-4.1`, `gtk+-3.0`, `libsoup-3.0` (pkg-config) | gagal |
+| Desktop Linux | `xdg-open` (untuk `device::open_url`) | peringatan |
+| Desktop Windows | WebView2 Runtime | gagal |
+| Desktop macOS | Xcode / Command Line Tools | gagal |
+| Android (experimental) | `ANDROID_HOME`, `ANDROID_NDK_HOME`, target `aarch64-linux-android` | peringatan |
+| iOS (experimental, macOS) | target `aarch64-apple-ios` | peringatan |
+
+Kode keluar 1 bila ada pemeriksaan yang gagal. Peringatan tidak memengaruhi kode
+keluar.
+
+### `nusa info`
+
+Menampilkan ringkasan:
+
+* versi CLI, platform host, `rustc`, `cargo`, dan `wasm-bindgen`;
+* nama paket, root workspace, dan folder target;
+* versi `nusa` dan `wasm-bindgen` di `Cargo.lock`;
+* apakah `dist/` sudah dibuild.
+
+Tidak pernah gagal.
+
+### `nusa clean [-p <paket>] [--all]`
+
+Menghapus `dist/` dan hasil build paket (`cargo clean -p`), untuk host dan wasm32.
+Dengan `--all`, menjalankan `cargo clean` untuk seluruh workspace.
+
+## Konfigurasi
+
+Tidak ada `nusa.toml` (ADR-017): nama paket, profil, dan target dibaca dari
+`Cargo.toml`/`cargo metadata`.
+
+| Variabel | Arti |
+|---|---|
+| `NUSA_PATH` | repo Nusa untuk `nusa new` |
+| `CARGO_TARGET_DIR` | dihormati lewat `cargo metadata` |

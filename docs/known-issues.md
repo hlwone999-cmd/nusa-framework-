@@ -38,7 +38,7 @@ Status: **Terbuka** · **Fase 1** = dijadwalkan di Fase 1 · **Selesai** = diper
 | C18 | Anggaran executor berupa jumlah poll (256), bukan waktu; satu poll yang lambat tetap memblokir UI. | Poll > 50 ms dilaporkan sekali per task; tidak dipotong | Terbuka (disengaja; pakai `yield_now` atau thread pekerja) |
 | C19 | Diagnostik executor menambah ≈0,07 µs per poll. | Micro-benchmark 10.000 task × 11 poll: 35–37 → 42–44 ms (min) | Terbuka (diterima) |
 | C20 | Kontrak renderer tidak atomik: patch gagal dilewati dan sisanya diterapkan. | DOM bisa berbeda dari VDOM setelah error; dilaporkan `diag::error` (ADR-005) | Terbuka (disengaja) |
-| C21 | `TestRenderer` meniru `nusa.js` tetapi bukan DOM sungguhan: tidak ada CSS, layout, fokus, atau default action browser (submit, klik tautan). Selektor hanya `#id`, `.kelas`, `tag`, `[attr=nilai]`. | Perilaku khas browser tetap perlu E2E | Terbuka (disengaja) |
+| C21 | `TestRenderer` meniru `nusa.js` tetapi bukan DOM sungguhan: tidak ada CSS, layout, fokus, atau default action browser (submit, klik tautan). Selektor: gabungan, keturunan, dan anak (Fase 4); tanpa pseudo-class/daftar. | Perilaku khas browser tetap perlu E2E | Terbuka (disengaja) |
 | C23 | Web memakai `Date.now()` (jam dinding) untuk diagnostik task; mengubah jam sistem membuat durasi poll palsu (mis. 60.000 ms) atau umur task negatif. | Temuan review Fase 3 | **Selesai** (pra-Fase 4): `performance.now()` + penjaga monoton di `clock::now_ms`; E2E dengan `Date.now` melompat |
 | C22 | Ukuran wasm showcase naik 8,0% di Fase 3 (318.198 → 343.606 B; gzip +8.067 B). | Router, capability, dan kontrak renderer ikut terkompilasi walau tidak dipakai | Terbuka |
 
@@ -69,7 +69,7 @@ Direkomendasikan, tidak memblokir Fase 4.
 | B1 | Router | Tes query kompleks (kunci berulang, tanpa `=`, `%` rusak), encoding campuran, redirect berantai sampai batas 16, nested di dalam nested | ADR-015 |
 | B2 | SSR | Tes isolasi antar-route (`render_route` berurutan dan bersarang), escaping metadata, kombinasi `TrustedHtml`/`TrustedCss` | ADR-016, P13 |
 | B3 | Renderer | Rincian kegagalan per patch (indeks/op) di `RenderError`, bukan hanya jumlah; diagnostik yang sama di web dan native | ADR-005, C20 |
-| B4 | TestApp | Assertion yang nyaman (`assert_text`, pesan error berisi HTML), selektor bertingkat/atribut lengkap, tes cleanup per komponen | C21 |
+| B4 | TestApp | ~~Assertion yang nyaman, selektor bertingkat/atribut lengkap, tes cleanup per komponen~~ **Selesai di Fase 4** (assert_*, selektor gabungan/keturunan/anak, jam palsu `advance`, tes cleanup per komponen) | C21 |
 | B5 | Device | Uji capability di WebKitGTK (E2E desktop) dan WebView2 | P5, P8 |
 | B6 | WASM | Analisis ukuran (twiggy), opsi fitur untuk router/device/testing | C22 |
 | B7 | Error handling | Pola error dan pesan diagnostik seragam antar-platform (`http::Error`, `DeviceError`, `StorageError`, `WebError`) | — |
@@ -83,6 +83,10 @@ Direkomendasikan, tidak memblokir Fase 4.
 | T3 | `actions/setup-node@v4` memakai Node.js 20 yang sudah usang (peringatan GitHub). | Belum menyebabkan kegagalan | Terbuka |
 | T4 | Benchmark di VM bersama bising (±25%); belum ada regression budget otomatis. | | Terbuka |
 | T5 | `diag::warn_once` hanya mengingat 1.000 pesan berbeda per thread. | Setelah itu pesan baru tidak dilaporkan | Terbuka (disengaja) |
+| T6 | Tes compile-fail (`trybuild`) membandingkan teks error rustc; versi rustc baru bisa mengubah teks tanpa ada bug. | CI gagal hanya di `compile_fail` | Terbuka: perbarui dengan `TRYBUILD=overwrite cargo test -p nusa --test compile_fail` |
+| T7 | `TestApp` memasang penjadwal timer per thread; dua `TestApp` aktif di satu thread berbagi jam palsu (yang terakhir mengambil alih interval baru). | Tes Rust standar memakai thread per tes | Terbuka (disengaja, ADR-017) |
+| T8 | `nusa doctor` belum memeriksa Android/iOS secara mendalam (versi NDK, `cargo-mobile2`, simulator, penandatanganan). | Hanya env var dan target Rust | Terbuka (menunggu Fase mobile) |
+| T9 | `nusa dev` desktop mengawasi folder kerja saja; perubahan pada crate path-dependency di luar folder (mis. repo Nusa sendiri) tidak memicu build. | | Terbuka |
 
 ## Di luar cakupan 1.0 (disengaja)
 
