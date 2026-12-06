@@ -67,8 +67,30 @@ harus cocok. Konsekuensinya, setiap rilis menaikkan versi semua crate sekaligus.
 
 Diwarisi dari `[workspace.package]`: `version`, `edition = "2021"`, `license`,
 `repository`. Per crate: `description`, `readme = "README.md"`, `keywords`,
-`categories`. `rust-version` (MSRV) **belum** dideklarasikan karena belum ada
-pengujian dengan toolchain lama; yang teruji hanya rustc 1.97.0.
+`categories`. Keenam crate publik (D11, [ADR-022](adr/022-public-crates-and-msrv.md)).
+
+### MSRV
+
+`rust-version` **belum** dideklarasikan; nilainya menunggu persetujuan pemilik.
+Hasil uji toolchain lama terhadap `Cargo.lock` (2026-12-06, Linux x86_64):
+
+| Toolchain | Hasil |
+|---|---|
+| 1.92.0 | `cargo test --workspace --locked` lulus (211/0/1), wasm32 check dan build CLI lulus |
+| 1.91.0 | workspace ditolak: gtk-rs (`atk`, `glib`, ...) `requires rustc 1.92`; CLI, core, macros sendiri lulus |
+| 1.80.0 | gagal (dependensi edition 2024; `Option::is_none_or` di core) |
+
+Batas terukur: workspace/facade/native **1.92**, CLI 1.91, core 1.82. Rekomendasi:
+`rust-version = "1.92"` untuk keenam crate plus job CI 1.92.0. Windows/macOS
+dengan 1.92 belum diuji. Rincian dan cara uji: ADR-022.
+
+Cara mengulang uji:
+
+```sh
+rustup toolchain install 1.92.0 1.91.0 --profile minimal
+cargo +1.92.0 test --workspace --locked
+cargo +1.91.0 check --workspace --all-targets --locked   # harus ditolak (gtk-rs 1.92)
+```
 
 ## Lisensi
 
@@ -116,4 +138,6 @@ Checklist sebelum publish sungguhan:
 - [ ] nama di crates.io diperiksa ulang;
 - [ ] persetujuan publish dari pemilik;
 - [ ] CI hijau di commit yang akan dipublikasikan, termasuk job Distribusi;
-- [ ] versi workspace dan `=versi` di `[workspace.dependencies]` dinaikkan bersama.
+- [ ] versi workspace dan `=versi` di `[workspace.dependencies]` dinaikkan bersama;
+- [x] crate yang dipublikasikan diputuskan: keenamnya (D11, ADR-022);
+- [ ] MSRV disetujui dan `rust-version` dideklarasikan (rekomendasi 1.92, ADR-022).

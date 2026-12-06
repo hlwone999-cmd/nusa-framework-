@@ -36,6 +36,9 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 * `scripts/check-distribution.sh` dan job CI "Distribusi": publish dry-run dan build
   proyek hasil `transcendence new` (mode crates.io) terhadap crate hasil `cargo package`.
 * ADR-018 (distribusi dan nama), ADR-019 (keputusan D2–D4 sebagai arah).
+* ADR-022: keenam crate `transcendence*` dipublikasikan (D11, disetujui pemilik) dan hasil uji
+  MSRV (workspace lulus di rustc 1.92.0, ditolak di 1.91.0 oleh gtk-rs). `rust-version`
+  belum dideklarasikan; rekomendasi 1.92 menunggu persetujuan.
 
 * Lisensi `MIT OR Apache-2.0` disetujui pemilik (ADR-020): `LICENSE-MIT` dan `LICENSE-APACHE`
   dengan notice `Copyright (c) 2026 Femas Syahrul Khusnaini`, di akar repo dan di setiap crate
