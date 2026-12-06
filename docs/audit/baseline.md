@@ -3,6 +3,32 @@
 Dokumen ini mencatat keadaan proyek yang terverifikasi pada titik tertentu. Bagian terbaru
 di atas; bagian lama dipertahankan sebagai riwayat.
 
+## Pra-Fase 4 — 2026-12-06 (commit aceda4f)
+
+Titik awal Fase 4 (DX/tooling) = Fase 3 + review pra-Fase 4 di `main`: 165 tes lulus,
+CI 47606784932 lulus 5/5, E2E web 4/4, E2E desktop 6/6.
+
+Cakupan menurut handoff §9: CLI hardening, diagnostik, utilitas testing, dokumentasi,
+template (§3.8, §3.9, "Developer experience requirements"). Temuan awal (diuji langsung
+dengan `target/debug/nusa`):
+
+* **CLI — argumen**: perintah tak dikenal (`nusa foo`), perintah tak lengkap
+  (`nusa build`), dan `--version` hanya mencetak bantuan dengan **kode keluar 0**;
+  flag tak dikenal dan flag tanpa nilai (`-p` di akhir) diabaikan diam-diam.
+* **CLI — Cargo.toml dibaca per baris**: `name = 'kutip'` (string TOML kutip tunggal yang
+  sah) ditolak sebagai `"'kutip'"`; kunci lain yang diawali `name` (mis. `namespace-x`)
+  dibaca sebagai nama paket; root workspace tanpa `[package]` tidak bisa dipakai.
+  `cargo metadata` diurai dengan `split` string (rusak pada path Windows yang di-escape).
+* **CLI — watcher**: polling seluruh pohon tiap 300 ms (tanpa notifikasi filesystem).
+* **CLI — DX**: tidak ada `doctor`/`info`/`test`/`clean`; ketidakcocokan versi
+  `wasm-bindgen` CLI vs crate (penyebab umum gagal build web) tidak dideteksi; template
+  `nusa new` tanpa tes dan tanpa `view!`; MIME `serve` tanpa font/gambar modern dan tanpa
+  `X-Content-Type-Options`.
+* **Macro `view!`**: tidak ada compile-fail test; pesan error hanya diperiksa manual;
+  grammar tidak terdokumentasi.
+* **Testing**: `TestApp` hanya selektor sederhana, tanpa assertion dengan konteks HTML,
+  dan interval tidak pernah berjalan di dalamnya (tidak ada penjadwal timer).
+
 ## Review pra-Fase 4 — 2026-12-06 (branch `fase3/pra-fase4`)
 
 Titik awal: `main` 0eda40f (Fase 3, CI 47605596736 lulus 5/5).
