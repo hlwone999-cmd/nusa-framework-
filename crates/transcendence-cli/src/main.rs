@@ -3,6 +3,9 @@
 //! Kode keluar: 0 = berhasil, 1 = perintah gagal, 2 = pemakaian salah,
 //! 130 = dihentikan Ctrl+C.
 
+#[macro_use]
+mod out;
+
 mod args;
 mod doctor;
 mod error;
@@ -55,7 +58,7 @@ fn main() {
     match dispatch(&raw) {
         Ok(()) => {}
         Err(e) => {
-            eprintln!("error: {e}");
+            errln!("error: {e}");
             exit(e.code);
         }
     }
@@ -63,7 +66,7 @@ fn main() {
 
 fn dispatch(raw: &[String]) -> Result<()> {
     let Some(cmd) = raw.first() else {
-        eprintln!("{USAGE}");
+        errln!("{USAGE}");
         return Err(Error::usage("perintah wajib diisi").hint("transcendence --help"));
     };
     let rest = &raw[1..];
@@ -73,7 +76,7 @@ fn dispatch(raw: &[String]) -> Result<()> {
         .take_while(|a| *a != "--")
         .any(|a| a == "-h" || a == "--help")
     {
-        println!("{USAGE}");
+        outln!("{USAGE}");
         return Ok(());
     }
     let parse = |spec: Spec, max: usize| -> Result<Args> {
@@ -87,12 +90,12 @@ fn dispatch(raw: &[String]) -> Result<()> {
     };
     match cmd.as_str() {
         "-h" | "--help" | "help" => {
-            println!("{USAGE}");
+            outln!("{USAGE}");
             Ok(())
         }
         "-V" | "--version" | "version" => {
             parse(&[], 0)?;
-            println!("transcendence {VERSION}");
+            outln!("transcendence {VERSION}");
             Ok(())
         }
         "new" => {
@@ -279,7 +282,7 @@ fn new_project(name: &str, framework_path: Option<&str>) -> Result<()> {
     let dep = match &src {
         template::FrameworkSource::Path(p) => format!("transcendence dari {}", p.display()),
         template::FrameworkSource::Registry(v) => {
-            eprintln!(
+            errln!(
                 "catatan: repo Transcendence Framework tidak ditemukan; proyek memakai \
                  transcendence = \"{v}\" dari crates.io.\n  \
                  Bila crate itu belum tersedia di crates.io, cargo akan gagal dengan \
@@ -289,7 +292,7 @@ fn new_project(name: &str, framework_path: Option<&str>) -> Result<()> {
             format!("transcendence {v} dari crates.io")
         }
     };
-    println!(
+    outln!(
         "Proyek '{name}' dibuat ({dep}).\n\n  cd {name}\n  transcendence run          # desktop\n  \
          transcendence dev web      # web dengan muat ulang otomatis\n  transcendence test         # tes"
     );
@@ -350,13 +353,13 @@ fn build_web(pkg: Option<&str>, release: bool) -> Result<()> {
          import init from './app.js'; init();</script></body></html>\n",
     )
     .map_err(|e| Error::new(format!("gagal menulis dist/index.html: {e}")))?;
-    println!("Selesai: dist/ siap disajikan (transcendence serve).");
+    outln!("Selesai: dist/ siap disajikan (transcendence serve).");
     Ok(())
 }
 
 fn watcher(poll: bool) -> Result<watch::Watcher> {
     let w = watch::Watcher::new(Path::new("."), poll).map_err(Error::from)?;
-    println!("[transcendence dev] mengawasi perubahan ({}).", w.mode());
+    outln!("[transcendence dev] mengawasi perubahan ({}).", w.mode());
     Ok(w)
 }
 
@@ -378,7 +381,7 @@ fn dev_desktop(pkg: Option<&str>, poll: bool) -> Result<()> {
         .join("debug")
         .join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
     loop {
-        println!("[transcendence dev] build {name}...");
+        outln!("[transcendence dev] build {name}...");
         if run(Command::new("cargo").args(["build", "-p", &name])).is_ok() {
             let mut slot = child.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(mut c) = slot.take() {
@@ -387,16 +390,16 @@ fn dev_desktop(pkg: Option<&str>, poll: bool) -> Result<()> {
             }
             match Command::new(&exe).spawn() {
                 Ok(c) => {
-                    println!("[transcendence dev] berjalan. Simpan file untuk memuat ulang (Ctrl+C untuk berhenti).");
+                    outln!("[transcendence dev] berjalan. Simpan file untuk memuat ulang (Ctrl+C untuk berhenti).");
                     *slot = Some(c);
                 }
-                Err(e) => eprintln!(
+                Err(e) => errln!(
                     "[transcendence dev] gagal menjalankan {}: {e}",
                     exe.display()
                 ),
             }
         } else {
-            eprintln!(
+            errln!(
                 "[transcendence dev] build gagal; aplikasi lama tetap berjalan. Perbaiki lalu simpan lagi."
             );
         }
@@ -410,28 +413,28 @@ fn dev_web(pkg: Option<&str>, port: u16, poll: bool) -> Result<()> {
     let v = version.clone();
     std::thread::spawn(move || {
         if let Err(e) = serve::serve(PathBuf::from("dist"), port, Some(v)) {
-            eprintln!("error: server gagal: {e}");
+            errln!("error: server gagal: {e}");
             exit(1);
         }
     });
     let w = watcher(poll)?;
-    println!("[transcendence dev] buka http://localhost:{port} — halaman dimuat ulang otomatis saat kode berubah.");
+    outln!("[transcendence dev] buka http://localhost:{port} — halaman dimuat ulang otomatis saat kode berubah.");
     loop {
         w.wait(None);
-        println!("[transcendence dev] perubahan terdeteksi, build ulang...");
+        outln!("[transcendence dev] perubahan terdeteksi, build ulang...");
         match build_web(pkg, false) {
             Ok(()) => {
                 version.fetch_add(1, Ordering::SeqCst);
             }
-            Err(e) => eprintln!("[transcendence dev] build gagal: {e}"),
+            Err(e) => errln!("[transcendence dev] build gagal: {e}"),
         }
     }
 }
 
 fn info() {
-    let line = |k: &str, v: &str| println!("  {k:<26} {v}");
+    let line = |k: &str, v: &str| outln!("  {k:<26} {v}");
     let or = |v: Option<String>| v.unwrap_or_else(|| "-".into());
-    println!("Transcendence Framework CLI (transcendence) {VERSION}");
+    outln!("Transcendence Framework CLI (transcendence) {VERSION}");
     line(
         "platform host",
         &format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
@@ -439,7 +442,7 @@ fn info() {
     line("rustc", &or(doctor::probe("rustc", &["--version"])));
     line("cargo", &or(doctor::probe("cargo", &["--version"])));
     line("wasm-bindgen CLI", &or(project::wasm_bindgen_cli_version()));
-    println!("\nProyek");
+    outln!("\nProyek");
     match project::package_name(None) {
         Ok(n) => line("paket", &n),
         Err(e) => line("paket", &format!("- ({})", e.message)),
@@ -467,14 +470,14 @@ fn info() {
             "belum dibuild"
         },
     );
-    println!("\nJalankan `transcendence doctor` untuk pemeriksaan lengkap.");
+    outln!("\nJalankan `transcendence doctor` untuk pemeriksaan lengkap.");
 }
 
 fn clean(pkg: Option<&str>, all: bool) -> Result<()> {
     if Path::new("dist").is_dir() {
         fs::remove_dir_all("dist")
             .map_err(|e| Error::new(format!("gagal menghapus dist/: {e}")))?;
-        println!("dist/ dihapus.");
+        outln!("dist/ dihapus.");
     }
     if all {
         return run(Command::new("cargo").arg("clean"));

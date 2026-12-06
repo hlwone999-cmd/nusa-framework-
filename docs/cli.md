@@ -22,6 +22,9 @@ workspace, pilih paket dengan `-p <paket>`.
 | 2 | pemakaian salah: perintah/flag tak dikenal, flag tanpa nilai, nilai tidak valid, argumen berlebih |
 | 130 | dihentikan dengan Ctrl+C (`transcendence dev`) |
 
+Bila pembaca output menutup pipe lebih dulu (mis. `transcendence info | head -1`),
+sisa output dibuang tanpa pesan dan kode keluar tetap milik perintahnya (T11).
+
 Error dicetak ke stderr sebagai `error: ...`, diikuti `saran: ...` bila ada langkah
 perbaikan:
 

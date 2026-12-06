@@ -97,7 +97,7 @@ pub fn serve(dir: PathBuf, port: u16, version: Option<Arc<AtomicU64>>) -> Result
         .map_err(|e| format!("folder {} tidak bisa dibuka: {e}", dir.display()))?;
     let listener = TcpListener::bind(("127.0.0.1", port))
         .map_err(|e| format!("tidak bisa memakai port {port}: {e}"))?;
-    println!("Menyajikan {} di http://localhost:{port}", dir.display());
+    outln!("Menyajikan {} di http://localhost:{port}", dir.display());
     for stream in listener.incoming().flatten() {
         let root = root.clone();
         let version = version.clone();
