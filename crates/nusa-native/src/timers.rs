@@ -215,10 +215,11 @@ mod tests {
             t.done(id);
         }
         // Batas atas ketat (tidak boleh berdetak lebih cepat dari periodenya).
-        // Batas bawah longgar: runner CI macOS menggabungkan timer OS dan
-        // pernah hanya memberi 15 tick 10 ms dalam 400 ms.
-        assert!((8..=42).contains(&fast), "10 ms selama 400 ms: {fast}");
-        assert!((3..=11).contains(&slow), "40 ms selama 400 ms: {slow}");
+        // Batas bawah sangat longgar: runner CI macOS menggabungkan timer OS dan
+        // pernah hanya memberi 15, lalu 7, tick 10 ms dalam 400 ms (known
+        // issue T10). Kecepatan relatif diperiksa lewat `fast > slow`.
+        assert!((3..=42).contains(&fast), "10 ms selama 400 ms: {fast}");
+        assert!((1..=11).contains(&slow), "40 ms selama 400 ms: {slow}");
         assert!(
             fast > slow,
             "timer 10 ms harus lebih sering: {fast} vs {slow}"
