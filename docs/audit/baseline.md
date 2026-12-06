@@ -3,6 +3,33 @@
 Dokumen ini mencatat keadaan proyek yang terverifikasi pada titik tertentu. Bagian terbaru
 di atas; bagian lama dipertahankan sebagai riwayat.
 
+## Pra-Fase 3 — 2026-12-06 (commit ba0483e)
+
+Titik awal Fase 3 (renderer/routing) = Fase 2 di `main`: 131 tes lulus, CI 47601091063
+lulus 5/5, E2E web 2/2, E2E desktop lulus.
+
+Cakupan Fase 3 menurut handoff §9: kontrak renderer web/native, router, keamanan SSR,
+dan capability platform. Temuan awal (dari pembacaan kode):
+
+* **Router**:
+  * parameter tidak di-*decode* (`/user/Budi%20S` → `"Budi%20S"`); query string
+    hanya dibuang saat pencocokan dan tidak bisa dibaca;
+  * `/a/` dan `/a` cocok dengan pola yang sama, tetapi `link` menganggapnya
+    berbeda (kelas `aktif`);
+  * tidak ada redirect, guard, nested route, atau layout;
+  * desktop: tidak ada riwayat sama sekali (`back()` tidak tersedia, P1/P3).
+* **SSR**: teks dan atribut di-escape; tag dan atribut divalidasi (P0). Namun CSS
+  `render_page` berupa `&str` biasa, sehingga status tepercayanya tidak terlihat di
+  tipe. Nilai atribut `style` tidak diperiksa, metadata halaman (`<meta>`, `lang`)
+  tidak bisa diatur, dan tidak ada cara merender aplikasi pada route tertentu untuk
+  halaman statis.
+* **Renderer**: web dan native menduplikasi alur mount → patch → event →
+  `after_apply`, tanpa kontrak bersama (ADR-005 Proposed). Uji integrasi aplikasi
+  utuh hanya mungkin lewat browser atau webview.
+* **Capability**: fungsi `device::*` mengembalikan `Result<_, String>`. Izin ditolak,
+  API tidak tersedia, dan kegagalan platform tidak bisa dibedakan; tidak ada
+  pemeriksaan capability atau state izin (ADR-008 Proposed).
+
 ## Fase 2 — 2026-12-06 (branch `fase2/async-platform`)
 
 | Target | Pra-Fase 2 | Fase 2 |
