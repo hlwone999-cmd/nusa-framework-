@@ -37,6 +37,14 @@ jobs:
           rustup target add wasm32-unknown-unknown
           cargo install wasm-bindgen-cli --version 0.2.130 --locked
           cargo run -q -p nusa-cli -- doctor
+      - name: Template (nusa new → nusa test)
+        shell: bash
+        run: |
+          cargo build -p nusa-cli
+          cd "$RUNNER_TEMP"
+          "$GITHUB_WORKSPACE/target/debug/nusa" new demo-app --nusa-path "$GITHUB_WORKSPACE"
+          cd demo-app
+          "$GITHUB_WORKSPACE/target/debug/nusa" test
       - run: cargo clippy --workspace --all-targets
       - run: cargo test --workspace
       - name: E2E desktop (tutup jendela)
@@ -72,13 +80,13 @@ jobs:
       - name: Build fixture lifecycle
         working-directory: tests/e2e/lifecycle
         run: ../../../target/debug/nusa build web
-      - name: Template (nusa new → nusa test → nusa build web)
+      # `nusa test` template dijalankan di job Linux (butuh WebKitGTK).
+      - name: Template (nusa new → nusa build web)
         shell: bash
         run: |
           cd "$RUNNER_TEMP"
           "$GITHUB_WORKSPACE/target/debug/nusa" new demo-app --nusa-path "$GITHUB_WORKSPACE"
           cd demo-app
-          "$GITHUB_WORKSPACE/target/debug/nusa" test
           "$GITHUB_WORKSPACE/target/debug/nusa" build web
       - uses: actions/setup-node@v4
         with:
