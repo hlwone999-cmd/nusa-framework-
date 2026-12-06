@@ -4,6 +4,20 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/).
 Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 [docs/migration.md](docs/migration.md).
 
+## [Unreleased] — Review pra-Fase 4
+
+### Diperbaiki
+* Web: jam diagnostik (`clock::now_ms`, durasi poll, `TaskInfo::age_ms`) memakai
+  `performance.now()`, bukan `Date.now()`. Mengubah jam sistem tidak lagi memicu
+  peringatan "memblokir thread UI" palsu atau umur task negatif.
+* `clock::now_ms` tidak pernah mundur di satu thread dan mengabaikan `NaN`/`±∞` dari
+  sumber kustom (`set_clock`).
+
+### Ditambahkan
+* 4 regression test (161 → 165): jam mundur/`NaN`, satuan ms diagnostik poll lambat,
+  umur task saat jam mundur, dan output `render_page` byte-identik dengan Fase 2.
+  E2E web: `Date.now` yang melompat tidak memengaruhi diagnostik.
+
 ## [Unreleased] — Fase 3: renderer & routing
 
 ### Ditambahkan
@@ -31,13 +45,18 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
   (spasi, non-ASCII, ...) di-*encode* `%XX`. `router::current()` mengembalikan bentuk itu.
 * **[breaking]** `Params::get` mengembalikan nilai yang sudah di-*decode* (`Budi%20S` →
   `Budi S`).
+* **[breaking]** `policy::Violation` mendapat varian `UnsafeStyle` dan `Patch` mendapat
+  `Go`: `match` lengkap tanpa cabang `_` perlu cabang baru.
 * **[breaking]** Atribut `style` dengan `expression(`, `javascript:`, `vbscript:`,
   `-moz-binding`, `behavior:`, `</`, atau `<!--` dibuang (DOM dan SSR;
   `Violation::UnsafeStyle`).
 * **[breaking]** `device::{clipboard_write, clipboard_read, notify, geolocation, vibrate}`
   mengembalikan `Result<_, DeviceError>` (sebelumnya `String`). `From<DeviceError> for
   String` tersedia. `vibrate` gagal dengan `Unsupported` bila API tidak ada.
-* `nusa-web` dan `nusa-native` memakai `Driver` bersama; `render_page` memakai `Page`.
+* `nusa::device` kini me-re-export `nusa_core::device` (ditambah `platform` dan
+  `open_url`); nama fungsinya sama.
+* `nusa-web` dan `nusa-native` memakai `Driver` bersama; `render_page` memakai `Page`
+  (output HTML tidak berubah).
 
 ### Diperbaiki
 * Native: hook `on_mount` tidak lagi bisa berjalan sebelum halaman mengirim `ready`.

@@ -18,3 +18,10 @@ Status: **Accepted**
 
 ## Fase 1
 * `PROTOCOL_VERSION` = 2: op `"ib"` (`Patch::InsertBefore`) ditambahkan (ADR-012).
+
+## Fase 3
+* `PROTOCOL_VERSION` = 3: op `"nav"` membawa flag *replace* di posisi id
+  (`["nav", 0|1, path]`) dan op baru `"go"` (`["go", 0, "<delta>"]`) untuk
+  `Patch::Go` (ADR-015). `nusa.version` = 3.
+* Enum publik yang bertambah varian (`Patch::Go`, `policy::Violation::UnsafeStyle`)
+  dicatat sebagai breaking: `match` yang lengkap tanpa `_` tidak lagi terkompilasi.

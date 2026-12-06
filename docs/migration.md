@@ -43,6 +43,11 @@ cocokkan lewat `Router`/`match_path`, jangan dengan string mentah.
 id 0/1 dan op `"go"`, serta melaporkan `version: 3`. Renderer Rust sebaiknya memakai
 `renderer::Driver` (ADR-005) daripada memanggil `Runtime` langsung.
 
+### Enum yang bertambah varian
+
+`Patch::Go` dan `policy::Violation::UnsafeStyle` baru. `match` lengkap atas kedua enum
+perlu cabang tambahan (atau `_`).
+
 ### `style` yang ditolak
 
 Nilai `style` yang memuat `expression(`, `javascript:`, `vbscript:`, `-moz-binding`,

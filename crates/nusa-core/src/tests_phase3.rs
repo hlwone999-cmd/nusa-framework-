@@ -932,3 +932,110 @@ mod capability {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// Jam monoton (review pra-Fase 4)
+// ---------------------------------------------------------------------------
+
+mod clock {
+    use std::cell::{Cell, RefCell};
+
+    use crate::clock::{now_ms, set_clock};
+    use crate::task::{self, TaskStatus};
+    use crate::tests::capture_diag;
+
+    thread_local! {
+        /// Urutan nilai yang dikembalikan sumber waktu palsu (berulang di akhir).
+        static SEQ: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+        static POS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn scripted() -> f64 {
+        let i = POS.with(|p| p.replace(p.get() + 1));
+        SEQ.with(|s| {
+            let s = s.borrow();
+            s[i.min(s.len() - 1)]
+        })
+    }
+
+    fn script(values: &[f64]) {
+        SEQ.with(|s| *s.borrow_mut() = values.to_vec());
+        POS.with(|p| p.set(0));
+        set_clock(scripted);
+    }
+
+    #[test]
+    fn now_ms_never_goes_backwards_or_returns_non_finite_values() {
+        // Jam dinding diundur (mis. NTP / pengguna) dan nilai rusak.
+        script(&[
+            1000.0,
+            1005.0,
+            10.0,
+            f64::NAN,
+            f64::INFINITY,
+            1004.0,
+            1010.0,
+        ]);
+        let got: Vec<f64> = (0..7).map(|_| now_ms().unwrap()).collect();
+        assert_eq!(
+            got,
+            [1000.0, 1005.0, 1005.0, 1005.0, 1005.0, 1005.0, 1010.0]
+        );
+        assert!(got.windows(2).all(|w| w[0] <= w[1]));
+    }
+
+    #[test]
+    fn slow_poll_diagnostics_are_reported_in_milliseconds() {
+        let diag = capture_diag();
+        // spawn membaca jam sekali (umur task), run_ready sekali sebelum dan
+        // sekali sesudah poll: poll berlangsung tepat 75 ms.
+        script(&[0.0, 100.0, 175.0]);
+        let h = task::spawn(async {});
+        task::run_ready();
+        assert_eq!(h.status(), TaskStatus::Completed);
+        let msgs: Vec<String> = diag
+            .borrow()
+            .iter()
+            .filter(|m| m.contains("memblokir thread UI"))
+            .cloned()
+            .collect();
+        assert_eq!(msgs.len(), 1, "{msgs:?}");
+        assert!(msgs[0].contains(" 75 ms "), "{msgs:?}");
+    }
+
+    #[test]
+    fn a_clock_jump_backwards_never_yields_negative_durations() {
+        let diag = capture_diag();
+        // Task dibuat pada 1000 ms, lalu jam mundur ke 10 ms di tengah poll:
+        // tanpa penjaga monoton durasi poll -990 ms dan umur task -990 ms.
+        script(&[1000.0, 1000.0, 10.0]);
+        let h = task::spawn(async {
+            task::yield_now().await;
+            std::future::pending::<()>().await;
+        });
+        task::run_ready();
+        assert!(diag.borrow().iter().all(|m| !m.contains("memblokir")));
+        let age = task::snapshot()
+            .into_iter()
+            .find(|t| t.id == h.id())
+            .and_then(|t| t.age_ms)
+            .unwrap();
+        assert!(age >= 0.0, "umur task {age}");
+        h.abort();
+    }
+}
+
+/// Audit API pra-Fase 4: `render_page` (Stable) kini memakai `Page`, tetapi
+/// HTML-nya harus byte-identik dengan versi sebelum Fase 3.
+#[test]
+fn render_page_output_is_unchanged_since_phase_2() {
+    let body: Node = el("p").child("a<b").into();
+    let html = crate::ssr::render_page("Judul & <x>", "p{color:red}</style><script>", &body);
+    assert_eq!(
+        html,
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
+         <title>Judul &amp; &lt;x&gt;</title><style>p{color:red}<\\/style><script></style>\
+         </head><body><p>a&lt;b</p></body></html>"
+    );
+}

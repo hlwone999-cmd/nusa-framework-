@@ -31,8 +31,10 @@ tetap berjalan.
   setelah input dan render sempat diproses.
 * `task::yield_now()` menyerahkan giliran dari dalam loop panjang.
 * Setiap poll diukur dengan jam monoton `clock::now_ms()`. Native memakai `Instant`;
-  web memasang `Date.now` lewat `clock::set_clock` karena `Instant` tidak ada di
-  wasm32. Poll di atas `SLOW_POLL_MS = 50` dilaporkan **sekali per task** lewat
+  web memasang `performance.now()` lewat `clock::set_clock` karena `Instant` tidak
+  ada di wasm32. (Revisi pra-Fase 4: semula `Date.now`, yang mengikuti jam dinding
+  dan bisa melompat/mundur. `now_ms` kini juga dijamin tidak pernah mundur per
+  thread dan mengabaikan nilai non-hingga.) Poll di atas `SLOW_POLL_MS = 50` dilaporkan **sekali per task** lewat
   `diag::warn`.
 * `task::snapshot() -> Vec<TaskInfo>` (id, jumlah poll, umur, punya owner) untuk
   menemukan task yang menggantung. `TaskHandle::id()` menghubungkan handle dengan

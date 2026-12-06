@@ -3,6 +3,25 @@
 Dokumen ini mencatat keadaan proyek yang terverifikasi pada titik tertentu. Bagian terbaru
 di atas; bagian lama dipertahankan sebagai riwayat.
 
+## Review pra-Fase 4 — 2026-12-06 (branch `fase3/pra-fase4`)
+
+Titik awal: `main` 0eda40f (Fase 3, CI 47605596736 lulus 5/5).
+
+| Temuan / pemeriksaan | Hasil |
+|---|---|
+| Clock web memakai `Date.now()` (jam dinding) | Diganti `performance.now()`; `now_ms` monoton per thread, `NaN`/`±∞` diabaikan |
+| Regression test clock | 3 tes unit (2 gagal di kode lama: urutan jam mundur, umur task −990 ms) + E2E Chromium dengan `Date.now` melompat 60 dtk per panggilan (gagal di kode lama: "memblokir thread UI 60001 ms") |
+| Audit breaking change | Ditambahkan ke CHANGELOG/migrasi: varian enum baru (`Patch::Go`, `Violation::UnsafeStyle`), `nusa::device` sebagai re-export. ADR-010 dan ADR-013 diperbarui. `render_page` dikunci tes byte-identik; wire `nav`/`go` sudah dikunci tes |
+| Sinkronisasi dokumen | known-issues (C23, backlog B1–B7), api-status (`clock`, `UnsafeStyle`, `update_before_ready`), README |
+
+| Target | Fase 3 | Pra-Fase 4 |
+|---|---|---|
+| nusa-core (unit) | 113 | 117 |
+| Lainnya (native 23, cli 5, view 4, doc 2 + 14) | 48 | 48 |
+| **Total** | **161** | **165 lulus, 0 gagal** |
+
+E2E web 4/4, E2E desktop 6/6.
+
 ## Fase 3 — 2026-12-06 (branch `fase3/renderer-routing`)
 
 | Target | Pra-Fase 3 | Fase 3 |

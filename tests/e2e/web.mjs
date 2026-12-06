@@ -82,6 +82,34 @@ async function waitFor(cond, what, ms = 5000) {
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
 
+// Review pra-Fase 4: jam diagnostik harus performance.now(), bukan Date.now().
+// Date.now dibuat melompat 1 menit tiap dipanggil (meniru jam sistem diubah);
+// dengan jam dinding, setiap poll task terlihat "memblokir" ±60.000 ms.
+test("clock: jam dinding yang melompat tidak memengaruhi diagnostik task", async (b) => {
+  const srv = await serve(join(ROOT, "tests/e2e/lifecycle/dist"));
+  const base = `http://127.0.0.1:${srv.address().port}/`;
+  const ctx = await b.newContext({ permissions: ["geolocation"], geolocation: { latitude: 1, longitude: 2 } });
+  await ctx.addInitScript(() => {
+    const real = Date.now.bind(Date);
+    let skew = 0;
+    Date.now = () => real() + (skew += 60000);
+  });
+  const pg = await ctx.newPage();
+  const warnings = [];
+  pg.on("console", (m) => warnings.push(m.text()));
+  await pg.goto(base);
+  await pg.waitForSelector("#d-run");
+  assert.ok(await pg.evaluate(() => Date.now() - Date.now() < 0), "Date.now memang melompat");
+  await pg.click("#d-run"); // task dengan beberapa poll (eval berantai)
+  await pg.waitForFunction(() => /\|/.test(document.querySelector("#d-out").textContent));
+  await pg.click("#h-ok");
+  await pg.waitForFunction(() => document.querySelector("#h-result").textContent === "ok:200");
+  const slow = warnings.filter((w) => w.includes("memblokir thread UI"));
+  assert.deepEqual(slow, [], "tidak ada peringatan poll lambat palsu");
+  await ctx.close();
+  srv.close();
+});
+
 // Fase 3 (ADR-008): capability dan izin dengan Web API sungguhan.
 test("capability: izin diberi, tidak diberi, dan API tidak tersedia", async (b) => {
   const srv = await serve(join(ROOT, "tests/e2e/lifecycle/dist"));
