@@ -59,7 +59,18 @@ teruji).
 
 ## Validasi per platform (toolchain 1.92.0)
 
-<!-- MSRV-CI-RESULTS -->
+Job CI "MSRV 1.92.0", run 47650038342 (push, commit `dfe7878`), 2026-12-06.
+Setiap job mencetak `rustc 1.92.0 (ded5c06cf 2025-12-08)`.
+
+| Platform (runner) | `cargo test --workspace --locked` | `cargo check` wasm32 (`-web`, facade) | Job |
+|---|---|---|---|
+| Linux x86_64 (ubuntu-24.04, WebKitGTK 4.1) | lulus: 211 lulus, 0 gagal, 1 ignored | lulus | 146083738182 |
+| Windows x86_64 MSVC (windows-latest, WebView2) | lulus: 211 lulus, 0 gagal, 1 ignored | lulus | 146083738192 |
+| macOS arm64 (macos-latest, WKWebView) | lulus: 211 lulus, 0 gagal, 1 ignored | lulus | 146083738147 |
+
+Lokal (Linux x86_64): `RUSTFLAGS=-D warnings cargo +1.92.0 test --workspace --locked`
+211/0/1, cek wasm32 lulus; `cargo +1.91.0 check -p transcendence-core --locked`
+ditolak (`requires rustc 1.92`).
 
 ## Batasan pengujian
 
