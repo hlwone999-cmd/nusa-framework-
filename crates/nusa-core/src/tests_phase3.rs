@@ -47,7 +47,12 @@ fn routes_are_normalized_with_a_trailing_slash_policy() {
         ("/a/?x=1", "/a?x=1"),
         ("/?q=1", "/?q=1"),
         ("#/user/7?tab=a&b=", "/user/7?tab=a&b="),
+        // Bentuk kanonis = yang dibaca dari location.hash di browser.
+        ("/satu dua?q=a b", "/satu%20dua?q=a%20b"),
+        ("/€/x%20y", "/%E2%82%AC/x%20y"),
+        ("/a{b}|c\"<>`^", "/a%7Bb%7D%7Cc%22%3C%3E%60%5E"),
     ] {
+        assert_eq!(normalize(want), want, "idempoten: {want:?}");
         assert_eq!(normalize(raw), want, "{raw:?}");
     }
 }
@@ -404,4 +409,381 @@ fn render_route_renders_each_page_in_isolation() {
     assert_eq!(router::current(), "/");
     let page = crate::ssr::Page::new("P").render_route("/produk/1", site);
     assert!(page.contains("<body>produk 1 @ /produk/1</body>"));
+}
+
+// ---------------------------------------------------------------------------
+// Kontrak renderer: Driver + TestRenderer + TestApp (ADR-005)
+// ---------------------------------------------------------------------------
+
+mod renderer_contract {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    use crate::node::{el, text, Node};
+    use crate::prelude::*;
+    use crate::renderer::{Driver, Incoming, RenderError, Renderer};
+    use crate::router::{self, url, Router};
+    use crate::runtime::Patch;
+    use crate::testing::{TestApp, TestError};
+    use crate::tests::capture_diag;
+    use crate::Runtime;
+
+    fn counter() -> impl FnMut() -> Node {
+        let n = Signal::new(0);
+        move || {
+            let n2 = n.clone();
+            el("div")
+                .id("kotak")
+                .on_click(move || n2.update(|x| *x += 1))
+                .child(el("span").id("isi").child(format!("n={}", n.get())))
+                .into()
+        }
+    }
+
+    #[test]
+    fn test_app_clicks_bubble_to_the_nearest_listener() {
+        let app = TestApp::new(counter);
+        assert_eq!(app.text("#isi").as_deref(), Some("n=0"));
+        // Klik pada <span> menggelembung ke <div on_click>.
+        app.click("#isi").unwrap();
+        app.click("#kotak").unwrap();
+        assert_eq!(app.text("#isi").as_deref(), Some("n=2"));
+        assert_eq!(
+            app.html(),
+            r#"<div id="kotak"><span id="isi">n=2</span></div>"#
+        );
+        assert_eq!(
+            app.click("#tidak-ada"),
+            Err(TestError::NotFound("#tidak-ada".into()))
+        );
+        assert!(matches!(
+            app.input("#isi", "x"),
+            Err(TestError::NoListener { .. })
+        ));
+    }
+
+    #[test]
+    fn test_app_input_check_and_key_reach_handlers() {
+        let app = TestApp::new(|| {
+            let v = Signal::new(String::new());
+            let c = Signal::new(false);
+            let k = Signal::new(String::new());
+            move || {
+                let (v2, c2, k2) = (v.clone(), c.clone(), k.clone());
+                el("form")
+                    .child(el("input").id("nama").on_input(move |s| v2.set(s)))
+                    .child(el("input").id("cek").on_toggle(move |b| c2.set(b)))
+                    .child(el("input").id("tombol").on_key(move |k| k2.set(k)))
+                    .child(el("p").id("hasil").child(format!(
+                        "{}|{}|{}",
+                        v.get(),
+                        c.get(),
+                        k.get()
+                    )))
+                    .into()
+            }
+        });
+        app.input("#nama", "Ani").unwrap();
+        app.check("#cek", true).unwrap();
+        app.key("#tombol", "Enter").unwrap();
+        assert_eq!(app.text("#hasil").as_deref(), Some("Ani|true|Enter"));
+    }
+
+    fn routed() -> impl FnMut() -> Node {
+        || {
+            Router::new()
+                .route("/", |_| text("beranda"))
+                .route("/item/:id", |p| {
+                    text(format!(
+                        "item {} {}",
+                        p.get("id"),
+                        router::query().get("q").unwrap_or("-")
+                    ))
+                })
+                .redirect("/lama", "/item/baru")
+                .view()
+        }
+    }
+
+    #[test]
+    fn test_app_history_matches_the_webview_and_browser() {
+        // Urutan yang sama dengan E2E web/desktop (tests/e2e/*): navigasi,
+        // redirect (replace), back, forward.
+        let app = TestApp::new(routed);
+        assert_eq!(app.html(), "beranda");
+        router::navigate(&url("/item/satu dua", &[("q", "a b")]));
+        app.settle();
+        assert_eq!(app.html(), "item satu dua a b");
+        assert_eq!(app.route(), "/item/satu%20dua?q=a%20b");
+
+        app.navigate("/lama");
+        assert_eq!(app.html(), "item baru -");
+        assert_eq!(app.route(), "/item/baru");
+        let (hist, pos) = app.history();
+        assert_eq!(hist, ["/", "/item/satu%20dua?q=a%20b", "/item/baru"]);
+        assert_eq!(pos, 2, "redirect mengganti entri /lama, bukan menambah");
+
+        app.back();
+        assert_eq!(app.html(), "item satu dua a b");
+        router::forward();
+        app.settle();
+        assert_eq!(app.html(), "item baru -");
+        router::back();
+        app.settle();
+        app.back();
+        assert_eq!(app.html(), "beranda");
+        app.back(); // di awal riwayat: tidak ada efek
+        assert_eq!(app.route(), "/");
+        app.forward();
+        assert_eq!(app.route(), "/item/satu%20dua?q=a%20b");
+    }
+
+    #[test]
+    fn test_app_answers_js_eval_through_the_wire() {
+        let app = TestApp::new(|| {
+            let out = Signal::new(String::from("menunggu"));
+            let o = out.clone();
+            crate::task::spawn(async move {
+                let a = crate::js::eval("navigator.platform").await;
+                let b = crate::js::eval("throw 1").await;
+                o.set(format!("{a:?} {b:?}"));
+            });
+            move || el("p").child(out.get()).into()
+        });
+        // Bawaan: eval gagal dengan pesan jelas.
+        assert!(
+            app.text("p").unwrap().contains("tidak tersedia"),
+            "{}",
+            app.html()
+        );
+
+        let app = TestApp::new(|| {
+            let out = Signal::new(String::from("menunggu"));
+            let o = out.clone();
+            crate::task::spawn(async move {
+                let a = crate::js::eval("navigator.platform").await;
+                o.set(format!("{a:?}"));
+            });
+            move || el("p").child(out.get()).into()
+        });
+        // Belum ada jawaban → handler dipasang lalu pesan baru diproses.
+        // (Aplikasi pertama sudah membuktikan jalur gagal; yang kedua sudah
+        // selesai juga karena settle() di new() menjawab dengan error.)
+        assert!(app.text("p").unwrap().starts_with("Err("));
+        assert_eq!(app.evals(), ["navigator.platform"]);
+
+        let app = TestApp::new(|| {
+            let go = Signal::new(0);
+            let out = Signal::new(String::from("-"));
+            move || {
+                let (g, o) = (go.clone(), out.clone());
+                el("button")
+                    .on_click(move || {
+                        let o = o.clone();
+                        g.update(|x| *x += 1);
+                        crate::task::spawn(async move {
+                            o.set(format!("{:?}", crate::js::eval("1+1").await));
+                        });
+                    })
+                    .child(out.get())
+                    .into()
+            }
+        });
+        app.on_eval(|code| {
+            if code == "1+1" {
+                Ok("2".into())
+            } else {
+                Err("?".into())
+            }
+        });
+        app.click("button").unwrap();
+        assert_eq!(app.text("button").as_deref(), Some(r#"Ok("2")"#));
+    }
+
+    #[test]
+    fn test_app_dispose_runs_cleanup_once_and_empties_the_dom() {
+        let cleaned = Rc::new(Cell::new(0));
+        let c = cleaned.clone();
+        let app = TestApp::new(move || {
+            let c = c.clone();
+            on_cleanup(move || c.set(c.get() + 1));
+            || el("p").child("hai").into()
+        });
+        assert_eq!(app.html(), "<p>hai</p>");
+        app.dispose();
+        app.dispose();
+        assert_eq!(cleaned.get(), 1);
+        assert_eq!(app.html(), "");
+        // Event setelah dispose diabaikan tanpa panic.
+        assert_eq!(
+            app.receive_raw("1\u{1f}click\u{1f}0\u{1f}\u{1f}"),
+            Incoming::Handled
+        );
+    }
+
+    #[test]
+    fn malformed_messages_are_rejected_and_reported() {
+        let log = capture_diag();
+        let app = TestApp::new(counter);
+        assert!(matches!(app.receive_raw("sampah"), Incoming::Rejected(_)));
+        assert_eq!(
+            app.receive_raw("0\u{1f}js-error\u{1f}0\u{1f}\u{1f}boom"),
+            Incoming::JsError("boom".into())
+        );
+        assert_eq!(
+            app.receive_raw("0\u{1f}open\u{1f}0\u{1f}\u{1f}https://contoh.id"),
+            Incoming::Open("https://contoh.id".into())
+        );
+        assert!(!log.borrow().is_empty(), "pesan rusak dilaporkan ke diag");
+        assert_eq!(app.text("#isi").as_deref(), Some("n=0"));
+    }
+
+    /// Renderer yang mencatat batch dan bisa dibuat gagal.
+    #[derive(Default)]
+    struct Recorder {
+        batches: RefCell<Vec<Vec<Patch>>>,
+        fail: Cell<bool>,
+        disposed: Cell<u32>,
+    }
+
+    impl Renderer for Recorder {
+        fn apply(&self, patches: &[Patch]) -> Result<(), RenderError> {
+            self.batches.borrow_mut().push(patches.to_vec());
+            if self.fail.get() {
+                Err(RenderError::new(patches.len(), "target hilang"))
+            } else {
+                Ok(())
+            }
+        }
+        fn dispose(&self) {
+            self.disposed.set(self.disposed.get() + 1);
+        }
+    }
+
+    #[test]
+    fn render_errors_are_reported_and_the_ui_keeps_running() {
+        let log = capture_diag();
+        let d = Driver::new(Runtime::new(counter()), Recorder::default());
+        d.renderer().fail.set(true);
+        d.mount();
+        assert!(
+            log.borrow()
+                .iter()
+                .any(|m| m.contains("patch gagal diterapkan")),
+            "{:?}",
+            log.borrow()
+        );
+        d.renderer().fail.set(false);
+        // Elemen #kotak = node pertama yang dibuat; cari dari batch awal.
+        let id = d.renderer().batches.borrow()[0]
+            .iter()
+            .find_map(|p| match p {
+                Patch::Listen { id, .. } => Some(*id),
+                _ => None,
+            })
+            .unwrap();
+        d.receive(&format!("{id}\u{1f}click\u{1f}0\u{1f}\u{1f}"));
+        let last = d.renderer().batches.borrow().last().cloned().unwrap();
+        assert!(
+            last.iter()
+                .any(|p| matches!(p, Patch::SetText { text, .. } if text == "n=1")),
+            "{last:?}"
+        );
+    }
+
+    #[test]
+    fn on_mount_waits_for_ready_when_the_target_asks_for_it() {
+        let mounted = Rc::new(Cell::new(0));
+        let m = mounted.clone();
+        let d = Driver::new(
+            Runtime::with_setup(move || {
+                let m = m.clone();
+                on_mount(move || m.set(m.get() + 1));
+                || el("p").into()
+            }),
+            Recorder::default(),
+        )
+        .wait_for_ready();
+        let initial = d.initial_patches();
+        assert!(!initial.is_empty());
+        d.update();
+        assert_eq!(mounted.get(), 0, "belum ready");
+        assert_eq!(
+            d.receive("0\u{1f}ready\u{1f}0\u{1f}\u{1f}"),
+            Incoming::Handled
+        );
+        assert!(d.is_ready());
+        assert_eq!(mounted.get(), 1);
+        d.dispose();
+        drop(d);
+    }
+
+    #[test]
+    fn dispose_reaches_the_renderer_exactly_once_even_on_drop() {
+        let r = Rc::new(Recorder::default());
+        struct Shared(Rc<Recorder>);
+        impl Renderer for Shared {
+            fn apply(&self, p: &[Patch]) -> Result<(), RenderError> {
+                self.0.apply(p)
+            }
+            fn dispose(&self) {
+                self.0.dispose()
+            }
+        }
+        let d = Driver::new(Runtime::new(counter()), Shared(r.clone()));
+        d.mount();
+        d.dispose();
+        assert!(d.is_disposed());
+        d.update();
+        let n = r.batches.borrow().len();
+        drop(d);
+        assert_eq!(r.disposed.get(), 1);
+        assert_eq!(
+            r.batches.borrow().len(),
+            n,
+            "tidak ada apply setelah dispose"
+        );
+    }
+
+    /// Renderer yang memicu event sinkron di dalam `apply` (mis. `focus`):
+    /// runtime tidak sedang dipinjam, jadi event itu diproses.
+    #[test]
+    fn events_fired_synchronously_during_apply_are_not_lost() {
+        struct Reentrant {
+            driver: RefCell<Option<Rc<Driver<Reentrant2>>>>,
+        }
+        struct Reentrant2(Rc<Reentrant>, Cell<bool>);
+        impl Renderer for Reentrant2 {
+            fn apply(&self, patches: &[Patch]) -> Result<(), RenderError> {
+                if !self.1.replace(true) {
+                    let id = patches
+                        .iter()
+                        .find_map(|p| match p {
+                            Patch::Listen { id, .. } => Some(*id),
+                            _ => None,
+                        })
+                        .unwrap();
+                    let d = self.0.driver.borrow().clone().unwrap();
+                    d.receive(&format!("{id}\u{1f}click\u{1f}0\u{1f}\u{1f}"));
+                }
+                Ok(())
+            }
+        }
+        let hub = Rc::new(Reentrant {
+            driver: RefCell::new(None),
+        });
+        let count = Rc::new(Cell::new(0));
+        let c = count.clone();
+        let d = Rc::new(Driver::new(
+            Runtime::new(move || {
+                let c = c.clone();
+                el("b").on_click(move || c.set(c.get() + 1)).into()
+            }),
+            Reentrant2(hub.clone(), Cell::new(false)),
+        ));
+        *hub.driver.borrow_mut() = Some(d.clone());
+        d.mount();
+        assert_eq!(count.get(), 1);
+        hub.driver.borrow_mut().take();
+    }
 }

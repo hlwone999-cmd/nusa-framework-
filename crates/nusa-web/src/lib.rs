@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use js_sys::{Function, Promise, Reflect, JSON};
 use nusa_core::http::{Error as HttpError, ErrorKind as HttpErrorKind, Request, Response};
+use nusa_core::renderer::{Driver, Incoming, RenderError, Renderer};
 use nusa_core::storage::{StorageError, StorageErrorKind};
 use nusa_core::{diag, storage, task, timer, wire, Config, Node, Patch, Runtime};
 use wasm_bindgen::prelude::*;
@@ -51,10 +52,40 @@ struct Interval {
 
 type SendFn = Closure<dyn Fn(String)>;
 
-struct App {
-    runtime: RefCell<Runtime>,
+/// Renderer DOM browser: patch dikirim ke interpreter `nusa.js` sebagai JSON.
+struct DomRenderer {
     apply: Function,
     nusa: JsValue,
+}
+
+impl Renderer for DomRenderer {
+    fn apply(&self, patches: &[Patch]) -> Result<(), RenderError> {
+        let json = wire::patches_to_json(patches);
+        let arr = JSON::parse(&json).map_err(|e| {
+            RenderError::new(patches.len(), format!("JSON tidak valid: {}", js_err(e)))
+        })?;
+        match self.apply.call1(&self.nusa, &arr) {
+            Ok(n) => match n.as_f64().unwrap_or(0.0) as usize {
+                0 => Ok(()),
+                failed => Err(RenderError::new(failed, "lihat konsol browser")),
+            },
+            Err(e) => Err(RenderError::new(patches.len(), js_err(e))),
+        }
+    }
+
+    fn dispose(&self) {
+        if let Ok(f) = Reflect::get(&self.nusa, &"dispose".into()) {
+            if let Some(f) = f.dyn_ref::<Function>() {
+                if let Err(e) = f.call0(&self.nusa) {
+                    diag::error(format!("dispose interpreter gagal: {}", js_err(e)));
+                }
+            }
+        }
+    }
+}
+
+struct App {
+    driver: Driver<DomRenderer>,
     /// Closure yang dipegang JS; dibuang saat dispose.
     send: RefCell<Option<SendFn>>,
     intervals: RefCell<Vec<Interval>>,
@@ -69,52 +100,30 @@ thread_local! {
 }
 
 impl App {
-    fn apply(&self, patches: Vec<Patch>) {
-        if patches.is_empty() || self.disposed.get() {
-            return;
-        }
-        let json = wire::patches_to_json(&patches);
-        let arr = match JSON::parse(&json) {
-            Ok(a) => a,
-            Err(e) => {
-                diag::error(format!("patch JSON tidak valid: {}", js_err(e)));
-                return;
-            }
-        };
-        match self.apply.call1(&self.nusa, &arr) {
-            Ok(n) => {
-                let failed = n.as_f64().unwrap_or(0.0);
-                if failed > 0.0 {
-                    diag::error(format!("{failed} patch gagal diterapkan"));
-                }
-            }
-            Err(e) => diag::error(format!("gagal menerapkan patch: {}", js_err(e))),
+    /// Jadwalkan giliran berikutnya bila masih ada render/perintah/hook
+    /// yang menunggu (mis. state diubah di `on_mount`).
+    fn after(&self) {
+        if self.driver.has_pending_work() {
+            schedule_wake();
         }
     }
 
-    fn with_runtime(&self, f: impl FnOnce(&mut Runtime) -> Vec<Patch>) {
-        if self.disposed.get() {
-            return;
-        }
-        // Lepas pinjaman sebelum patch diterapkan, agar event yang dipicu
-        // secara sinkron oleh DOM tidak bertabrakan.
-        let patches = match self.runtime.try_borrow_mut() {
-            Ok(mut rt) => f(&mut rt),
-            Err(_) => return,
-        };
-        self.apply(patches);
-        // DOM sudah diperbarui: jalankan hook on_mount. Perubahan state di
-        // dalamnya dirender pada giliran berikutnya.
-        let pending = match self.runtime.try_borrow_mut() {
-            Ok(mut rt) => {
-                rt.after_apply();
-                rt.has_pending_work()
+    fn update(&self) {
+        self.driver.update();
+        self.after();
+    }
+
+    fn receive(&self, msg: &str) {
+        match self.driver.receive(msg) {
+            Incoming::JsError(e) => diag::error(format!("error JavaScript: {e}")),
+            Incoming::Open(url) => {
+                if let Err(e) = open_url(&url) {
+                    diag::warn(format!("tautan {url:?} tidak dibuka: {e}"));
+                }
             }
-            Err(_) => false,
-        };
-        if pending {
-            schedule_wake();
+            Incoming::Handled | Incoming::Rejected(_) => {}
         }
+        self.after();
     }
 }
 
@@ -141,23 +150,15 @@ fn dispose_app(app: &Rc<App>) {
     if app.disposed.replace(true) {
         return;
     }
-    // Cleanup komponen dijalankan selagi DOM masih ada.
-    if let Ok(mut rt) = app.runtime.try_borrow_mut() {
-        rt.dispose();
-    }
+    // Cleanup komponen dijalankan selagi DOM masih ada, lalu interpreter
+    // melepas DOM dan pendengarnya (Driver::dispose).
+    app.driver.dispose();
     task::shutdown();
     timer::clear_scheduler();
     task::set_notifier(|| {});
     if let Some(w) = web_sys::window() {
         for iv in app.intervals.borrow().iter() {
             w.clear_interval_with_handle(iv.id);
-        }
-    }
-    if let Ok(f) = Reflect::get(&app.nusa, &"dispose".into()) {
-        if let Some(f) = f.dyn_ref::<Function>() {
-            if let Err(e) = f.call0(&app.nusa) {
-                diag::error(format!("dispose interpreter gagal: {}", js_err(e)));
-            }
         }
     }
     if let Some(s) = &app.style {
@@ -195,7 +196,7 @@ fn on_wake() {
     WAKE_SCHEDULED.with(|s| s.set(false));
     task::run_ready();
     if let Some(app) = APP.with(|a| a.borrow().clone()) {
-        app.with_runtime(|rt| rt.update_if_dirty());
+        app.update();
     }
 }
 
@@ -403,7 +404,7 @@ fn schedule_interval(app: &Rc<App>, t: timer::Timer) {
         }
         (t.callback)();
         if let Some(a) = app {
-            a.with_runtime(|rt| rt.update_if_dirty());
+            a.update();
         }
     });
     if let Ok(i) = window
@@ -518,11 +519,12 @@ where
         .call1(&nusa, &root)
         .map_err(|e| WebError::Interpreter(js_err(e)))?;
 
-    let runtime = Runtime::with_setup(setup);
-    let app = Rc::new(App {
-        runtime: RefCell::new(runtime),
+    let renderer = DomRenderer {
         apply,
         nusa: nusa.clone(),
+    };
+    let app = Rc::new(App {
+        driver: Driver::new(Runtime::with_setup(setup), renderer),
         send: RefCell::new(None),
         intervals: RefCell::new(Vec::new()),
         style,
@@ -532,13 +534,8 @@ where
 
     let weak = Rc::downgrade(&app);
     let send = Closure::<dyn Fn(String)>::new(move |msg: String| {
-        let Some(a) = weak.upgrade() else { return };
-        match wire::parse_event(&msg) {
-            Ok((id, ev)) => a.with_runtime(|rt| rt.dispatch(id, ev)),
-            Err(e) => {
-                wire::report_event_error(&e);
-                schedule_wake();
-            }
+        if let Some(a) = weak.upgrade() {
+            a.receive(&msg);
         }
     });
     if let Err(e) = Reflect::set(&nusa, &"send".into(), send.as_ref()) {
@@ -554,7 +551,8 @@ where
         }
     });
 
-    app.with_runtime(|rt| rt.mount());
+    app.driver.mount();
+    app.after();
     if let Err(e) = start.call0(&nusa) {
         dispose_app(&app);
         return Err(WebError::Interpreter(js_err(e)));

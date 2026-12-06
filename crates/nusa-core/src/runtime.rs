@@ -379,6 +379,16 @@ impl Runtime {
         self.render_dirty()
     }
 
+    /// Seperti [`update_if_dirty`](Runtime::update_if_dirty) tetapi tanpa
+    /// menjalankan hook `on_mount`: untuk renderer yang targetnya belum siap
+    /// (webview native sebelum event `ready`).
+    pub fn update_before_ready(&mut self) -> Vec<Patch> {
+        if self.disposed {
+            return Vec::new();
+        }
+        self.render_dirty()
+    }
+
     fn render_dirty(&mut self) -> Vec<Patch> {
         let mut out = Vec::new();
         if !self.mounted || self.disposed {

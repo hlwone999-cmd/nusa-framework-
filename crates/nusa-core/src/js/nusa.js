@@ -48,11 +48,15 @@
   // (halaman native dimuat dari HTML langsung sehingga hash tidak selalu berfungsi).
   // Sama dengan router::normalize di Rust: "/" di depan, tanpa "/" ganda atau
   // di akhir, query dipertahankan.
+  // Karakter yang tidak boleh mentah di URL di-encode %XX (UTF-8), seperti
+  // encode_unsafe di Rust; %XX yang sudah ada dibiarkan.
+  function enc(c) { try { return encodeURIComponent(c); } catch (e) { return "%EF%BF%BD"; } }
+  function canon(s) { return s.replace(/[\ud800-\udbff][\udc00-\udfff]|[\u0000-\u0020"<>\\^`{|}\u007f-\uffff]/g, enc); }
   function normalize(r) {
     const i = r.indexOf("?");
     const path = (i < 0 ? r : r.slice(0, i)).split("/").filter((s) => s).join("/");
     const q = i < 0 ? "" : r.slice(i + 1);
-    return "/" + path + (q ? "?" + q : "");
+    return canon("/" + path + (q ? "?" + q : ""));
   }
   let current = normalize(location.hash.slice(1));
   // Riwayat sendiri bila URL tidak dicerminkan (webview native).

@@ -50,16 +50,30 @@ pub fn normalize(route: &str) -> String {
     let mut out = String::with_capacity(r.len() + 1);
     for seg in path.split('/').filter(|s| !s.is_empty()) {
         out.push('/');
-        out.push_str(seg);
+        encode_unsafe(seg, &mut out);
     }
     if out.is_empty() {
         out.push('/');
     }
     if let Some(q) = query.filter(|q| !q.is_empty()) {
         out.push('?');
-        out.push_str(q);
+        encode_unsafe(q, &mut out);
     }
     out
+}
+
+/// Bentuk kanonis route: byte yang tidak boleh muncul mentah di URL (kontrol,
+/// spasi, non-ASCII, `"<>\^`{|}`) di-encode `%XX`; `%XX` yang sudah ada
+/// dibiarkan. Sama dengan `normalize` di `nusa.js`, sehingga route dari
+/// `location.hash` (yang di-encode browser) sama dengan route dari Rust.
+fn encode_unsafe(s: &str, out: &mut String) {
+    for b in s.bytes() {
+        if b <= 0x20 || b >= 0x7f || b"\"<>\\^`{|}".contains(&b) {
+            out.push_str(&format!("%{b:02X}"));
+        } else {
+            out.push(b as char);
+        }
+    }
 }
 
 /// Decode `%XX` dan (bila `plus`) `+` menjadi spasi. Urutan `%` yang tidak

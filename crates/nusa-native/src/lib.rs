@@ -17,6 +17,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use nusa_core::http::{Error as HttpError, ErrorKind as HttpErrorKind, Request, Response};
+use nusa_core::renderer::{Driver, Incoming, RenderError, Renderer};
 use nusa_core::storage::{StorageError, StorageErrorKind};
 use nusa_core::task::CancelToken;
 use nusa_core::{diag, storage, task, timer, wire, Config, Node, Runtime};
@@ -577,9 +578,11 @@ where
         });
     }
 
-    let runtime = Runtime::with_setup(setup);
-    let runtime = Rc::new(RefCell::new(runtime));
-    let initial = wire::patches_to_json(&runtime.borrow_mut().mount());
+    // Hook on_mount menunggu event "ready" dari halaman: patch awal
+    // disisipkan ke HTML dan diterapkan sebelum skrip lain berjalan.
+    let driver =
+        Driver::new(Runtime::with_setup(setup), WebviewRenderer::default()).wait_for_ready();
+    let initial = wire::patches_to_json(&driver.initial_patches());
 
     let window = WindowBuilder::new()
         .with_title(&config.title)
@@ -646,63 +649,40 @@ where
             .expect("gagal membuat webview")
     };
 
-    // Jalankan task yang di-spawn saat setup.
-    let _ = event_loop.create_proxy().send_event(UserEvent::Wake);
+    if driver.renderer().view.set(webview).is_err() {
+        unreachable!("webview dipasang sekali");
+    }
 
-    // Patch diterapkan berurutan oleh webview; hook on_mount dijalankan
-    // setelahnya. Halaman memberi sinyal "ready" setelah patch awal diterapkan.
-    let ready_flag = std::rc::Rc::new(std::cell::Cell::new(false));
-    let ready = ready_flag.clone();
-    let rt = runtime.clone();
-    let apply = move |patches: Vec<nusa_core::Patch>| {
-        if !patches.is_empty() {
-            let js = format!("nusa.apply({})", wire::patches_to_json(&patches));
-            let _ = webview.evaluate_script(&js);
-        }
-        if ready.get() {
-            rt.borrow_mut().after_apply();
-            let more = rt.borrow_mut().update_if_dirty();
-            if !more.is_empty() {
-                let js = format!("nusa.apply({})", wire::patches_to_json(&more));
-                let _ = webview.evaluate_script(&js);
-            }
+    // Jalankan task yang di-spawn saat setup.
+    let wake = event_loop.create_proxy();
+    let _ = wake.send_event(UserEvent::Wake);
+    // Masih ada render/hook yang menunggu (mis. state diubah di on_mount):
+    // giliran berikutnya.
+    let after = move |d: &Driver<WebviewRenderer>| {
+        if d.is_ready() && d.has_pending_work() {
+            let _ = wake.send_event(UserEvent::Wake);
         }
     };
-    let rf = ready_flag;
 
     let debug = std::env::var_os("NUSA_DEBUG").is_some();
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        let patches = match event {
-            TaoEvent::UserEvent(UserEvent::Ipc(msg)) => match wire::parse_event(&msg) {
-                Ok((0, ev)) if ev.name == "ready" => {
-                    rf.set(true);
-                    runtime.borrow_mut().dispatch(0, ev)
+        match event {
+            TaoEvent::UserEvent(UserEvent::Ipc(msg)) => {
+                if debug {
+                    eprintln!("[nusa] pesan {:?}", msg.replace('\u{1f}', "\u{241f}"));
                 }
-                Ok((0, ev)) if ev.name == "js-error" => {
-                    eprintln!("[nusa] error JavaScript: {}", ev.value);
-                    return;
-                }
-                Ok((0, ev)) if ev.name == "open" => {
+                match driver.receive(&msg) {
+                    Incoming::JsError(e) => eprintln!("[nusa] error JavaScript: {e}"),
                     // Klik tautan eksternal: hanya http/https/mailto (open_url).
-                    if let Err(e) = open_url(&ev.value) {
-                        diag::warn(format!("tautan {:?} tidak dibuka: {e}", ev.value));
+                    Incoming::Open(url) => {
+                        if let Err(e) = open_url(&url) {
+                            diag::warn(format!("tautan {url:?} tidak dibuka: {e}"));
+                        }
                     }
-                    return;
+                    Incoming::Handled | Incoming::Rejected(_) => {}
                 }
-                Ok((id, ev)) if debug => {
-                    eprintln!("[nusa] event #{id} {} {:?}", ev.name, ev.value);
-                    runtime.borrow_mut().dispatch(id, ev)
-                }
-                Ok((id, ev)) => runtime.borrow_mut().dispatch(id, ev),
-                Err(e) => {
-                    wire::report_event_error(&e);
-                    // Hasil js::eval yang ditolak sudah digagalkan; jalankan
-                    // task yang menunggunya.
-                    task::run_ready();
-                    runtime.borrow_mut().update_if_dirty()
-                }
-            },
+            }
             TaoEvent::UserEvent(UserEvent::Tick(id)) => {
                 let timer = timers.borrow().get(&id).cloned();
                 match timer {
@@ -715,19 +695,16 @@ where
                         return;
                     }
                 }
-                runtime.borrow_mut().update_if_dirty()
+                driver.update();
             }
-            TaoEvent::UserEvent(UserEvent::Wake) => {
-                task::run_ready();
-                runtime.borrow_mut().update_if_dirty()
-            }
+            TaoEvent::UserEvent(UserEvent::Wake) => driver.run_tasks(),
             TaoEvent::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
                 // Shutdown: jalankan cleanup komponen, batalkan task dan timer
                 // sebelum jendela/webview dihancurkan.
-                runtime.borrow_mut().dispose();
+                driver.dispose();
                 task::shutdown();
                 timer::clear_scheduler();
                 timers.borrow_mut().clear();
@@ -736,9 +713,31 @@ where
                 return;
             }
             _ => return,
-        };
-        apply(patches);
+        }
+        after(&driver);
     });
+}
+
+/// Renderer webview: patch dikirim ke `nusa.js` lewat `evaluate_script`.
+/// Webview dipasang setelah patch awal dihitung (patch itu disisipkan ke HTML
+/// halaman), jadi disimpan di `OnceCell`.
+#[derive(Default)]
+struct WebviewRenderer {
+    view: std::cell::OnceCell<wry::WebView>,
+}
+
+impl Renderer for WebviewRenderer {
+    fn apply(&self, patches: &[nusa_core::Patch]) -> Result<(), RenderError> {
+        let view = self
+            .view
+            .get()
+            .ok_or_else(|| RenderError::new(patches.len(), "webview belum dibuat"))?;
+        let js = format!("nusa.apply({})", wire::patches_to_json(patches));
+        // Jumlah patch yang gagal dilaporkan halaman sendiri (console);
+        // evaluate_script hanya gagal bila webview sudah rusak.
+        view.evaluate_script(&js)
+            .map_err(|e| RenderError::new(patches.len(), e.to_string()))
+    }
 }
 
 #[cfg(test)]
