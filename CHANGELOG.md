@@ -58,7 +58,7 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
   * error menyertakan `saran:`; salah ketik perintah diberi usulan;
   * MIME `serve`: font (woff/woff2/ttf/otf), webp, avif, gif, txt, map, webmanifest, xml,
     audio/video umum, dan pdf.
-* Template `nusa new` ([docs/cli.md](docs/cli.md#nusa-new-nama---nusa-path-dir)):
+* Template `nusa new` ([docs/cli.md](docs/cli.md#transcendence-new-nama---transcendence-path-dir)):
   * `view!`, fungsi `app()` yang dipakai bersama oleh `main` dan tes `TestApp`, README,
     dan `[workspace]` kosong;
   * `--nusa-path`, lalu repo tempat CLI dibangun dipakai sebelum crates.io.
