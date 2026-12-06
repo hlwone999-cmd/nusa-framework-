@@ -422,6 +422,13 @@ fn schedule_interval(app: &Rc<App>, t: timer::Timer) {
     }
 }
 
+/// `performance.now()`: milidetik sejak halaman dimuat, monoton.
+fn performance_now() -> f64 {
+    web_sys::window()
+        .and_then(|w| w.performance())
+        .map_or(f64::NAN, |p| p.now())
+}
+
 fn console_sink(level: diag::Level, msg: &str) {
     let text = JsValue::from_str(&format!("[nusa] {level}: {msg}"));
     let Some(console) = web_sys::window().and_then(|w| Reflect::get(&w, &"console".into()).ok())
@@ -511,7 +518,12 @@ where
     };
 
     storage::set_backend(LocalStorage(window.local_storage().ok().flatten()));
-    nusa_core::clock::set_clock(js_sys::Date::now);
+    // Jam monoton: performance.now(), bukan Date.now() (jam dinding bisa
+    // diubah pengguna/NTP dan membuat durasi negatif). Tanpa `performance`,
+    // diagnostik berbasis waktu dilewati.
+    if window.performance().is_some() {
+        nusa_core::clock::set_clock(performance_now);
+    }
     WAKE_FN.with(|f| *f.borrow_mut() = Some(Closure::new(on_wake)));
     task::set_notifier(schedule_wake);
 
