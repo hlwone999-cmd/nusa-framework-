@@ -4,6 +4,40 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/).
 Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 [docs/migration.md](docs/migration.md).
 
+## [Unreleased] — Fase 5A: distribusi dan nama Transcendence
+
+### Diubah
+* **[breaking]** Nama produk menjadi **Transcendence Framework**. Package diganti nama
+  (ADR-018, [docs/distribution.md](docs/distribution.md)): `nusa` → `transcendence`,
+  `nusa-core` → `transcendence-core`, `nusa-macros` → `transcendence-macros`,
+  `nusa-web` → `transcendence-web`, `nusa-native` → `transcendence-native`,
+  `nusa-cli` → `transcendence-cli`. Folder `crates/` mengikuti. Lihat
+  [docs/migration.md](docs/migration.md#fase-4--fase-5a).
+* Dependensi internal memakai `version = "=0.1.0"` di samping `path`, sehingga
+  `cargo publish --workspace --dry-run` lulus.
+* Metadata package: `repository`, `description`, `readme`, `keywords`, `categories`; README
+  per crate.
+* Dokumentasi crate dan README tidak lagi mengklaim dukungan Android/iOS/Windows/macOS
+  setara rilis; mengikuti D2 (ADR-019).
+
+### Diperbaiki
+* Template `nusa new` tidak lagi jatuh ke `nusa = "0.1"` (crate milik proyek lain di
+  crates.io). Tanpa repo lokal, template memakai `transcendence = "<versi CLI>"` dan CLI
+  menjelaskan kegagalan bila crate belum dipublikasikan.
+* Checkout lama (`crates/nusa`) yang diberikan lewat `--nusa-path`/`NUSA_PATH` ditolak
+  dengan saran, bukan menghasilkan dependensi yang rusak.
+* Nama proyek yang sama dengan package framework (`transcendence`, ...) ditolak.
+
+### Ditambahkan
+* `scripts/check-distribution.sh` dan job CI "Distribusi": publish dry-run dan build
+  proyek hasil `nusa new` (mode crates.io) terhadap crate hasil `cargo package`.
+* ADR-018 (distribusi dan nama), ADR-019 (keputusan D2–D4 sebagai arah).
+
+### Belum
+* Lisensi: **menunggu keputusan pemilik**; field `license` warisan belum disetujui dan file
+  LICENSE belum ada.
+* Tidak ada publish ke crates.io.
+
 ## [Unreleased] — Fase 4: DX & tooling
 
 ### Ditambahkan

@@ -1,0 +1,23 @@
+[package]
+name = "transcendence"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Transcendence Framework: framework UI Rust reaktif untuk web (WebAssembly) dan desktop dari satu basis kode"
+readme = "README.md"
+keywords = ["ui","reactive","wasm","desktop","framework"]
+categories = ["gui","web-programming","wasm"]
+
+[dependencies]
+transcendence-core.workspace = true
+transcendence-macros.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+transcendence-web.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+transcendence-native.workspace = true
+
+[dev-dependencies]
+trybuild = "1.0.126"

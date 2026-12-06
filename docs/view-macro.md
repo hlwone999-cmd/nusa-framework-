@@ -60,8 +60,8 @@ lalu `Component::render`. Struct komponen harus `Default`; prop tanpa nilai bern
 ## Pesan error
 
 Semua kesalahan sintaks dilaporkan saat kompilasi dengan lokasi yang menunjuk token
-penyebabnya. Daftar ini dikunci oleh `crates/nusa/tests/ui/*.stderr` (trybuild) dan
-unit test di `crates/nusa-macros`.
+penyebabnya. Daftar ini dikunci oleh `crates/transcendence/tests/ui/*.stderr` (trybuild) dan
+unit test di `crates/transcendence-macros`.
 
 | Kesalahan | Pesan | Ditunjuk |
 |---|---|---|

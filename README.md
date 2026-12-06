@@ -1,12 +1,20 @@
-# Nusa 🦀
+# Transcendence Framework 🦀
 
-**Framework UI untuk Rust: satu basis kode untuk Web, Android, iOS, dan Desktop (Windows, macOS, Linux).**
+**Framework UI untuk Rust: satu basis kode untuk Web dan Desktop.** Sebelumnya bernama *Nusa*.
+
+> **Nama.** Crate framework bernama `transcendence`, `transcendence-core`, `transcendence-macros`,
+> `transcendence-web`, `transcendence-native`, dan `transcendence-cli`. Perintah CLI masih
+> bernama `nusa`, dan beberapa identifier runtime (`window.nusa`, `nusa.js`, `NUSA_*`) masih
+> memakai nama lama. Crate `nusa` di crates.io **bukan** bagian dari framework ini.
+>
+> **Status rilis.** Crate belum dipublikasikan ke crates.io. Target rilis awal: Web (Chromium) dan
+> Linux; Windows/macOS beta, Android/iOS eksperimental. Lihat [docs/distribution.md](docs/distribution.md).
 
 ```rust
-use nusa::prelude::*;
+use transcendence::prelude::*;
 
 fn main() {
-    nusa::launch(Config::new("Penghitung"), || {
+    transcendence::launch(Config::new("Penghitung"), || {
         let count = Signal::new(0);            // setup: dijalankan sekali
         move || {                              // render: dijalankan tiap state berubah
             let c = count.clone();
@@ -57,11 +65,11 @@ fn main() {
              │ Signal → render (view!/memo) → pohon Node · task async/HTTP │
              └──────────────────────────────┬──────────────────────────────┘
                                             │
-                     nusa-core::Runtime (diff pohon lama vs baru, router)
+                     transcendence-core::Runtime (diff pohon lama vs baru, router)
                                             │  daftar Patch minimal + perintah
                      ┌──────────────────────┴──────────────────────┐
                      ▼                                             ▼
-          nusa-web (wasm32)                              nusa-native (wry + tao)
+          transcendence-web (wasm32)                              transcendence-native (wry + tao)
      Rust berjalan di browser,                  Rust berjalan native; UI digambar
      patch diterapkan ke DOM,                   webview bawaan OS:
      HTTP lewat fetch()                         • Windows  → WebView2
@@ -74,12 +82,12 @@ fn main() {
 
 | Crate | Isi |
 |---|---|
-| `nusa-core` | Tanpa dependensi: `Signal`, virtual node, diff, memo, router, executor async, jembatan JS, storage, SSR |
-| `nusa-macros` | Macro `view!` |
-| `nusa-web` | Renderer browser (`wasm-bindgen`) |
-| `nusa-native` | Renderer desktop & mobile ([`wry`](https://github.com/tauri-apps/wry)/[`tao`](https://github.com/tauri-apps/tao), fondasi yang sama dengan Tauri) |
+| `transcendence-core` | Tanpa dependensi: `Signal`, virtual node, diff, memo, router, executor async, jembatan JS, storage, SSR |
+| `transcendence-macros` | Macro `view!` |
+| `transcendence-web` | Renderer browser (`wasm-bindgen`) |
+| `transcendence-native` | Renderer desktop & mobile ([`wry`](https://github.com/tauri-apps/wry)/[`tao`](https://github.com/tauri-apps/tao), fondasi yang sama dengan Tauri) |
 | `nusa` | Crate yang Anda pakai; memilih backend otomatis berdasarkan target |
-| `nusa-cli` | Perintah `nusa` |
+| `transcendence-cli` | Perintah `nusa` |
 
 Seluruh logika aplikasi selalu **Rust**. JavaScript hanya interpreter kecil yang menerapkan patch dan mengirim event balik.
 
@@ -93,7 +101,7 @@ rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130
 
 # Pasang CLI dari repo ini
-cargo install --path crates/nusa-cli
+cargo install --path crates/transcendence-cli
 
 # Buat proyek (memakai repo tempat CLI dibangun; atau --nusa-path /path/ke/nusa)
 nusa new aplikasiku
@@ -115,7 +123,7 @@ cargo run -p showcase                    # semua fitur: router, HTTP, storage, p
 cargo run -p todo                        # aplikasi todo (API builder)
 cargo run -p counter                     # penghitung + timer
 cd examples/showcase && nusa dev web     # versi web
-cargo run --release -p nusa-core --example bench   # benchmark diff
+cargo run --release -p transcendence-core --example bench   # benchmark diff
 ```
 
 Prasyarat desktop Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libxdo-dev`.
@@ -214,7 +222,7 @@ ul().children(items.iter().map(|it| {
 
 Masukkan ke `deps` (argumen pertama, harus `Hash`) semua nilai yang dipakai di dalamnya. Beri `key` pada item daftar dinamis agar elemen dipindah, bukan dibuat ulang.
 
-Hasil `cargo run --release -p nusa-core --example bench` (10.000 baris, mengubah 1 baris; median dari 40 iterasi, rentang tiga run di VM bersama; protokol di [docs/benchmark.md](docs/benchmark.md)):
+Hasil `cargo run --release -p transcendence-core --example bench` (10.000 baris, mengubah 1 baris; median dari 40 iterasi, rentang tiga run di VM bersama; protokol di [docs/benchmark.md](docs/benchmark.md)):
 
 | | Waktu per pembaruan |
 |---|---|
@@ -239,7 +247,7 @@ view! {
         {halaman.view()}
     </div>
 }
-// Dari kode: navigate("/user/7");   Path aktif: nusa::router::current()
+// Dari kode: navigate("/user/7");   Path aktif: transcendence::router::current()
 ```
 
 Pengalihan, akses terbatas, dan sub-halaman:
@@ -264,14 +272,14 @@ Di web, route disimpan di URL (`#/user/7`), sehingga tombol *back* browser dan t
 ### Menguji aplikasi tanpa browser
 
 ```rust
-use nusa::testing::TestApp;
+use transcendence::testing::TestApp;
 
-let app = TestApp::new(app);            // fungsi setup yang sama dengan nusa::launch
+let app = TestApp::new(app);            // fungsi setup yang sama dengan transcendence::launch
 app.click("#tambah")?;                 // event menggelembung seperti di DOM
 app.input("#nama", "Ani")?;
 assert_eq!(app.text("#salam").as_deref(), Some("Halo, Ani"));
 app.navigate("/user/7"); app.back();
-app.on_eval(|kode| Ok("42".into()));   // jawaban untuk nusa::js::eval
+app.on_eval(|kode| Ok("42".into()));   // jawaban untuk transcendence::js::eval
 app.assert_text("ul.daftar > li.aktif", "Ani");  // gagal dengan pesan + HTML
 app.advance(1000);                     // jalankan interval yang jatuh tempo (jam palsu)
 ```
@@ -283,7 +291,7 @@ app.advance(1000);                     // jalankan interval yang jatuh tempo (ja
 ```rust
 spawn(async move {
     loading.set(true);
-    match nusa::http::get("https://api.example.com/data").await {
+    match transcendence::http::get("https://api.example.com/data").await {
         Ok(r) if r.ok() => data.set(r.body),
         Ok(r) => error.set(format!("HTTP {}", r.status)),
         Err(e) if e.is_timeout() => error.set("Server tidak menjawab".into()),
@@ -292,9 +300,9 @@ spawn(async move {
     loading.set(false);
 });
 
-nusa::time::sleep(500).await;
-nusa::http::post_json(url, r#"{"nama":"Ani"}"#).await;
-nusa::http::send(
+transcendence::time::sleep(500).await;
+transcendence::http::post_json(url, r#"{"nama":"Ani"}"#).await;
+transcendence::http::send(
     Request::new("PUT", url)
         .header("Authorization", "Bearer ...")
         .body("...")
@@ -305,14 +313,14 @@ nusa::http::send(
 
 Task berjalan di thread UI, sehingga boleh memegang `Signal`. Perubahan state di dalamnya otomatis memperbarui layar. Di web, permintaan lintas domain tunduk pada aturan CORS browser.
 
-Kegagalan HTTP berupa `nusa::http::Error` dengan `kind`: `InvalidRequest` (mis. skema selain http/https), `Timeout`, `Canceled`, `TooLarge`, `Network`, `Decode`, `Unsupported`. Task yang dibatalkan (komponen di-unmount) ikut membatalkan permintaannya: di web lewat `AbortController`, di desktop pada titik periksa berikutnya. Task yang lama memblokir thread UI dilaporkan lewat diagnostik; pecah loop panjang dengan `task::yield_now().await`, dan lihat task yang menggantung dengan `task::snapshot()`.
+Kegagalan HTTP berupa `transcendence::http::Error` dengan `kind`: `InvalidRequest` (mis. skema selain http/https), `Timeout`, `Canceled`, `TooLarge`, `Network`, `Decode`, `Unsupported`. Task yang dibatalkan (komponen di-unmount) ikut membatalkan permintaannya: di web lewat `AbortController`, di desktop pada titik periksa berikutnya. Task yang lama memblokir thread UI dilaporkan lewat diagnostik; pecah loop panjang dengan `task::yield_now().await`, dan lihat task yang menggantung dengan `task::snapshot()`.
 
 ### Penyimpanan permanen
 
 ```rust
-nusa::storage::set("tema", "gelap")?;      // Result<(), StorageError>
-let tema = nusa::storage::get("tema");     // Option<String>
-nusa::storage::remove("tema")?;
+transcendence::storage::set("tema", "gelap")?;      // Result<(), StorageError>
+let tema = transcendence::storage::get("tema");     // Option<String>
+transcendence::storage::remove("tema")?;
 ```
 
 Bila penulisan gagal (disk penuh, kuota browser, izin), `set` mengembalikan error dan nilai lama tetap berlaku. Di desktop/mobile, file ditulis atomik (file sementara + `fsync` + rename). File yang rusak disalin ke `storage.tsv.corrupt-<waktu>` sebelum ditimpa. File yang ada tetapi tidak bisa dibaca membuat storage hanya-baca (`StorageErrorKind::Unavailable`) agar isinya tidak hilang.
@@ -322,7 +330,7 @@ Lokasi: `localStorage` (web), atau `<folder data>/<app_id>/storage.tsv` di deskt
 ### API perangkat
 
 ```rust
-use nusa::device;
+use transcendence::device;
 device::platform();                              // "web" | "windows" | "macos" | "linux" | "android" | "ios"
 device::open_url("https://rust-lang.org")?;    // hanya http, https, mailto
 device::clipboard_write("teks").await?;
@@ -332,7 +340,7 @@ let (lat, lon) = device::geolocation().await?;
 device::vibrate(200).await?;
 
 // Dukungan dan izin diperiksa saat runtime (ADR-008):
-use nusa::device::{Capability, DeviceErrorKind, Permission};
+use transcendence::device::{Capability, DeviceErrorKind, Permission};
 if device::capabilities().await.supports(Capability::Geolocation) {
     match device::geolocation().await {
         Ok((lat, lon)) => {}
@@ -343,11 +351,11 @@ if device::capabilities().await.supports(Capability::Geolocation) {
 let izin = device::permission(Capability::Notifications).await;  // Ok(Granted | Denied | Prompt | Unsupported)
 
 // Web API lain (kamera, sensor, audio, ...) lewat jembatan JS:
-let lebar = nusa::js::eval("return window.innerWidth").await?;
-let kamera = nusa::js::eval("const s = await navigator.mediaDevices.getUserMedia({video:true}); return s.id").await;
+let lebar = transcendence::js::eval("return window.innerWidth").await?;
+let kamera = transcendence::js::eval("const s = await navigator.mediaDevices.getUserMedia({video:true}); return s.id").await;
 ```
 
-Pakai `nusa::js::quote(teks)` untuk menyisipkan string Rust ke kode JS dengan aman.
+Pakai `transcendence::js::quote(teks)` untuk menyisipkan string Rust ke kode JS dengan aman.
 
 ### Timer
 
@@ -364,8 +372,8 @@ Saat jendela ditutup (desktop) atau `AppHandle::dispose()` dipanggil (web), semu
 ### Server-side rendering
 
 ```rust
-let html = nusa::ssr::render_page("Beranda", CSS, &halaman());
-let ketat = nusa::ssr::try_render_to_string(&halaman())?;   // error pada atribut/tag yang ditolak
+let html = transcendence::ssr::render_page("Beranda", CSS, &halaman());
+let ketat = transcendence::ssr::try_render_to_string(&halaman())?;   // error pada atribut/tag yang ditolak
 ```
 
 `render_to_string` membuang tag/atribut berbahaya (dengan peringatan); `try_render_to_string` menolaknya. Hanya HTML statis (tanpa hydration).
@@ -373,7 +381,7 @@ let ketat = nusa::ssr::try_render_to_string(&halaman())?;   // error pada atribu
 ### Web: memasang dan melepas aplikasi
 
 ```rust
-let app = nusa::backend::mount(config, setup)?;   // Result<AppHandle, WebError>
+let app = transcendence::backend::mount(config, setup)?;   // Result<AppHandle, WebError>
 app.dispose();                                     // lepas DOM, listener, task, interval
 ```
 
@@ -385,7 +393,7 @@ app.dispose();                                     // lepas DOM, listener, task,
 
 ## Mobile
 
-`nusa-native` memakai `tao` + `wry`, yang mendukung Android dan iOS. Toolchain mobile
+`transcendence-native` memakai `tao` + `wry`, yang mendukung Android dan iOS. Toolchain mobile
 paling mudah disiapkan dengan [`cargo-mobile2`](https://github.com/tauri-apps/cargo-mobile2):
 
 ```bash
@@ -393,12 +401,12 @@ cargo install --git https://github.com/tauri-apps/cargo-mobile2
 cargo mobile init        # pilih template "wry"
 ```
 
-Tambahkan `tao` dan `wry` (versi sama dengan `nusa-native`) sebagai dependensi langsung, karena macro binding Android mereka merujuk crate tersebut. Lalu ganti isi fungsi aplikasi di `src/lib.rs` hasil template dengan pemanggilan Nusa.
+Tambahkan `tao` dan `wry` (versi sama dengan `transcendence-native`) sebagai dependensi langsung, karena macro binding Android mereka merujuk crate tersebut. Lalu ganti isi fungsi aplikasi di `src/lib.rs` hasil template dengan pemanggilan Nusa.
 
 > ⚠️ Langkah mobile di bawah mengikuti dokumentasi wry/tao, tetapi **belum diuji** sampai jadi APK/IPA.
 
 ```rust
-use nusa::prelude::*;
+use transcendence::prelude::*;
 
 #[cfg(target_os = "android")]
 fn init() {
@@ -409,7 +417,7 @@ fn init() {
 
 pub fn start_app() {
     // Di Android, app_id harus sama dengan nama paket (dipakai untuk folder data).
-    nusa::launch(Config::new("Aplikasiku").app_id("com.contoh.aplikasiku"), || { /* ... */ });
+    transcendence::launch(Config::new("Aplikasiku").app_id("com.contoh.aplikasiku"), || { /* ... */ });
 }
 ```
 
@@ -451,12 +459,12 @@ Daftar lengkap: [docs/known-issues.md](docs/known-issues.md). Status stabilitas 
 
 ```
 crates/
-  nusa-core/     inti tanpa dependensi (+ src/js/nusa.js, examples/bench.rs)
-  nusa-macros/   macro view!
-  nusa-web/      renderer browser
-  nusa-native/   renderer desktop & mobile
-  nusa/          crate facade (+ tests/view.rs)
-  nusa-cli/      CLI `nusa`
+  transcendence-core/     inti tanpa dependensi (+ src/js/nusa.js, examples/bench.rs)
+  transcendence-macros/   macro view!
+  transcendence-web/      renderer browser
+  transcendence-native/   renderer desktop & mobile
+  transcendence/ crate facade (+ tests/view.rs)
+  transcendence-cli/      CLI `nusa`
 examples/
   showcase/      router, HTTP, storage, API perangkat, view!
   todo/          aplikasi todo (API builder)
@@ -465,4 +473,4 @@ tests/e2e/       uji browser (web.mjs), uji tutup jendela (desktop-close.py), fi
 docs/            ADR, CLI, testing, grammar view!, benchmark, audit baseline, status API, migrasi, masalah diketahui
 ```
 
-Lisensi: MIT OR Apache-2.0
+Lisensi: metadata Cargo menyatakan `MIT OR Apache-2.0`, tetapi **belum disetujui pemilik proyek** dan file LICENSE belum ada. Lihat [docs/distribution.md](docs/distribution.md#lisensi).

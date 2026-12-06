@@ -1,6 +1,6 @@
 # CLI `nusa`
 
-Pasang dari repo: `cargo install --path crates/nusa-cli`. Keputusan desain ada di
+Pasang dari repo: `cargo install --path crates/transcendence-cli`. Keputusan desain ada di
 [ADR-017](adr/017-dx-tooling.md).
 
 ```
@@ -44,14 +44,19 @@ Membuat proyek baru di folder `<nama>`:
 Aturan nama: 1–64 karakter, `[A-Za-z0-9_-]`, diawali huruf, dan bukan nama yang
 dicadangkan (kata kunci Rust, `std`, `con`, `nul`, ...).
 
-Asal crate `nusa`, diperiksa berurutan:
+Proyek baru bergantung pada crate `transcendence`. Asalnya diperiksa berurutan:
 
 1. `--nusa-path <repo>`;
 2. variabel `NUSA_PATH`;
 3. repo tempat CLI dibangun, bila masih ada;
-4. `nusa = "0.1"` dari crates.io, dengan peringatan.
+4. `transcendence = "<versi CLI>"` dari crates.io (mis. `"0.1.0"`), dengan catatan
+   bahwa build gagal bila crate itu belum tersedia di crates.io.
 
-Path yang diberikan harus berisi `crates/nusa/Cargo.toml`.
+Path yang diberikan harus berisi `crates/transcendence/Cargo.toml` dengan package
+`transcendence`. Checkout lama (sebelum Fase 5A, `crates/nusa`) ditolak dengan
+saran `git pull`. Template **tidak pernah** memakai crate `nusa` di crates.io
+(milik proyek lain). Nama proyek juga tidak boleh sama dengan package framework
+(`transcendence`, `transcendence-core`, ...).
 
 ### `nusa run [-p <paket>] [--release]`
 

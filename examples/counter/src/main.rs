@@ -1,4 +1,4 @@
-use nusa::prelude::*;
+use transcendence::prelude::*;
 
 const CSS: &str = "
 body { font-family: system-ui, sans-serif; background: #f6f3ee; color: #222; }
@@ -13,7 +13,7 @@ button.sekunder { background: #e7e1d7; color: #222; }
 ";
 
 fn main() {
-    nusa::launch(
+    transcendence::launch(
         Config::new("Penghitung Nusa").size(400.0, 420.0).css(CSS),
         || {
             let count = Signal::new(0);

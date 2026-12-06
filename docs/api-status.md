@@ -6,7 +6,7 @@
 
 | API | Status | Catatan |
 |---|---|---|
-| `nusa::launch`, `Config` (`new`, `size`, `css`, `app_id`, `validate`) | Stable | |
+| `transcendence::launch`, `Config` (`new`, `size`, `css`, `app_id`, `validate`) | Stable | |
 | `Signal` (`new`, `get`, `set`, `update`, `with`, `try_set`, `try_update`) | Stable | `get`/`with` kini melacak dependensi (ADR-011) |
 | `Signal::{with_untracked, get_untracked}`, `untrack` | Experimental | Fase 1 |
 | `Signal::subscriber_count`, `Computed::subscriber_count` | Experimental | untuk diagnosa/tes |
@@ -25,7 +25,7 @@
 | `task::{CancelToken, CancelGuard}` | Experimental | pembatalan ke thread pekerja (ADR-004) |
 | `router::{Router, link, navigate, current, Params}` | Experimental | route per runtime (Fase 1); `Params` ter-*decode* (Fase 3) |
 | `router::{normalize, url, percent_encode, percent_decode, Query, Location, path, query, location, replace, back, forward}`, `Router::{redirect, nest, guard, layout}` | Experimental | Fase 3 (ADR-015) |
-| `http::{Request, Response}`, `nusa::http::{get, post_json, send}` | Experimental | Fase 2: error `http::Error`, timeout & batas body (ADR-013) |
+| `http::{Request, Response}`, `transcendence::http::{get, post_json, send}` | Experimental | Fase 2: error `http::Error`, timeout & batas body (ADR-013) |
 | `http::{Error, ErrorKind, DEFAULT_TIMEOUT, DEFAULT_MAX_RESPONSE_BYTES}` | Experimental | Fase 2 |
 | `http::{too_large, timed_out}` | Internal | pesan error seragam untuk renderer |
 | `storage::{get, set, remove}`, `StorageError` | Stable | |
@@ -39,8 +39,8 @@
 | `renderer::{Renderer, RenderError, Driver, Incoming}` | Experimental | Fase 3 (ADR-005); untuk renderer kustom |
 | `testing::{TestApp, TestRenderer, TestError}` | Experimental | Fase 3; Fase 4: `count`, `texts`, `assert_*`, `advance`/`now`/`active_intervals`, selektor gabungan/keturunan/anak ([testing.md](testing.md)) |
 | CLI `nusa` (perintah, flag, kode keluar 0/1/2/130) | Experimental | Fase 4 (ADR-017, [cli.md](cli.md)); kode keluar dianggap kontrak |
-| `nusa_web::{mount, AppHandle, WebError}` | Experimental | |
-| `nusa_native::{check_open_url, OPEN_URL_SCHEMES, data_dir}` | Experimental | |
+| `transcendence_web::{mount, AppHandle, WebError}` | Experimental | |
+| `transcendence_native::{check_open_url, OPEN_URL_SCHEMES, data_dir}` | Experimental | |
 | `Runtime`, `Patch`, `NodeId` | Internal | dipakai renderer; `Patch::InsertBefore` sejak protokol v2; `Patch::Go` dan `Navigate.replace` sejak v3; `Runtime::update_before_ready` sejak Fase 3 (pakai `renderer::Driver`) |
 | `policy::Violation::UnsafeStyle` | Experimental | Fase 3 (ADR-016) |
 | `wire::*` (`patches_to_json`, `decode_event`, `parse_event`, `EventError`, `report_event_error`, batas `MAX_*`, `SYSTEM_EVENTS`, `INTERPRETER_JS`, `PROTOCOL_VERSION`) | Internal | format kabel bisa berubah bersama `PROTOCOL_VERSION`; aturan validasi di ADR-014 |

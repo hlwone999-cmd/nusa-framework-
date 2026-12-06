@@ -1,10 +1,44 @@
 # Panduan migrasi
 
+* [Fase 4 → Fase 5A](#fase-4--fase-5a)
 * [Fase 3 → Fase 4](#fase-3--fase-4)
 * [Fase 2 → Fase 3](#fase-2--fase-3)
 * [Fase 1 → Fase 2](#fase-1--fase-2)
 * [Fase P0 → Fase 1](#fase-p0--fase-1)
 * [0.1 → fase P0](#01--fase-p0)
+
+## Fase 4 → Fase 5A
+
+Nama produk dan package berganti ke **Transcendence**. API tidak berubah; hanya
+nama crate.
+
+### Cargo.toml aplikasi
+
+```toml
+# sebelum
+nusa = { path = "/repo/crates/nusa" }
+# sesudah
+transcendence = { path = "/repo/crates/transcendence" }
+```
+
+Jangan pernah memakai `nusa = "0.1"` dari crates.io: itu crate milik proyek lain.
+
+### Kode Rust
+
+| Sebelum | Sesudah |
+|---|---|
+| `use nusa::prelude::*;` | `use transcendence::prelude::*;` |
+| `nusa::launch(...)` | `transcendence::launch(...)` |
+| `nusa::testing::TestApp` | `transcendence::testing::TestApp` |
+| `nusa_core::...` | `transcendence_core::...` (sebaiknya lewat `transcendence::...`) |
+| `cargo test -p nusa-core` | `cargo test -p transcendence-core` |
+| `cargo install --path crates/nusa-cli` | `cargo install --path crates/transcendence-cli` |
+
+### Yang tetap sama
+
+Perintah `nusa`, `--nusa-path`, `NUSA_PATH`, `NUSA_DATA_DIR`, `NUSA_DEBUG`,
+`window.nusa`, dan prefix error `[nusa:*]`. Data storage aplikasi tidak
+berpindah lokasi.
 
 ## Fase 3 → Fase 4
 

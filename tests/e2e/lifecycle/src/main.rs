@@ -3,7 +3,7 @@
 //! `window.__nusaDispose()` / `window.__nusaMount()`. Di desktop: aplikasi biasa
 //! untuk uji penutupan jendela.
 
-use nusa::prelude::*;
+use transcendence::prelude::*;
 
 #[cfg(target_arch = "wasm32")]
 fn main() {
@@ -11,11 +11,11 @@ fn main() {
     use wasm_bindgen::prelude::*;
 
     thread_local! {
-        static HANDLE: RefCell<Option<nusa::backend::AppHandle>> = const { RefCell::new(None) };
+        static HANDLE: RefCell<Option<transcendence::backend::AppHandle>> = const { RefCell::new(None) };
     }
 
     fn start() -> String {
-        let r = nusa::backend::mount(Config::new("Lifecycle"), app);
+        let r = transcendence::backend::mount(Config::new("Lifecycle"), app);
         match r {
             Ok(h) => {
                 HANDLE.with(|x| *x.borrow_mut() = Some(h));
@@ -48,7 +48,7 @@ fn main() {
 /// Desktop: dipakai tests/e2e/desktop-close.py (tutup jendela → proses keluar).
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
-    nusa::launch(Config::new("Nusa Lifecycle").size(320.0, 200.0), app);
+    transcendence::launch(Config::new("Nusa Lifecycle").size(320.0, 200.0), app);
 }
 
 /// Log untuk tests/e2e/desktop-close.py (hanya bila `NUSA_E2E_LOG` diset).
@@ -73,7 +73,7 @@ fn e2e_log(_msg: &str) {}
 /// atau nama `ErrorKind`.
 fn http_panel(result: Signal<String>, hanging: Signal<bool>) -> Node {
     use std::time::Duration;
-    let run = |id: &str, req: nusa::http::Request| {
+    let run = |id: &str, req: transcendence::http::Request| {
         let r = result.clone();
         button()
             .id(id)
@@ -81,7 +81,7 @@ fn http_panel(result: Signal<String>, hanging: Signal<bool>) -> Node {
                 let (r, req) = (r.clone(), req.clone());
                 r.set("…".into());
                 spawn(async move {
-                    r.set(match nusa::http::send(req).await {
+                    r.set(match transcendence::http::send(req).await {
                         Ok(resp) => format!("ok:{}", resp.status),
                         Err(e) => format!("{:?}", e.kind),
                     });
@@ -89,7 +89,7 @@ fn http_panel(result: Signal<String>, hanging: Signal<bool>) -> Node {
             })
             .child(id.to_string())
     };
-    use nusa::http::Request;
+    use transcendence::http::Request;
     let (h1, h2) = (hanging.clone(), hanging.clone());
     div()
         .child(span().id("h-result").child(result.get()))
@@ -100,15 +100,15 @@ fn http_panel(result: Signal<String>, hanging: Signal<bool>) -> Node {
                 .id("s-quota")
                 .on_click(move || {
                     let big = "x".repeat(12 * 1024 * 1024);
-                    let res = nusa::storage::set("e2e-big", &big);
-                    let small = nusa::storage::set("e2e-kecil", "ok");
+                    let res = transcendence::storage::set("e2e-big", &big);
+                    let small = transcendence::storage::set("e2e-kecil", "ok");
                     r.set(format!(
                         "{}|{}|{}",
                         match res {
                             Ok(()) => "Ok".to_string(),
                             Err(e) => format!("{:?}", e.kind),
                         },
-                        nusa::storage::get("e2e-big").is_some(),
+                        transcendence::storage::get("e2e-big").is_some(),
                         small.is_ok()
                     ));
                 })
@@ -151,7 +151,7 @@ fn http_panel(result: Signal<String>, hanging: Signal<bool>) -> Node {
             // Komponen yang menjalankan request tanpa akhir; unmount → abort.
             component((), |_| {
                 spawn(async {
-                    let _ = nusa::http::get("hang").await;
+                    let _ = transcendence::http::get("hang").await;
                 });
                 || span().id("h-hanging").child("menunggu").into()
             })
@@ -164,7 +164,7 @@ fn http_panel(result: Signal<String>, hanging: Signal<bool>) -> Node {
 
 /// Panel uji router (Fase 3): query, encoding, redirect (replace), back/forward.
 fn router_panel() -> Node {
-    use nusa::router::{self, url, Router};
+    use transcendence::router::{self, url, Router};
     div()
         .child(
             span().id("r-view").child(
@@ -201,7 +201,7 @@ fn router_panel() -> Node {
 /// Panel uji capability (Fase 3, ADR-008): dukungan, status izin, dan jenis
 /// error yang eksplisit. Hasil: `caps|perm|geo|vib` di `#d-out`.
 fn device_panel(out: Signal<String>) -> Node {
-    use nusa::device::{self, Capability, DeviceError};
+    use transcendence::device::{self, Capability, DeviceError};
     let o = out.clone();
     let kind = |e: DeviceError| format!("{:?}", e.kind);
     div()
@@ -299,12 +299,12 @@ fn app() -> impl FnMut() -> Node {
             on_mount(move || {
                 let code = IPC_PROBE.replace("PORT", &port);
                 spawn(async move {
-                    let r = nusa::js::eval(ROUTER_PROBE).await;
+                    let r = transcendence::js::eval(ROUTER_PROBE).await;
                     e2e_log(&format!(
                         "router={}",
                         r.unwrap_or_else(|e| format!("err:{e}"))
                     ));
-                    let r = nusa::js::eval(&code).await;
+                    let r = transcendence::js::eval(&code).await;
                     e2e_log(&format!(
                         "probe={}",
                         r.unwrap_or_else(|e| format!("err:{e}"))

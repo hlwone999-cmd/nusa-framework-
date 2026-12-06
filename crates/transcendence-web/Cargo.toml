@@ -1,0 +1,21 @@
+[package]
+name = "transcendence-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Renderer web (WebAssembly) untuk Transcendence Framework (crate implementasi; pakai crate `transcendence`)"
+readme = "README.md"
+keywords = ["ui","wasm","dom","web"]
+categories = ["gui","wasm","web-programming"]
+
+[dependencies]
+transcendence-core.workspace = true
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+js-sys = "0.3.107"
+web-sys = { version = "0.3.107", features = [
+    "Window", "Document", "Element", "HtmlElement", "HtmlHeadElement", "Node", "Storage",
+    "Request", "RequestInit", "Response", "Headers", "AbortController", "AbortSignal",
+    "Performance",
+] }

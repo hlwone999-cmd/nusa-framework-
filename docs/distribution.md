@@ -1,0 +1,109 @@
+# Distribusi dan rantai pasok (Fase 5A)
+
+Status per 2026-12-06. Keputusan pemilik: D1 (distribusi crates.io dengan nama
+baru), D2 (platform rilis awal). Lihat [ADR-018](adr/018-distribution-crate-naming.md)
+dan [ADR-019](adr/019-phase5-owner-decisions.md).
+
+**Belum ada yang dipublikasikan.** Publish sungguhan butuh persetujuan terpisah
+dari pemilik proyek dan keputusan lisensi (lihat [Lisensi](#lisensi)).
+
+## Nama package
+
+| Package lama | Package baru | Isi | Dipublikasikan? |
+|---|---|---|---|
+| `nusa` | `transcendence` | facade: API publik, `launch`, re-export backend | ya (satu-satunya dependensi aplikasi) |
+| `nusa-core` | `transcendence-core` | reaktif, VDOM, diff, router, executor, SSR, `testing` | ya, crate implementasi |
+| `nusa-macros` | `transcendence-macros` | proc-macro `view!` | ya, crate implementasi |
+| `nusa-web` | `transcendence-web` | renderer wasm32 | ya, crate implementasi |
+| `nusa-native` | `transcendence-native` | renderer webview (tao + wry) | ya, crate implementasi |
+| `nusa-cli` | `transcendence-cli` | CLI, binary `nusa` | ya (dipasang dengan `cargo install`) |
+| `counter`, `todo`, `showcase`, `nusa-e2e-lifecycle` | tidak berubah | contoh dan fixture E2E | tidak (`publish = false`) |
+
+Crate implementasi harus dipublikasikan karena crates.io mewajibkan semua
+dependensi `transcendence` juga ada di registry. README-nya mengarahkan pengguna
+ke `transcendence`.
+
+Ketersediaan nama di crates.io (API `https://crates.io/api/v1/crates/<nama>`,
+diperiksa 2026-12-06 08:12 UTC): `transcendence`, `transcendence-core`,
+`transcendence-macros`, `transcendence-web`, `transcendence-native`,
+`transcendence-cli` → **404 (belum dipakai)**. `nusa` → dipakai proyek lain
+(0.1.9, repository SoundRabbit/Kagura). Nama yang tersedia hari ini **tidak
+dicadangkan**: periksa ulang tepat sebelum publish pertama.
+
+### Yang sengaja tidak diganti
+
+Identifier ini masih bernama `nusa`. Mengganti mereka berarti mengubah API,
+protokol, atau lokasi data, di luar cakupan 5A:
+
+* nama binary CLI `nusa`, flag `--nusa-path`;
+* variabel lingkungan `NUSA_PATH`, `NUSA_DATA_DIR`, `NUSA_DEBUG`, `NUSA_E2E_*`;
+* interpreter `nusa.js`, objek `window.nusa`, endpoint `/__nusa/version`;
+* prefix error perangkat `[nusa:denied]`, `[nusa:unsupported]`, `[nusa:platform]`;
+* tag `<nusa-blocked>`, prefix log `[nusa]`, nama thread `nusa-timer`;
+* pesan panic yang diawali `Nusa:`.
+
+## Graf dependensi
+
+```text
+transcendence ──┬── transcendence-core
+                ├── transcendence-macros   (proc-macro; keluaran memakai ::transcendence::)
+                ├── transcendence-web      [cfg(target_arch = "wasm32")] ── transcendence-core
+                └── transcendence-native   [cfg(not(wasm32))]            ── transcendence-core
+transcendence-cli   (tanpa dependensi internal; template menulis dependensi `transcendence`)
+```
+
+Dependensi internal memakai `path` + `version = "=0.1.0"` di
+`[workspace.dependencies]`. Versinya dipatok persis karena crate dirilis
+bersamaan: protokol wire, `nusa.js` (tertanam di core), dan path keluaran macro
+harus cocok. Konsekuensinya, setiap rilis menaikkan versi semua crate sekaligus.
+
+## Metadata
+
+Diwarisi dari `[workspace.package]`: `version`, `edition = "2021"`, `license`,
+`repository`. Per crate: `description`, `readme = "README.md"`, `keywords`,
+`categories`. `rust-version` (MSRV) **belum** dideklarasikan karena belum ada
+pengujian dengan toolchain lama; yang teruji hanya rustc 1.97.0.
+
+## Lisensi
+
+**BLOCKED — OWNER LICENSE DECISION.**
+
+* `Cargo.toml` menyatakan `license = "MIT OR Apache-2.0"` sejak commit awal
+  `e4404e1`, tetapi tidak ada catatan persetujuan pemilik.
+* Tidak ada file `LICENSE`, `LICENSE-MIT`, atau `LICENSE-APACHE`.
+* `cargo publish --dry-run` lulus karena field `license` ada, tetapi itu bukan
+  bukti kesiapan legal.
+
+Opsi yang umum di ekosistem Rust: `MIT OR Apache-2.0` (paling umum, ramah
+kontribusi, ada klausul paten di Apache-2.0), `MIT` saja (paling ringkas, tanpa
+klausul paten), `Apache-2.0` saja, atau lisensi copyleft seperti `MPL-2.0`
+(perubahan pada file framework wajib dibuka). Pemilik harus memilih; setelah itu
+tambahkan file teks lisensi yang sesuai dan perbarui field `license` bila perlu.
+
+## Validasi
+
+`scripts/check-distribution.sh` (dijalankan juga oleh job CI "Distribusi"):
+
+1. graf dependensi tidak memuat crate `nusa` dari registry;
+2. `cargo publish --workspace --dry-run --locked`;
+3. CLI dibangun dari package-nya, lalu `nusa new` dijalankan di luar repo;
+   Cargo.toml hasilnya harus `transcendence = "<versi>"`, tanpa path dan tanpa `nusa`;
+4. proyek itu menjalankan `cargo test` dan `nusa build web` terhadap crate hasil
+   `cargo package` lewat `[patch.crates-io]` di folder induknya.
+
+Batasan: langkah 4 mensimulasikan registry dengan patch lokal. Instalasi dari
+crates.io sungguhan baru bisa dibuktikan setelah publish.
+
+## Urutan publish (nanti, setelah disetujui)
+
+`transcendence-core` → `transcendence-macros` → `transcendence-web` →
+`transcendence-native` → `transcendence` → `transcendence-cli`.
+`cargo publish --workspace` mengurutkan ini otomatis.
+
+Checklist sebelum publish sungguhan:
+
+- [ ] lisensi diputuskan pemilik dan file lisensi ada;
+- [ ] nama di crates.io diperiksa ulang;
+- [ ] persetujuan publish dari pemilik;
+- [ ] CI hijau di commit yang akan dipublikasikan, termasuk job Distribusi;
+- [ ] versi workspace dan `=versi` di `[workspace.dependencies]` dinaikkan bersama.

@@ -3,8 +3,8 @@
 | Lapisan | Alat | Menguji |
 |---|---|---|
 | Logika & state | `#[test]` biasa | fungsi murni, `Signal`, `computed` |
-| Aplikasi utuh tanpa browser | `nusa::testing::TestApp` | render, event, router, lifecycle, interval, `js::eval` |
-| Pesan error `view!` | `trybuild` (lihat `crates/nusa/tests/ui`) | diagnostik kompilasi |
+| Aplikasi utuh tanpa browser | `transcendence::testing::TestApp` | render, event, router, lifecycle, interval, `js::eval` |
+| Pesan error `view!` | `trybuild` (lihat `crates/transcendence/tests/ui`) | diagnostik kompilasi |
 | Browser/webview sungguhan | E2E (`tests/e2e`) | CSS, layout, Web API, platform |
 
 Jalankan dengan `nusa test` (atau `cargo test`). Proyek dari `nusa new` sudah berisi
@@ -16,10 +16,10 @@ satu tes `TestApp`.
 yang sama dengan renderer web dan desktop (ADR-005).
 
 ```rust
-use nusa::prelude::*;
-use nusa::testing::TestApp;
+use transcendence::prelude::*;
+use transcendence::testing::TestApp;
 
-fn app() -> impl FnMut() -> Node { /* sama dengan yang diberikan ke nusa::launch */ }
+fn app() -> impl FnMut() -> Node { /* sama dengan yang diberikan ke transcendence::launch */ }
 
 #[test]
 fn tombol_menambah() {
@@ -126,7 +126,7 @@ assert_eq!(t.active_intervals(), 1);
 
 Cleanup per komponen diuji dengan cara yang sama: sembunyikan komponen lewat state,
 lalu periksa efeknya. Contoh lengkapnya ada di
-`crates/nusa-core/src/tests_phase4.rs` (`unmounting_a_component_runs_cleanup_and_stops_its_interval`).
+`crates/transcendence-core/src/tests_phase4.rs` (`unmounting_a_component_runs_cleanup_and_stops_its_interval`).
 
 ### Batasan
 

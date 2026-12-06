@@ -1,4 +1,4 @@
-use nusa::prelude::*;
+use transcendence::prelude::*;
 
 #[derive(Clone)]
 struct Todo {
@@ -73,7 +73,7 @@ fn filter_button(label: &str, value: Filter, filter: &Signal<Filter>) -> Element
 }
 
 fn main() {
-    nusa::launch(Config::new("Todo Nusa").size(520.0, 640.0).css(CSS), || {
+    transcendence::launch(Config::new("Todo Nusa").size(520.0, 640.0).css(CSS), || {
         let todos = Signal::new(vec![
             Todo {
                 id: 1,
