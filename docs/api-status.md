@@ -10,7 +10,7 @@
 | `Signal` (`new`, `get`, `set`, `update`, `with`, `try_set`, `try_update`) | Stable | `get`/`with` kini melacak dependensi (ADR-011) |
 | `Signal::{with_untracked, get_untracked}`, `untrack` | Experimental | Fase 1 |
 | `Signal::subscriber_count`, `Computed::subscriber_count` | Experimental | untuk diagnosa/tes |
-| `computed`, `Computed`, `effect`, `EffectHandle`, `batch` | Experimental | Fase 1 (ADR-011) |
+| `computed`, `Computed` (`get`, `with`, `is_disposed`), `effect`, `EffectHandle`, `batch` | Experimental | Fase 1 (ADR-011); computed beku setelah owner di-dispose |
 | `component`, `ComponentNode`, `Node::Component` | Experimental | Fase 1 (ADR-011) |
 | `on_mount`, `on_cleanup`, `on_unmount` | Experimental | Fase 1 (ADR-011) |
 | `memo`, `Memo`, `.key(..)` | Stable | |
@@ -19,7 +19,8 @@
 | `Component` (trait) + props | Experimental | komponen tanpa state; untuk state/lifecycle pakai `component(..)` |
 | `spawn`, `TaskHandle`, `TaskStatus` | Stable | |
 | `interval`, `IntervalHandle` | Stable | |
-| `task::oneshot`, `Canceled` | Experimental | |
+| `task::oneshot`, `Canceled` | Experimental | `send` membuang nilai bila penerima sudah di-drop |
+| `task::{CancelToken, CancelGuard}` | Experimental | pembatalan ke thread pekerja (ADR-004) |
 | `router::{Router, link, navigate, current, Params}` | Experimental | route per runtime (Fase 1) |
 | `http::{Request, Response}`, `nusa::http::{get, post_json, send}` | Experimental | |
 | `storage::{get, set, remove}`, `StorageError` | Stable | |

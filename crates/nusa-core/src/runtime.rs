@@ -880,9 +880,15 @@ impl Runtime {
             return result;
         }
 
-        // Jalur cepat: awalan dan akhiran dengan key yang sama di-diff di
-        // tempat tanpa HashMap (kasus paling umum: mengubah, menambah, atau
-        // menghapus satu item). Keduanya tidak perlu dipindah.
+        // Awalan dan akhiran yang key-nya sama di posisi yang sama dicocokkan
+        // dengan perbandingan linear (tanpa peta key) dan di-diff di tempat;
+        // elemennya tidak pernah dipindah. Akhiran dibatasi agar tidak
+        // tumpang-tindih dengan awalan. Catatan: pemeriksaan keunikan key di
+        // `keys_unique` (sebelum titik ini) tetap meng-hash semua key baru,
+        // kecuali bila daftar key identik atau hanya bertambah di akhir.
+        //
+        // Urutan patch: diff awalan, diff akhiran, lalu bagian tengah
+        // (`diff_keyed`: diff/buat, hapus, lalu penempatan).
         let mut old = old;
         let mut new = new;
         let prefix = old

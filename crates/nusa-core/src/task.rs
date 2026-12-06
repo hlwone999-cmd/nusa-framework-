@@ -322,7 +322,12 @@ impl fmt::Display for Canceled {
 impl std::error::Error for Canceled {}
 
 impl<T> Sender<T> {
+    /// Kirim nilai. Bila penerima sudah di-drop (task dibatalkan), nilai
+    /// langsung dibuang tanpa membangunkan executor.
     pub fn send(mut self, value: T) {
+        if self.is_canceled() {
+            return;
+        }
         if let Some(slot) = self.0.take() {
             let w = {
                 let mut s = slot.lock().unwrap_or_else(|e| e.into_inner());
@@ -367,6 +372,98 @@ impl<T> Future for Receiver<T> {
         } else {
             s.waker = Some(cx.waker().clone());
             Poll::Pending
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pembatalan lintas thread
+// ---------------------------------------------------------------------------
+
+/// Token pembatalan yang bisa dikirim ke thread pekerja (`Send + Sync`).
+///
+/// Dipakai untuk meneruskan pembatalan task ([`TaskHandle::abort`], unmount
+/// komponen, `Runtime::dispose`) sampai ke pekerjaan yang berjalan di thread
+/// lain. Pola umum: future memegang [`CancelToken::drop_guard`], pekerja
+/// memegang salinan token. Saat task dibatalkan, future di-drop, guard
+/// membatalkan token, dan pekerja berhenti pada pemeriksaan berikutnya.
+///
+/// ```
+/// use nusa_core::task::CancelToken;
+/// use std::time::Duration;
+/// let token = CancelToken::new();
+/// let t = token.clone();
+/// let worker = std::thread::spawn(move || t.wait_timeout(Duration::from_secs(60)));
+/// token.cancel();
+/// assert!(worker.join().unwrap(), "pekerja bangun karena dibatalkan, bukan timeout");
+/// ```
+#[derive(Clone, Default)]
+pub struct CancelToken(Arc<(Mutex<bool>, std::sync::Condvar)>);
+
+impl CancelToken {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Batalkan dan bangunkan semua yang sedang menunggu di
+    /// [`wait_timeout`](Self::wait_timeout). Idempoten.
+    pub fn cancel(&self) {
+        let (m, cv) = &*self.0;
+        *m.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        cv.notify_all();
+    }
+
+    pub fn is_canceled(&self) -> bool {
+        *self.0 .0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Tidur sampai `dur` lewat atau token dibatalkan, mana yang lebih dulu.
+    /// Mengembalikan `true` bila dibatalkan.
+    pub fn wait_timeout(&self, dur: std::time::Duration) -> bool {
+        let (m, cv) = &*self.0;
+        let deadline = std::time::Instant::now() + dur;
+        let mut canceled = m.lock().unwrap_or_else(|e| e.into_inner());
+        while !*canceled {
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            canceled = cv
+                .wait_timeout(canceled, deadline - now)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        true
+    }
+
+    /// Guard yang membatalkan token saat di-drop (mis. saat future yang
+    /// memegangnya dibuang oleh `abort`).
+    pub fn drop_guard(&self) -> CancelGuard {
+        CancelGuard(Some(self.clone()))
+    }
+}
+
+impl fmt::Debug for CancelToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "CancelToken(canceled: {})", self.is_canceled())
+    }
+}
+
+/// Lihat [`CancelToken::drop_guard`].
+#[derive(Debug)]
+pub struct CancelGuard(Option<CancelToken>);
+
+impl CancelGuard {
+    /// Lepas guard tanpa membatalkan (pekerjaan selesai normal).
+    pub fn disarm(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for CancelGuard {
+    fn drop(&mut self) {
+        if let Some(t) = self.0.take() {
+            t.cancel();
         }
     }
 }

@@ -9,11 +9,13 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
 use nusa_core::http::{Request, Response};
 use nusa_core::storage::{StorageError, StorageErrorKind};
+use nusa_core::task::CancelToken;
 use nusa_core::{diag, storage, task, timer, wire, Config, Node, Runtime};
 use tao::dpi::LogicalSize;
 use tao::event::{Event as TaoEvent, WindowEvent};
@@ -184,26 +186,90 @@ impl storage::Backend for FileStorage {
     }
 }
 
-/// Tunggu `ms` milidetik tanpa memblokir UI.
-pub async fn sleep(ms: u32) {
-    let (tx, rx) = task::oneshot();
+// ---------------------------------------------------------------------------
+// Pekerja latar dan pembatalannya (review P0-02)
+// ---------------------------------------------------------------------------
+//
+// `sleep` dan `fetch` berjalan di thread pekerja. Future di sisi task memegang
+// `CancelGuard`; bila task dibatalkan (`TaskHandle::abort`, unmount komponen,
+// `Runtime::dispose`), future di-drop, token dibatalkan, dan pekerja:
+// * `sleep`: langsung bangun dari `Condvar` dan keluar;
+// * `fetch`: berhenti di titik periksa berikutnya (sebelum koneksi, setelah
+//   header, di antara potongan body). Fase koneksi + menunggu header di
+//   `ureq` tidak bisa diinterupsi: pekerja bisa hidup sampai respons tiba
+//   atau batas waktu 30 dtk (best-effort);
+// * tidak pernah mengirim hasil yang sudah tidak dibutuhkan.
+
+/// Statistik pekerja (untuk tes).
+static WORKERS_ACTIVE: AtomicUsize = AtomicUsize::new(0);
+static RESULTS_DISCARDED: AtomicUsize = AtomicUsize::new(0);
+
+struct WorkerCount;
+
+impl Drop for WorkerCount {
+    fn drop(&mut self) {
+        WORKERS_ACTIVE.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn spawn_worker(f: impl FnOnce() + Send + 'static) {
+    WORKERS_ACTIVE.fetch_add(1, Ordering::SeqCst);
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(ms as u64));
-        tx.send(());
+        let _count = WorkerCount; // berkurang juga bila `f` panic
+        f();
+    });
+}
+
+/// Kirim `value` hanya bila task masih menunggunya.
+fn deliver<T>(token: &CancelToken, tx: task::Sender<T>, value: T) {
+    if token.is_canceled() || tx.is_canceled() {
+        RESULTS_DISCARDED.fetch_add(1, Ordering::SeqCst);
+        return; // `tx` di-drop tanpa mengirim
+    }
+    tx.send(value);
+}
+
+/// Tunggu `ms` milidetik tanpa memblokir UI. Bila task dibatalkan, thread
+/// pekerja langsung berhenti.
+pub async fn sleep(ms: u32) {
+    let token = CancelToken::new();
+    let guard = token.drop_guard();
+    let (tx, rx) = task::oneshot();
+    spawn_worker(move || {
+        if !token.wait_timeout(Duration::from_millis(ms as u64)) {
+            deliver(&token, tx, ());
+        }
     });
     let _ = rx.await;
+    guard.disarm();
 }
 
-/// Kirim permintaan HTTP di thread latar.
+/// Kirim permintaan HTTP di thread latar. Pembatalan task diteruskan ke
+/// pekerja secara best-effort (lihat komentar modul di atas).
 pub async fn fetch(req: Request) -> Result<Response, String> {
+    let token = CancelToken::new();
+    let guard = token.drop_guard();
     let (tx, rx) = task::oneshot();
-    std::thread::spawn(move || tx.send(fetch_blocking(req)));
-    rx.await
-        .unwrap_or_else(|_| Err("permintaan HTTP dibatalkan".into()))
+    spawn_worker(move || {
+        let result = fetch_blocking(req, &token);
+        deliver(&token, tx, result);
+    });
+    let result = rx.await.unwrap_or_else(|_| Err(CANCELED.into()));
+    guard.disarm();
+    result
 }
+
+const CANCELED: &str = "permintaan HTTP dibatalkan";
+/// Batas body, sama dengan bawaan `read_to_string` ureq.
+#[cfg(feature = "http")]
+const MAX_BODY: usize = 10 * 1024 * 1024;
 
 #[cfg(feature = "http")]
-fn fetch_blocking(req: Request) -> Result<Response, String> {
+fn fetch_blocking(req: Request, token: &CancelToken) -> Result<Response, String> {
+    use std::io::Read;
+    if token.is_canceled() {
+        return Err(CANCELED.into());
+    }
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(30)))
@@ -218,17 +284,33 @@ fn fetch_blocking(req: Request) -> Result<Response, String> {
     let request = builder
         .body(req.body.unwrap_or_default())
         .map_err(|e| e.to_string())?;
+    // Tidak bisa diinterupsi: koneksi, kirim, tunggu header.
     let mut resp = agent.run(request).map_err(|e| e.to_string())?;
     let status = resp.status().as_u16();
-    let body = resp
+    let mut reader = resp
         .body_mut()
-        .read_to_string()
-        .map_err(|e| e.to_string())?;
+        .with_config()
+        .limit(MAX_BODY as u64)
+        .reader();
+    let mut body = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        if token.is_canceled() {
+            return Err(CANCELED.into()); // koneksi ditutup saat `resp` di-drop
+        }
+        match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => body.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    let body = String::from_utf8(body).map_err(|e| e.to_string())?;
     Ok(Response { status, body })
 }
 
 #[cfg(not(feature = "http"))]
-fn fetch_blocking(_req: Request) -> Result<Response, String> {
+fn fetch_blocking(_req: Request, _token: &CancelToken) -> Result<Response, String> {
     Err("fitur `http` nusa-native tidak aktif".into())
 }
 
@@ -528,5 +610,205 @@ mod tests {
             data_dir("com.contoh.app"),
             PathBuf::from("/tmp/nusa-data/com.contoh.app")
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // Review P0-02: pembatalan diteruskan ke thread pekerja
+    // -----------------------------------------------------------------------
+
+    use nusa_core::prelude::*;
+    use nusa_core::{TaskHandle, TaskStatus};
+    use std::cell::Cell;
+    use std::future::Future;
+    #[cfg(feature = "http")]
+    use std::io::{Read as _, Write as _};
+    #[cfg(feature = "http")]
+    use std::net::TcpListener;
+    use std::time::Instant;
+
+    /// Tes pekerja memakai penghitung global: jalankan satu per satu.
+    static WORKER_TESTS: Mutex<()> = Mutex::new(());
+
+    fn active() -> usize {
+        WORKERS_ACTIVE.load(Ordering::SeqCst)
+    }
+
+    #[cfg(feature = "http")]
+    fn discarded() -> usize {
+        RESULTS_DISCARDED.load(Ordering::SeqCst)
+    }
+
+    /// Tunggu sampai `cond` benar; kembalikan waktu yang dibutuhkan.
+    fn wait_until(limit: Duration, mut cond: impl FnMut() -> bool) -> Duration {
+        let start = Instant::now();
+        while !cond() {
+            assert!(
+                start.elapsed() < limit,
+                "kondisi tidak tercapai dalam {limit:?}"
+            );
+            task::run_ready();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        start.elapsed()
+    }
+
+    /// Runtime dengan satu komponen yang menjalankan `work` sebagai task;
+    /// `show.set(false)` meng-unmount komponen itu.
+    fn app_with_task<F: Future<Output = ()> + 'static>(
+        work: impl Fn() -> F + 'static,
+    ) -> (Signal<bool>, Rc<RefCell<Option<TaskHandle>>>, Runtime) {
+        let show = Signal::new(true);
+        let handle: Rc<RefCell<Option<TaskHandle>>> = Rc::default();
+        let work = Rc::new(work);
+        let (s, h) = (show.clone(), handle.clone());
+        let mut rt = Runtime::new(move || {
+            if !s.get() {
+                return text("");
+            }
+            let (h, work) = (h.clone(), work.clone());
+            component((), move |_| {
+                *h.borrow_mut() = Some(nusa_core::spawn(work()));
+                || div().into()
+            })
+            .into()
+        });
+        rt.mount();
+        task::run_ready(); // poll pertama: pekerja dimulai
+        (show, handle, rt)
+    }
+
+    fn status(h: &Rc<RefCell<Option<TaskHandle>>>) -> TaskStatus {
+        h.borrow().as_ref().unwrap().status()
+    }
+
+    #[test]
+    fn sleep_completes_and_its_worker_exits() {
+        let _g = WORKER_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let base = active();
+        let done = Rc::new(Cell::new(false));
+        let d = done.clone();
+        let h = nusa_core::spawn(async move {
+            sleep(20).await;
+            d.set(true);
+        });
+        wait_until(Duration::from_secs(5), || done.get());
+        assert_eq!(h.status(), TaskStatus::Completed);
+        wait_until(Duration::from_secs(1), || active() == base);
+    }
+
+    #[test]
+    fn unmount_interrupts_native_sleep_worker() {
+        let _g = WORKER_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let base = active();
+        let (show, handle, mut rt) = app_with_task(|| async {
+            sleep(60_000).await;
+            panic!("sleep tidak boleh selesai");
+        });
+        assert_eq!(active(), base + 1, "pekerja sleep berjalan");
+        assert_eq!(status(&handle), TaskStatus::Pending);
+
+        show.set(false); // unmount → task dibatalkan → token dibatalkan
+        rt.update_if_dirty();
+        assert_eq!(status(&handle), TaskStatus::Aborted);
+        let took = wait_until(Duration::from_secs(2), || active() == base);
+        assert!(
+            took < Duration::from_secs(1),
+            "pekerja berhenti dalam {took:?}"
+        );
+    }
+
+    #[cfg(feature = "http")]
+    /// Server lokal yang mengirim header lalu body sedikit demi sedikit.
+    fn trickle_server() -> (String, std::sync::mpsc::Receiver<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/lambat", listener.local_addr().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = sock.read(&mut buf);
+            let _ = sock.write_all(
+                b"HTTP/1.1 200 OK\r\ncontent-length: 1000000\r\nconnection: close\r\n\r\nawal",
+            );
+            let _ = tx.send(());
+            // Body tidak pernah selesai; berhenti bila klien menutup koneksi.
+            for _ in 0..500 {
+                std::thread::sleep(Duration::from_millis(10));
+                if sock.write_all(b"x").is_err() {
+                    break;
+                }
+            }
+        });
+        (url, rx)
+    }
+
+    #[cfg(feature = "http")]
+    #[test]
+    fn unmount_stops_http_worker_while_reading_body() {
+        let _g = WORKER_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let base = (active(), discarded());
+        let (url, started) = trickle_server();
+        let (show, handle, mut rt) = app_with_task(move || {
+            let url = url.clone();
+            async move {
+                let _ = fetch(Request::new("GET", &url)).await;
+                panic!("fetch tidak boleh selesai");
+            }
+        });
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(active(), base.0 + 1);
+
+        show.set(false);
+        rt.update_if_dirty();
+        assert_eq!(status(&handle), TaskStatus::Aborted);
+        let took = wait_until(Duration::from_secs(3), || active() == base.0);
+        assert!(
+            took < Duration::from_secs(1),
+            "pekerja HTTP berhenti dalam {took:?}"
+        );
+        assert_eq!(discarded(), base.1 + 1, "hasil yang dibatalkan dibuang");
+    }
+
+    #[cfg(feature = "http")]
+    #[test]
+    fn late_http_result_is_discarded_after_unmount() {
+        // Best-effort: fase menunggu header tidak bisa diinterupsi, tetapi
+        // hasilnya tidak pernah dikirim ke task yang sudah dibatalkan.
+        let _g = WORKER_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let base = (active(), discarded());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/telat", listener.local_addr().unwrap());
+        let (got_req, got_req_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = sock.read(&mut buf);
+            let _ = got_req.send(());
+            std::thread::sleep(Duration::from_millis(200));
+            let _ = sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok");
+        });
+        let delivered = Rc::new(Cell::new(false));
+        let d = delivered.clone();
+        let (show, handle, mut rt) = app_with_task(move || {
+            let (url, d) = (url.clone(), d.clone());
+            async move {
+                let _ = fetch(Request::new("GET", &url)).await;
+                d.set(true);
+            }
+        });
+        // Pekerja sudah terblokir di transport (request diterima server).
+        got_req_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        show.set(false);
+        rt.update_if_dirty();
+        assert_eq!(status(&handle), TaskStatus::Aborted);
+        assert_eq!(active(), base.0 + 1, "transport tidak bisa diinterupsi");
+        let took = wait_until(Duration::from_secs(5), || active() == base.0);
+        assert!(
+            took >= Duration::from_millis(100),
+            "pekerja menunggu respons: {took:?}"
+        );
+        task::run_ready();
+        assert!(!delivered.get());
+        assert_eq!(discarded(), base.1 + 1);
     }
 }

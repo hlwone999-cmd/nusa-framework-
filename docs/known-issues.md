@@ -7,6 +7,13 @@ jadi angka ditulis sebagai rentang.
 Status: **Terbuka** · **Fase 1** = dijadwalkan di Fase 1 · **Selesai** = diperbaiki
 (baris dipertahankan sebagai riwayat, dengan referensi perbaikannya).
 
+## Temuan review Fase 1 (commit d1861fd)
+
+| # | Temuan | Perbaikan | Status |
+|---|---|---|---|
+| R1 (P0-01) | `computed()` memakai `current_owner()` tetapi tidak mendaftar ke owner; computed tetap menghitung ulang dan berlangganan setelah komponen/runtime di-dispose bila handle-nya masih disimpan. | Owner menyimpan `Weak` ke computed dan menghentikannya saat dispose: langganan ke sumber dan pengamat dilepas, fungsi tidak dijalankan lagi. `Computed::get()` setelah dispose mengembalikan nilai terakhir (beku); bila belum pernah dihitung, dihitung sekali tanpa pelacakan. `Computed::is_disposed()` ditambahkan. ADR-011 §2. | **Selesai** (branch `fase1/perbaikan-review`); menunggu review |
+| R2 (P0-02) | `TaskHandle::abort()` membuang future, tetapi thread pekerja `sleep()`/`fetch()` native tetap berjalan dan bisa mengirim hasil. | `task::CancelToken` + `CancelGuard` (dibatalkan saat future di-drop). `sleep` menunggu di `Condvar` dan berhenti seketika; `fetch` memeriksa token sebelum koneksi dan di antara potongan body; pekerja tidak pernah mengirim hasil yang tidak dibutuhkan; `oneshot::Sender::send` membuang nilai bila penerima sudah hilang. ADR-004. Batasan best-effort: C15. | **Selesai** (branch `fase1/perbaikan-review`); menunggu review |
+
 ## Core engine
 
 | # | Masalah | Dampak / bukti | Status |
@@ -25,6 +32,8 @@ Status: **Terbuka** · **Fase 1** = dijadwalkan di Fase 1 · **Selesai** = diper
 | C12 | `view!` belum punya sintaks tag untuk komponen stateful; komponen disisipkan sebagai ekspresi `{component(..)}`. | Ergonomi | Terbuka |
 | C13 | Fungsi render akar tanpa komponen tetap merender seluruh pohon saat sinyal yang dibacanya berubah. | ubah 1 dari 10.000 tanpa memo/komponen: masih 20–27 ms | Terbuka (pakai komponen per baris atau `memo`) |
 | C14 | Benchmark Rust hanya mengukur render + diff; waktu penerapan patch di DOM/webview belum diukur otomatis. | Manfaat `InsertBefore` di browser belum dikuantifikasi dalam ms | Terbuka |
+| C15 | `fetch` native: fase koneksi, pengiriman request, dan menunggu header di `ureq` tidak bisa diinterupsi. | Setelah task dibatalkan, pekerja bisa hidup sampai header tiba atau batas waktu 30 dtk; hasilnya dibuang. Diuji: `late_http_result_is_discarded_after_unmount` | Terbuka (best-effort, terdokumentasi) |
+| C16 | `fetch` web tidak memakai `AbortController`: membatalkan task membuang future, tetapi browser tetap menyelesaikan request. | Hasil diabaikan; bandwidth tetap terpakai | Terbuka |
 
 ## Platform
 
@@ -36,7 +45,7 @@ Status: **Terbuka** · **Fase 1** = dijadwalkan di Fase 1 · **Selesai** = diper
 | P4 | Windows dan macOS: lulus build/tes di CI, tetapi aplikasi belum dijalankan dengan jendela sungguhan. | | Terbuka |
 | P5 | Notifikasi, geolokasi, getar belum diuji otomatis; clipboard desktop hanya diverifikasi "melaporkan sukses". | | Terbuka |
 | P6 | Web: hanya satu aplikasi per halaman (`WebError::AlreadyMounted`), karena interpreter memakai `window.nusa`. | | Terbuka |
-| P7 | Desktop: setiap interval memakai satu thread tidur. | Boros untuk banyak timer | Terbuka |
+| P7 | Desktop: setiap interval memakai satu thread tidur; thread interval yang dibatalkan baru keluar pada tick berikutnya (paling lama satu periode). `sleep` native sudah bisa diinterupsi (R2). | Boros untuk banyak timer | Terbuka |
 
 ## Tooling & proses
 
