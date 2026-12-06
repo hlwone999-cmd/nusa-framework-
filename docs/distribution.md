@@ -110,6 +110,8 @@ crates.io sungguhan baru bisa dibuktikan setelah publish.
 `transcendence-native` → `transcendence` → `transcendence-cli`.
 `cargo publish --workspace` mengurutkan ini otomatis.
 
+Artefak rilis (tanpa publish): [release.md](release.md).
+
 Checklist sebelum publish sungguhan:
 
 - [x] lisensi diputuskan pemilik dan file lisensi ada (ADR-020);

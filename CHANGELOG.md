@@ -42,6 +42,13 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 * Lisensi dependensi `MPL-2.0`, `CDLA-Permissive-2.0`, dan `BSL-1.0` disetujui pemilik; kewajiban
   masing-masing didokumentasikan di docs/supply-chain.md. `deny.toml` kini juga menolak lisensi
   di daftar izin yang tidak dipakai (`unused-allowed-license = "deny"`).
+* Workflow "Release artifacts" (`release.yml`) dan `scripts/package-cli.sh`: verifikasi
+  distribusi, paket `.crate` + `SHA256SUMS`, dan arsip executable `transcendence` untuk
+  Linux, Windows, macOS sebagai artefak workflow. **Tidak** mempublikasikan ke crates.io dan
+  tidak membuat GitHub Release. `scripts/verify-release-artifacts.sh` (job "Verifikasi artefak +
+  checksum") mengunduh ulang semua artefak dan memeriksa checksum, tepat enam `.crate`, dan isi
+  arsip CLI; langkah penjaga menggagalkan workflow bila ada `cargo publish` tanpa `--dry-run`
+  atau langkah pembuat GitHub Release. Lihat [docs/release.md](docs/release.md).
 
 * Lisensi `MIT OR Apache-2.0` disetujui pemilik (ADR-020): `LICENSE-MIT` dan `LICENSE-APACHE`
   dengan notice `Copyright (c) 2026 Femas Syahrul Khusnaini`, di akar repo dan di setiap crate
