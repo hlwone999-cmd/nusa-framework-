@@ -16,6 +16,7 @@
 //! * [`storage`]: penyimpanan persisten.
 
 pub mod clock;
+pub mod device;
 pub mod diag;
 pub mod http;
 pub mod js;

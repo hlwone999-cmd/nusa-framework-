@@ -82,6 +82,55 @@ async function waitFor(cond, what, ms = 5000) {
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
 
+// Fase 3 (ADR-008): capability dan izin dengan Web API sungguhan.
+test("capability: izin diberi, tidak diberi, dan API tidak tersedia", async (b) => {
+  const srv = await serve(join(ROOT, "tests/e2e/lifecycle/dist"));
+  const base = `http://127.0.0.1:${srv.address().port}/`;
+  const run = async (opts, init) => {
+    const ctx = await b.newContext(opts);
+    if (init) await ctx.addInitScript(init);
+    const pg = await ctx.newPage();
+    await pg.goto(base);
+    await pg.waitForSelector("#d-run");
+    await pg.click("#d-run");
+    await pg.waitForFunction(() => {
+      const t = document.querySelector("#d-out").textContent;
+      return t && t !== "…";
+    }, null, { timeout: 15000 });
+    const r = (await pg.textContent("#d-out")).split("|");
+    await ctx.close();
+    return r;
+  };
+  // Diberi: lokasi dari emulasi Playwright.
+  const [caps, perm, geo, vib] = await run({
+    permissions: ["geolocation"],
+    geolocation: { latitude: -6.2, longitude: 106.8 },
+  });
+  assert.match(caps, /ClipboardWrite/);
+  assert.match(caps, /Geolocation/);
+  assert.equal(perm, "Ok(Granted)");
+  assert.equal(geo, "-6.2,106.8");
+  // vibrate tanpa aktivasi pengguna ditolak Chromium → PermissionDenied, bukan
+  // diam-diam "ok". Dengan klik (aktivasi) bisa "ok".
+  assert.ok(["ok", "PermissionDenied"].includes(vib), vib);
+
+  // Tidak diberi: status "prompt", permintaan ditolak headless → PermissionDenied.
+  const [, perm2, geo2] = await run({});
+  assert.equal(perm2, "Ok(Prompt)");
+  assert.equal(geo2, "PermissionDenied");
+
+  // API dihapus (meniru webview tanpa geolokasi/getar) → Unsupported.
+  const [caps3, perm3, geo3, vib3] = await run({}, () => {
+    Object.defineProperty(Navigator.prototype, "geolocation", { get: () => undefined });
+    Object.defineProperty(Navigator.prototype, "vibrate", { value: undefined });
+  });
+  assert.doesNotMatch(caps3, /Geolocation|Vibrate/);
+  assert.equal(perm3, "Ok(Unsupported)");
+  assert.equal(geo3, "Unsupported");
+  assert.equal(vib3, "Unsupported");
+  srv.close();
+});
+
 test("showcase: klik, storage, router, http", async (b) => {
   const { pg, base, errors, close } = await page(b, "examples/showcase/dist");
   await pg.goto(base);

@@ -787,3 +787,148 @@ mod renderer_contract {
         hub.driver.borrow_mut().take();
     }
 }
+
+// ---------------------------------------------------------------------------
+// Capability perangkat (ADR-008)
+// ---------------------------------------------------------------------------
+
+mod capability {
+    use std::cell::RefCell;
+    use std::future::Future;
+    use std::rc::Rc;
+
+    use crate::device::{self, Capability, DeviceError, DeviceErrorKind, Permission};
+    use crate::node::el;
+    use crate::testing::TestApp;
+
+    /// Jalankan `fut` (saat tombol diklik) di TestApp yang menjawab
+    /// `js::eval` dengan `reply`. Kembalikan hasil dan kode JS yang dikirim.
+    fn run<T: 'static, F: Future<Output = T> + 'static>(
+        reply: impl Fn(&str) -> Result<String, String> + 'static,
+        fut: F,
+    ) -> (T, Vec<String>) {
+        let out: Rc<RefCell<Option<T>>> = Rc::default();
+        let o = out.clone();
+        let fut = Rc::new(RefCell::new(Some(fut)));
+        let app = TestApp::new(move || {
+            move || {
+                let (o, fut) = (o.clone(), fut.clone());
+                el("button")
+                    .on_click(move || {
+                        let o = o.clone();
+                        if let Some(f) = fut.borrow_mut().take() {
+                            crate::task::spawn(async move {
+                                *o.borrow_mut() = Some(f.await);
+                            });
+                        }
+                    })
+                    .into()
+            }
+        });
+        app.on_eval(reply);
+        app.click("button").unwrap();
+        let v = out.borrow_mut().take().expect("future selesai");
+        (v, app.evals())
+    }
+
+    #[test]
+    fn js_error_tags_map_to_device_error_kinds() {
+        for (msg, kind, text) in [
+            (
+                "[nusa:denied] izin ditolak",
+                DeviceErrorKind::PermissionDenied,
+                "izin ditolak",
+            ),
+            (
+                "[nusa:unsupported] tidak ada",
+                DeviceErrorKind::Unsupported,
+                "tidak ada",
+            ),
+            (
+                "[nusa:platform] timeout",
+                DeviceErrorKind::Platform,
+                "timeout",
+            ),
+            (
+                "js::eval tidak tersedia",
+                DeviceErrorKind::Platform,
+                "js::eval tidak tersedia",
+            ),
+        ] {
+            let (r, evals) = run(move |_| Err(msg.into()), device::clipboard_read());
+            assert_eq!(r, Err(DeviceError::new(kind, text)), "{msg}");
+            assert!(
+                evals[0].contains("NotAllowedError"),
+                "kode dibungkus guarded()"
+            );
+        }
+        let e = DeviceError::new(DeviceErrorKind::PermissionDenied, "x");
+        assert!(e.is_permission_denied() && !e.is_unsupported());
+        let s: String = e.into();
+        assert_eq!(
+            s, "izin ditolak: x",
+            "From<DeviceError> for String (kompatibel)"
+        );
+    }
+
+    #[test]
+    fn capabilities_are_detected_at_runtime() {
+        let (caps, _) = run(
+            |_| Ok("clipboard-write,geolocation,lain".into()),
+            device::capabilities(),
+        );
+        assert!(caps.supports(Capability::ClipboardWrite));
+        assert!(caps.supports(Capability::Geolocation));
+        assert!(!caps.supports(Capability::Notifications));
+        assert_eq!(caps.supported().len(), 2);
+        // Pemeriksaan gagal (tidak ada halaman) → tidak ada yang didukung.
+        let (caps, _) = run(|_| Err("mati".into()), device::capabilities());
+        assert!(caps.supported().is_empty());
+    }
+
+    #[test]
+    fn permission_states_are_explicit() {
+        for (reply, want) in [
+            ("granted", Ok(Permission::Granted)),
+            ("denied", Ok(Permission::Denied)),
+            ("prompt", Ok(Permission::Prompt)),
+            ("default", Ok(Permission::Prompt)),
+            ("unsupported", Ok(Permission::Unsupported)),
+        ] {
+            let (r, evals) = run(
+                move |_| Ok(reply.into()),
+                device::permission(Capability::Notifications),
+            );
+            assert_eq!(r, want, "{reply}");
+            assert!(evals[0].contains("\"notifications\""));
+        }
+        let (r, _) = run(
+            |_| Ok("aneh".into()),
+            device::permission(Capability::Geolocation),
+        );
+        assert_eq!(r.unwrap_err().kind, DeviceErrorKind::Platform);
+    }
+
+    #[test]
+    fn geolocation_and_vibrate_report_failures_instead_of_no_ops() {
+        let (r, _) = run(|_| Ok("-6.2,106.8".into()), device::geolocation());
+        assert_eq!(r, Ok((-6.2, 106.8)));
+        let (r, _) = run(|_| Ok("rusak".into()), device::geolocation());
+        assert_eq!(r.unwrap_err().kind, DeviceErrorKind::Platform);
+        let (r, evals) = run(
+            |_| Err("[nusa:unsupported] getar tidak didukung".into()),
+            device::vibrate(50),
+        );
+        assert!(r.unwrap_err().is_unsupported());
+        assert!(evals[0].contains("navigator.vibrate(50)"));
+        let (r, evals) = run(
+            |_| Ok(String::new()),
+            device::notify("Hai \"x\"", "</script>"),
+        );
+        assert_eq!(r, Ok(()));
+        assert!(
+            evals[0].contains(&crate::js::quote("Hai \"x\"")),
+            "teks di-quote"
+        );
+    }
+}

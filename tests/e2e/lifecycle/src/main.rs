@@ -198,6 +198,41 @@ fn router_panel() -> Node {
         .into()
 }
 
+/// Panel uji capability (Fase 3, ADR-008): dukungan, status izin, dan jenis
+/// error yang eksplisit. Hasil: `caps|perm|geo|vib` di `#d-out`.
+fn device_panel(out: Signal<String>) -> Node {
+    use nusa::device::{self, Capability, DeviceError};
+    let o = out.clone();
+    let kind = |e: DeviceError| format!("{:?}", e.kind);
+    div()
+        .child(
+            button()
+                .id("d-run")
+                .on_click(move || {
+                    let o = o.clone();
+                    o.set("…".into());
+                    spawn(async move {
+                        let caps = device::capabilities().await;
+                        let caps: Vec<String> =
+                            caps.supported().iter().map(|c| format!("{c:?}")).collect();
+                        let perm = device::permission(Capability::Geolocation).await;
+                        let geo = match device::geolocation().await {
+                            Ok((a, b)) => format!("{a},{b}"),
+                            Err(e) => kind(e),
+                        };
+                        let vib = match device::vibrate(10).await {
+                            Ok(()) => "ok".to_string(),
+                            Err(e) => kind(e),
+                        };
+                        o.set(format!("{}|{perm:?}|{geo}|{vib}", caps.join(",")));
+                    });
+                })
+                .child("device"),
+        )
+        .child(span().id("d-out").child(out.get()))
+        .into()
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 const ROUTER_PROBE: &str = r##"
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -240,6 +275,7 @@ return [before, nav, frame, popup === null ? "popup-null" : "popup-ada", locatio
 fn app() -> impl FnMut() -> Node {
     let http_result = Signal::new(String::new());
     let hanging = Signal::new(false);
+    let device_out = Signal::new(String::new());
     let ticks = Signal::new(0u32);
     let clicks = Signal::new(0u32);
     let t = ticks.clone();
@@ -316,6 +352,7 @@ fn app() -> impl FnMut() -> Node {
             .child(list)
             .child(http_panel(http_result.clone(), hanging.clone()))
             .child(router_panel())
+            .child(device_panel(device_out.clone()))
             .into()
     }
 }
