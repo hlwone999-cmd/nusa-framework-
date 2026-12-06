@@ -46,6 +46,10 @@ proyek dan dikerjakan terpisah.
      `LICENSE-APACHE` + `README.md`, dan berkas lisensinya sama dengan milik repo;
    * executable Linux dari arsip dijalankan (`--version`).
 
+Checkout di workflow ini mematikan `core.autocrlf`: runner Windows default-nya
+mengubah LF menjadi CRLF, sehingga `LICENSE-*` di arsip Windows berbeda dari repo
+(ditemukan oleh job 3 pada run 47650357618).
+
 | Label | Runner | Status platform (ADR-019) |
 |---|---|---|
 | `x86_64-unknown-linux-gnu` | ubuntu-24.04 | rilis awal |

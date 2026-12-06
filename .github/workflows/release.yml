@@ -36,6 +36,9 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           git init -q --object-format=sha256 .
+          # Berkas di artefak harus sama byte-per-byte dengan repo; runner
+          # Windows default core.autocrlf=true (LF -> CRLF saat checkout).
+          git config core.autocrlf false
           git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
           git fetch -q --depth 1 origin "${{ github.sha }}"
           git checkout -q FETCH_HEAD
@@ -104,6 +107,9 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           git init -q --object-format=sha256 .
+          # Berkas di artefak harus sama byte-per-byte dengan repo; runner
+          # Windows default core.autocrlf=true (LF -> CRLF saat checkout).
+          git config core.autocrlf false
           git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
           git fetch -q --depth 1 origin "${{ github.sha }}"
           git checkout -q FETCH_HEAD
@@ -130,6 +136,9 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           git init -q --object-format=sha256 .
+          # Berkas di artefak harus sama byte-per-byte dengan repo; runner
+          # Windows default core.autocrlf=true (LF -> CRLF saat checkout).
+          git config core.autocrlf false
           git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
           git fetch -q --depth 1 origin "${{ github.sha }}"
           git checkout -q FETCH_HEAD
