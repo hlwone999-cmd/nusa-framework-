@@ -15,6 +15,7 @@ on:
     paths:
       - ".github/workflows/release.yml"
       - "scripts/package-cli.sh"
+      - "scripts/verify-release-artifacts.sh"
 
 permissions:
   contents: read
@@ -38,6 +39,16 @@ jobs:
           git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
           git fetch -q --depth 1 origin "${{ github.sha }}"
           git checkout -q FETCH_HEAD
+      - name: Tidak ada publish / GitHub Release
+        shell: bash
+        run: |
+          # Workflow dan skrip rilis hanya boleh memakai `cargo publish --dry-run`
+          # dan tidak boleh membuat GitHub Release.
+          if grep -rnE 'cargo publish' .github/workflows scripts | grep -v -- '--dry-run'; then
+            echo "error: cargo publish tanpa --dry-run"; exit 1; fi
+          # (Pola dipecah agar baris ini tidak cocok dengan dirinya sendiri.)
+          if grep -rnE 'gh rel''ease|action-gh-rel''ease|create-rel''ease|upload-release-as''set|CARGO_REGISTRY_TO''KEN' .github/workflows scripts; then
+            echo "error: langkah rilis/publish terdeteksi"; exit 1; fi
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
@@ -64,7 +75,7 @@ jobs:
             -p transcendence-web -p transcendence-native -p transcendence -p transcendence-cli
           mkdir -p crates-out
           cp target/package/transcendence*.crate crates-out/
-          (cd crates-out && sha256sum *.crate > SHA256SUMS && cat SHA256SUMS)
+          (cd crates-out && sha256sum *.crate > SHA256SUMS && cat SHA256SUMS && sha256sum -c SHA256SUMS)
           test "$(ls crates-out/*.crate | wc -l)" -eq 6
       - uses: actions/upload-artifact@v4
         with:
@@ -105,3 +116,31 @@ jobs:
           name: cli-${{ matrix.label }}
           path: cli-out/
           if-no-files-found: error
+
+  checksums:
+    # Mengunduh ulang semua artefak dari workflow ini lalu memverifikasi
+    # checksum dan isinya (skrip yang sama bisa dijalankan lokal).
+    name: Verifikasi artefak + checksum
+    needs: [verify, cli]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout (SHA-256)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - run: ls -lR artifacts
+      - run: scripts/verify-release-artifacts.sh artifacts
+      - name: Executable Linux berjalan dari arsip
+        shell: bash
+        run: |
+          mkdir -p x && tar -xzf artifacts/cli-x86_64-unknown-linux-gnu/*.tar.gz -C x
+          ./x/*/transcendence --version

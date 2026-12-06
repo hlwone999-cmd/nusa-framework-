@@ -44,9 +44,9 @@ cp crates/transcendence-cli/README.md "$STAGE/README.md"
 rm -rf "$STAGE"
 
 if command -v sha256sum >/dev/null; then
-  (cd "$OUT" && sha256sum "$NAME.tar.gz" >"$NAME.tar.gz.sha256")
+  (cd "$OUT" && sha256sum "$NAME.tar.gz" >"$NAME.tar.gz.sha256" && sha256sum -c "$NAME.tar.gz.sha256")
 else
-  (cd "$OUT" && shasum -a 256 "$NAME.tar.gz" >"$NAME.tar.gz.sha256")
+  (cd "$OUT" && shasum -a 256 "$NAME.tar.gz" >"$NAME.tar.gz.sha256" && shasum -a 256 -c "$NAME.tar.gz.sha256")
 fi
 
 echo "== $OUT/$NAME.tar.gz"
