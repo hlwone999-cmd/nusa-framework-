@@ -1,0 +1,155 @@
+# Artefak rilis Transcendence Framework. Lihat docs/release.md.
+#
+# Workflow ini TIDAK mempublikasikan ke crates.io dan TIDAK membuat GitHub
+# Release. Ia hanya memverifikasi dan menyimpan artefak (paket .crate dan
+# executable CLI) sebagai artefak workflow. Publish dan pembuatan rilis butuh
+# persetujuan pemilik proyek dan dilakukan terpisah.
+name: Release artifacts
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+  # Agar perubahan pada workflow ini sendiri teruji di PR.
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "scripts/package-cli.sh"
+      - "scripts/verify-release-artifacts.sh"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verify:
+    name: Verifikasi + paket .crate
+    runs-on: ubuntu-24.04
+    steps:
+      # Repo ini memakai objek git SHA-256; actions/checkout@v4 hanya mendukung
+      # SHA-1, jadi checkout dilakukan manual (sama dengan ci.yml).
+      - name: Checkout (SHA-256)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          # Berkas di artefak harus sama byte-per-byte dengan repo; runner
+          # Windows default core.autocrlf=true (LF -> CRLF saat checkout).
+          git config core.autocrlf false
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - name: Tidak ada publish / GitHub Release
+        shell: bash
+        run: |
+          # Workflow dan skrip rilis hanya boleh memakai `cargo publish --dry-run`
+          # dan tidak boleh membuat GitHub Release.
+          if grep -rnE 'cargo publish' .github/workflows scripts | grep -v -- '--dry-run'; then
+            echo "error: cargo publish tanpa --dry-run"; exit 1; fi
+          # (Pola dipecah agar baris ini tidak cocok dengan dirinya sendiri.)
+          if grep -rnE 'gh rel''ease|action-gh-rel''ease|create-rel''ease|upload-release-as''set|CARGO_REGISTRY_TO''KEN' .github/workflows scripts; then
+            echo "error: langkah rilis/publish terdeteksi"; exit 1; fi
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Tag = versi workspace
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          VERSION=$(cargo metadata --no-deps --format-version 1 --locked |
+            python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="transcendence"))')
+          test "${GITHUB_REF_NAME}" = "v${VERSION}" || {
+            echo "error: tag ${GITHUB_REF_NAME} tidak sama dengan versi workspace v${VERSION}"; exit 1; }
+      - name: Dependensi WebKitGTK
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libxdo-dev
+      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      # publish DRY-RUN + proyek `transcendence new` dibangun dari isi package.
+      - run: scripts/check-distribution.sh "$RUNNER_TEMP/dist"
+      - name: Kumpulkan .crate + SHA256SUMS
+        shell: bash
+        run: |
+          # Paket eksplisit enam crate publik (dry-run di atas sudah memverifikasinya;
+          # .crate dari dry-run disimpan Cargo di folder sementara internal).
+          rm -f target/package/*.crate
+          cargo package --locked --no-verify -p transcendence-core -p transcendence-macros \
+            -p transcendence-web -p transcendence-native -p transcendence -p transcendence-cli
+          mkdir -p crates-out
+          cp target/package/transcendence*.crate crates-out/
+          (cd crates-out && sha256sum *.crate > SHA256SUMS && cat SHA256SUMS && sha256sum -c SHA256SUMS)
+          test "$(ls crates-out/*.crate | wc -l)" -eq 6
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crates
+          path: crates-out/
+          if-no-files-found: error
+
+  cli:
+    name: CLI ${{ matrix.label }}
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            label: x86_64-unknown-linux-gnu
+          - os: windows-latest
+            label: x86_64-pc-windows-msvc
+          - os: macos-latest
+            label: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout (SHA-256)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          # Berkas di artefak harus sama byte-per-byte dengan repo; runner
+          # Windows default core.autocrlf=true (LF -> CRLF saat checkout).
+          git config core.autocrlf false
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Bangun dan kemas executable
+        shell: bash
+        run: scripts/package-cli.sh "${{ matrix.label }}" cli-out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.label }}
+          path: cli-out/
+          if-no-files-found: error
+
+  checksums:
+    # Mengunduh ulang semua artefak dari workflow ini lalu memverifikasi
+    # checksum dan isinya (skrip yang sama bisa dijalankan lokal).
+    name: Verifikasi artefak + checksum
+    needs: [verify, cli]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout (SHA-256)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          # Berkas di artefak harus sama byte-per-byte dengan repo; runner
+          # Windows default core.autocrlf=true (LF -> CRLF saat checkout).
+          git config core.autocrlf false
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - run: ls -lR artifacts
+      - run: scripts/verify-release-artifacts.sh artifacts
+      - name: Executable Linux berjalan dari arsip
+        shell: bash
+        run: |
+          mkdir -p x && tar -xzf artifacts/cli-x86_64-unknown-linux-gnu/*.tar.gz -C x
+          ./x/*/transcendence --version

@@ -41,6 +41,13 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 * **MSRV Rust 1.92** (disetujui pemilik): `rust-version = "1.92"` di `[workspace.package]`,
   diwarisi keenam crate publik. Job CI "MSRV 1.92.0" menjalankan tes workspace dan cek wasm32
   dengan toolchain 1.92.0 di Linux, Windows, dan macOS.
+* Workflow "Release artifacts" (`release.yml`) dan `scripts/package-cli.sh`: verifikasi
+  distribusi, paket `.crate` + `SHA256SUMS`, dan arsip executable `transcendence` untuk
+  Linux, Windows, macOS sebagai artefak workflow. **Tidak** mempublikasikan ke crates.io dan
+  tidak membuat GitHub Release. `scripts/verify-release-artifacts.sh` (job "Verifikasi artefak +
+  checksum") mengunduh ulang semua artefak dan memeriksa checksum, tepat enam `.crate`, dan isi
+  arsip CLI; langkah penjaga menggagalkan workflow bila ada `cargo publish` tanpa `--dry-run`
+  atau langkah pembuat GitHub Release. Lihat [docs/release.md](docs/release.md).
 
 * Lisensi `MIT OR Apache-2.0` disetujui pemilik (ADR-020): `LICENSE-MIT` dan `LICENSE-APACHE`
   dengan notice `Copyright (c) 2026 Femas Syahrul Khusnaini`, di akar repo dan di setiap crate
