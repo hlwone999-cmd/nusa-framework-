@@ -54,6 +54,36 @@ impl Shared {
             }
             q.order.push(id);
         }
+        self.notify();
+    }
+
+    fn take_ready(&self) -> Vec<u64> {
+        let mut q = self.ready.lock().unwrap_or_else(|e| e.into_inner());
+        q.queued.clear();
+        std::mem::take(&mut q.order)
+    }
+
+    /// Ambil paling banyak `n` task siap dari depan antrean (FIFO).
+    fn take_ready_upto(&self, n: usize) -> Vec<u64> {
+        let mut q = self.ready.lock().unwrap_or_else(|e| e.into_inner());
+        let n = n.min(q.order.len());
+        let ids: Vec<u64> = q.order.drain(..n).collect();
+        for id in &ids {
+            q.queued.remove(id);
+        }
+        ids
+    }
+
+    fn has_ready(&self) -> bool {
+        !self
+            .ready
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .order
+            .is_empty()
+    }
+
+    fn notify(&self) {
         let n = self
             .notify
             .lock()
@@ -62,12 +92,6 @@ impl Shared {
         if let Some(n) = n {
             n();
         }
-    }
-
-    fn take_ready(&self) -> Vec<u64> {
-        let mut q = self.ready.lock().unwrap_or_else(|e| e.into_inner());
-        q.queued.clear();
-        std::mem::take(&mut q.order)
     }
 }
 
@@ -89,7 +113,16 @@ struct Executor {
     /// Owner tempat task dibuat: konteks saat dipoll (runtime, route, owner
     /// untuk task/interval turunan).
     owners: HashMap<u64, Weak<Owner>>,
+    /// Data diagnostik per task.
+    meta: HashMap<u64, Meta>,
     next: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Meta {
+    spawned_ms: Option<f64>,
+    polls: u64,
+    slow_reported: bool,
 }
 
 thread_local! {
@@ -128,6 +161,7 @@ impl TaskHandle {
             let mut e = e.borrow_mut();
             e.status.remove(&self.id);
             e.owners.remove(&self.id);
+            e.meta.remove(&self.id);
             e.tasks.remove(&self.id)
         });
         drop(fut);
@@ -139,6 +173,11 @@ impl TaskHandle {
 
     pub fn is_finished(&self) -> bool {
         self.status.get() != TaskStatus::Pending
+    }
+
+    /// Nomor task (sama dengan [`TaskInfo::id`] di [`snapshot`]).
+    pub fn id(&self) -> u64 {
+        self.id
     }
 }
 
@@ -168,6 +207,14 @@ pub fn spawn(fut: impl Future<Output = ()> + 'static) -> TaskHandle {
         let id = e.next;
         e.tasks.insert(id, Box::pin(fut));
         e.status.insert(id, status.clone());
+        e.meta.insert(
+            id,
+            Meta {
+                spawned_ms: crate::clock::now_ms(),
+                polls: 0,
+                slow_reported: false,
+            },
+        );
         if let Some(o) = &owner {
             e.owners.insert(id, Rc::downgrade(o));
         }
@@ -196,16 +243,35 @@ pub(crate) fn panic_message(p: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_else(|| "panic tanpa pesan".into())
 }
 
-/// Dipakai renderer: poll semua task yang siap. Mengembalikan `true` bila
-/// ada task yang dijalankan.
+/// Batas jumlah poll dalam satu panggilan [`run_ready`]. Task yang masih siap
+/// setelah batas ini dijalankan pada giliran berikutnya (renderer dibangunkan
+/// lagi lewat notifier), sehingga thread UI sempat memproses input dan
+/// merender.
+pub const POLL_BUDGET: usize = 256;
+
+/// Poll yang berjalan lebih lama dari ini (ms) dilaporkan sekali per task
+/// lewat [`crate::diag`]: kode sinkron yang berat memblokir thread UI.
+pub const SLOW_POLL_MS: f64 = 50.0;
+
+/// Dipakai renderer: poll task yang siap, paling banyak [`POLL_BUDGET`] kali,
+/// urut FIFO (task yang membangunkan dirinya sendiri masuk ke belakang
+/// antrean). Mengembalikan `true` bila ada task yang dijalankan.
 pub fn run_ready() -> bool {
     let shared = SHARED.with(|s| s.clone());
     let mut ran = false;
+    let mut budget = POLL_BUDGET;
     loop {
-        let ids = shared.take_ready();
+        if budget == 0 {
+            if shared.has_ready() {
+                shared.notify(); // lanjutkan di giliran event loop berikutnya
+            }
+            return ran;
+        }
+        let ids = shared.take_ready_upto(budget);
         if ids.is_empty() {
             return ran;
         }
+        budget -= ids.len();
         for id in ids {
             let Some(mut task) = EXEC.with(|e| e.borrow_mut().tasks.remove(&id)) else {
                 continue; // sudah selesai/dibatalkan
@@ -220,11 +286,13 @@ pub fn run_ready() -> bool {
                 id,
                 shared: shared.clone(),
             }));
+            let started = crate::clock::now_ms();
             let result = catch_unwind(AssertUnwindSafe(|| {
                 with_owner(owner, || {
                     crate::reactive::batch(|| task.as_mut().poll(&mut Context::from_waker(&waker)))
                 })
             }));
+            record_poll(id, started);
             let finish = |s: TaskStatus| {
                 if let Some(st) = &status {
                     if st.get() == TaskStatus::Pending {
@@ -235,6 +303,7 @@ pub fn run_ready() -> bool {
                     let mut e = e.borrow_mut();
                     e.status.remove(&id);
                     e.owners.remove(&id);
+                    e.meta.remove(&id);
                 });
             };
             match result {
@@ -262,6 +331,87 @@ pub fn run_ready() -> bool {
     }
 }
 
+fn record_poll(id: u64, started: Option<f64>) {
+    let took = match (started, crate::clock::now_ms()) {
+        (Some(a), Some(b)) => Some(b - a),
+        _ => None,
+    };
+    let report = EXEC.with(|e| {
+        let mut e = e.borrow_mut();
+        let m = e.meta.get_mut(&id)?;
+        m.polls += 1;
+        match took {
+            Some(ms) if ms > SLOW_POLL_MS && !m.slow_reported => {
+                m.slow_reported = true;
+                Some(ms)
+            }
+            _ => None,
+        }
+    });
+    if let Some(ms) = report {
+        crate::diag::warn(format!(
+            "task #{id} memblokir thread UI {ms:.0} ms dalam satu poll; pindahkan kerja berat \
+             ke thread lain atau sisipkan task::yield_now().await"
+        ));
+    }
+}
+
+/// Informasi diagnostik satu task yang belum selesai.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskInfo {
+    pub id: u64,
+    /// Berapa kali future sudah dipoll.
+    pub polls: u64,
+    /// Umur task (ms), bila jam tersedia (lihat [`crate::clock`]).
+    pub age_ms: Option<f64>,
+    /// `true` bila task dimiliki owner (komponen/runtime/effect).
+    pub owned: bool,
+}
+
+/// Daftar task yang belum selesai di thread ini, urut menurut id. Berguna
+/// untuk menemukan task yang menggantung (umur besar, `polls` tidak naik).
+pub fn snapshot() -> Vec<TaskInfo> {
+    let now = crate::clock::now_ms();
+    let mut out: Vec<TaskInfo> = EXEC.with(|e| {
+        let e = e.borrow();
+        e.tasks
+            .keys()
+            .map(|id| {
+                let m = e.meta.get(id).copied();
+                TaskInfo {
+                    id: *id,
+                    polls: m.map_or(0, |m| m.polls),
+                    age_ms: match (now, m.and_then(|m| m.spawned_ms)) {
+                        (Some(n), Some(s)) => Some(n - s),
+                        _ => None,
+                    },
+                    owned: e.owners.contains_key(id),
+                }
+            })
+            .collect()
+    });
+    out.sort_by_key(|t| t.id);
+    out
+}
+
+/// Serahkan giliran: task berhenti sekali dan masuk ke belakang antrean, sehingga
+/// task lain dan thread UI sempat berjalan. Gunakan di dalam loop yang panjang.
+pub fn yield_now() -> impl Future<Output = ()> {
+    struct YieldNow(bool);
+    impl Future for YieldNow {
+        type Output = ();
+        fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+            if self.0 {
+                return Poll::Ready(());
+            }
+            self.0 = true;
+            cx.waker().wake_by_ref();
+            Poll::Pending
+        }
+    }
+    YieldNow(false)
+}
+
 /// Jumlah task yang belum selesai.
 pub fn pending_count() -> usize {
     EXEC.with(|e| e.borrow().tasks.len())
@@ -273,6 +423,7 @@ pub fn shutdown() {
     let (tasks, statuses) = EXEC.with(|e| {
         let mut e = e.borrow_mut();
         e.owners.clear();
+        e.meta.clear();
         (std::mem::take(&mut e.tasks), std::mem::take(&mut e.status))
     });
     for s in statuses.values() {

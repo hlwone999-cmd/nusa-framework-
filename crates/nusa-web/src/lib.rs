@@ -423,6 +423,7 @@ where
     };
 
     storage::set_backend(LocalStorage(window.local_storage().ok().flatten()));
+    nusa_core::clock::set_clock(js_sys::Date::now);
     WAKE_FN.with(|f| *f.borrow_mut() = Some(Closure::new(on_wake)));
     task::set_notifier(schedule_wake);
 

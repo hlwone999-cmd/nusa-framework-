@@ -3,6 +3,38 @@
 Dokumen ini mencatat keadaan proyek yang terverifikasi pada titik tertentu. Bagian terbaru
 di atas; bagian lama dipertahankan sebagai riwayat.
 
+## Pra-Fase 2 — 2026-12-06 (commit 2317375)
+
+Titik awal Fase 2 (async/platform bridge) = Fase 1 + perbaikan review (P0-01, P0-02).
+
+| Target | Lulus |
+|---|---|
+| nusa-core (unit) | 75 |
+| nusa-native (unit) | 8 |
+| nusa-cli | 5 |
+| nusa (tests/view.rs) | 4 |
+| Doc-test nusa / nusa_core | 2 / 11 |
+| Doc-test nusa_macros | 0 (1 ignored) |
+| **Total** | **105 lulus, 0 gagal** |
+
+CI run 47592711665: 5/5 lulus. E2E web 2/2, E2E desktop lulus.
+
+Cakupan Fase 2 menurut handoff §9: task handle/cancel, pembersihan timer,
+keandalan HTTP/storage, validasi IPC. Temuan awal sebelum implementasi:
+
+* `task::run_ready` berputar sampai antrean kosong: task yang membangunkan dirinya
+  sendiri setiap poll membuat thread UI tidak pernah kembali (starvation).
+* Desktop: satu thread tidur per interval (P7); tick menumpuk bila UI lambat.
+* HTTP: tanpa timeout per permintaan, tanpa batas ukuran yang bisa diatur, error
+  berupa `String`; web tidak memakai `AbortController` (C16).
+* Storage desktop: bila `storage.tsv` gagal dibaca (mis. UTF-8 rusak), data dianggap
+  kosong dan `set()` berikutnya **menimpa file asli**; baris rusak dibuang diam-diam;
+  tidak ada `fsync` sebelum rename.
+* IPC desktop: pesan tidak dibatasi ukurannya, format longgar, tidak ada pemeriksaan
+  asal; webview boleh bernavigasi ke situs luar yang lalu mendapat akses `ipc`.
+  Diukur di WebKitGTK: URI request IPC dan navigasi awal halaman `with_html` =
+  `about:blank`.
+
 ## Fase 1 — 2026-12-04 (branch `fase1/core-reaktif`)
 
 ```
