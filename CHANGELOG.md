@@ -36,6 +36,13 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 * `scripts/check-distribution.sh` dan job CI "Distribusi": publish dry-run dan build
   proyek hasil `transcendence new` (mode crates.io) terhadap crate hasil `cargo package`.
 * ADR-018 (distribusi dan nama), ADR-019 (keputusan D2–D4 sebagai arah).
+* Workflow "Release artifacts" (`release.yml`) dan `scripts/package-cli.sh`: verifikasi
+  distribusi, paket `.crate` + `SHA256SUMS`, dan arsip executable `transcendence` untuk
+  Linux, Windows, macOS sebagai artefak workflow. **Tidak** mempublikasikan ke crates.io dan
+  tidak membuat GitHub Release. `scripts/verify-release-artifacts.sh` (job "Verifikasi artefak +
+  checksum") mengunduh ulang semua artefak dan memeriksa checksum, tepat enam `.crate`, dan isi
+  arsip CLI; langkah penjaga menggagalkan workflow bila ada `cargo publish` tanpa `--dry-run`
+  atau langkah pembuat GitHub Release. Lihat [docs/release.md](docs/release.md).
 
 * Lisensi `MIT OR Apache-2.0` disetujui pemilik (ADR-020): `LICENSE-MIT` dan `LICENSE-APACHE`
   dengan notice `Copyright (c) 2026 Femas Syahrul Khusnaini`, di akar repo dan di setiap crate
