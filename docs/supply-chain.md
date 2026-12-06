@@ -30,22 +30,65 @@ cargo audit
 * Uji negatif: menghapus `MPL-2.0` dari daftar izin membuat 5 crate ditolak dan
   `cargo deny check licenses` gagal (kode 4).
 
+## Keputusan lisensi pemilik (2026-12-06)
+
+Setelah keputusan, `cargo deny check` tetap `advisories ok, bans ok, licenses ok,
+sources ok` (14 peringatan versi ganda yang sama) dan `cargo audit` 0 kerentanan.
+Uji negatif ulang (`deny.toml` diubah sementara, lalu dikembalikan):
+
+| Perubahan | Hasil `cargo deny check licenses` |
+|---|---|
+| hapus `MPL-2.0` | gagal (kode 4), 5 `error[rejected]` |
+| hapus `CDLA-Permissive-2.0` | gagal (kode 4), 1 `error[rejected]` (`webpki-roots`) |
+| hapus `BSL-1.0` | gagal (kode 4), 1 `error[rejected]` (`xxhash-rust`) |
+| tambah `GPL-3.0` yang tidak dipakai | gagal (kode 4), `error[license-not-encountered]` |
+
 ## Kebijakan
 
 * **Kerentanan dan crate yanked** gagal. Pengecualian (`[advisories] ignore`)
   butuh alasan tertulis di file ini dan persetujuan pemilik.
-* **Lisensi**: daftar izin = lisensi yang sudah ada di graf per 2026-12-06. Ini
-  mendokumentasikan keadaan, bukan keputusan lisensi baru. Dependensi baru dengan
-  lisensi lain membuat CI gagal sampai diputuskan.
+* **Lisensi**: daftar izin = lisensi yang ada di graf per 2026-12-06; `MPL-2.0`,
+  `CDLA-Permissive-2.0`, dan `BSL-1.0` disetujui eksplisit oleh pemilik
+  (2026-12-06). Dependensi baru dengan lisensi lain membuat CI gagal sampai
+  diputuskan. `unused-allowed-license = "deny"`: lisensi di daftar yang tidak
+  lagi dipakai graf juga membuat CI gagal, sehingga daftar tidak bisa melebar
+  diam-diam (menambah lisensi butuh dependensi yang memakainya dan keputusan).
+* **Versi ganda** tetap peringatan, **wildcard** ditolak, **advisories** dan
+  **yanked** gagal (tidak diubah oleh keputusan lisensi).
 * **Sumber**: hanya crates.io; dependensi git ditolak.
 * Contoh dan fixture `publish = false` dilewati pemeriksaan lisensi.
 
-### Lisensi yang perlu ditinjau pemilik
+### Lisensi yang disetujui pemilik dan kewajibannya
 
-| Lisensi | Crate | Catatan |
-|---|---|---|
-| MPL-2.0 | `cssparser`, `cssparser-macros`, `selectors`, `dtoa-short`, `option-ext` | copyleft per file: perubahan pada file crate itu sendiri wajib dibuka; tidak menular ke kode Transcendence. Semuanya ditarik `wry` (desktop, `transcendence-native`): lewat `dom_query` dan `dirs` → `dirs-sys` |
-| CDLA-Permissive-2.0 | `webpki-roots` | lisensi data (sertifikat root); permisif |
-| BSL-1.0 | `xxhash-rust` | Boost, permisif |
+Ringkasan kewajiban dari teks lisensi resmi (yang berlaku adalah teks
+lisensinya, bukan ringkasan ini). Repo dan paket `.crate` Transcendence **tidak**
+menyalin (vendor) kode dependensi; Cargo mengunduhnya dari crates.io beserta
+file lisensi dan notice aslinya. Atribusi dan notice pihak ketiga **tidak boleh
+dihapus** atau diubah bila kode tersebut disalin atau dimodifikasi.
+
+| Lisensi | Crate | Masuk ke | Kewajiban |
+|---|---|---|---|
+| MPL-2.0 | `cssparser`, `selectors`, `dtoa-short`, `option-ext`; `cssparser-macros` (proc-macro, hanya saat build) | `transcendence-native` → `transcendence` (desktop): `wry` → `dom_query`; `dirs` → `dirs-sys` → `option-ext` | Copyleft **per file**, tidak menular ke kode Transcendence atau aplikasi (Larger Work, §3.3). Mendistribusikan **source** file ber-MPL (termasuk modifikasinya) harus di bawah MPL-2.0 dan memberi tahu penerima (§3.1). Mendistribusikan **executable** yang memuatnya (aplikasi desktop buatan pengguna) wajib membuat Source Code Form file MPL tersedia dan memberi tahu penerima cara memperolehnya, dengan biaya tidak melebihi biaya distribusi (§3.2); cukup dengan merujuk crate dan versinya di crates.io bila tidak dimodifikasi. Notice lisensi, hak cipta, dan disclaimer di source tidak boleh dihapus atau diubah (§3.4). |
+| CDLA-Permissive-2.0 | `webpki-roots` (data sertifikat root) | `transcendence-native` → `transcendence` (desktop, lewat `ureq`) | Lisensi data permisif. Pihak yang membagikan (Share) data tersebut, termasuk di dalam executable, wajib menyertakan teks perjanjian atau tautannya (https://cdla.dev/permissive-2-0). Hasil (Results) pemakaian data tidak dibatasi. Tanpa jaminan. |
+| BSL-1.0 | `xxhash-rust` | `transcendence-cli` (lewat `notify`, di Linux/Windows/macOS) | Boost, permisif. Notice hak cipta dan teks lisensi wajib ikut di semua salinan source (utuh atau sebagian) dan karya turunannya; **tidak** wajib untuk salinan yang hanya berupa kode objek hasil compiler (mis. executable CLI rilis). |
+
+Dampak pada artefak Transcendence saat ini:
+
+* **Paket `.crate`**: hanya kode Transcendence; tidak memuat kode ketiga lisensi.
+* **Arsip CLI rilis** (`scripts/package-cli.sh`): memuat `xxhash-rust` sebagai kode
+  objek (BSL-1.0: tanpa kewajiban notice) dan **tidak** memuat crate MPL-2.0 atau
+  CDLA-Permissive-2.0 (`transcendence-cli` tidak bergantung pada
+  `transcendence-native`).
+* **Aplikasi desktop pengguna**: memuat crate MPL-2.0 dan data CDLA-Permissive-2.0;
+  kewajiban §3.2 MPL dan pemberitahuan CDLA berlaku bagi pendistribusi aplikasi.
+  Belum ada alat yang membuat berkas notice pihak ketiga otomatis (lihat
+  "Belum dikerjakan").
 
 Tidak ada lisensi GPL/LGPL/AGPL di graf.
+
+## Belum dikerjakan
+
+* Berkas notice pihak ketiga (mis. `THIRD-PARTY-LICENSES`) untuk executable: arsip
+  CLI saat ini hanya memuat lisensi Transcendence. Lisensi MIT/Apache-2.0
+  dependensi meminta notice ikut di salinan; cara pemenuhannya untuk executable
+  (mis. dibuat dengan `cargo about`) belum diputuskan.

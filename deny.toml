@@ -1,8 +1,10 @@
 # Kebijakan rantai pasok untuk `cargo deny check` (Fase 5A, docs/supply-chain.md).
 #
-# Daftar lisensi di bawah = lisensi yang SUDAH ada di Cargo.lock per 2026-12-06,
-# bukan kebijakan baru. Dependensi baru dengan lisensi lain akan gagal di CI dan
-# butuh keputusan eksplisit. Lisensi yang perlu ditinjau pemilik ditandai.
+# Daftar lisensi di bawah = lisensi yang ada di Cargo.lock per 2026-12-06.
+# MPL-2.0, CDLA-Permissive-2.0, dan BSL-1.0 disetujui eksplisit oleh pemilik
+# proyek (2026-12-06). Dependensi baru dengan lisensi lain akan gagal di CI dan
+# butuh keputusan eksplisit; lisensi di daftar yang tidak lagi dipakai juga
+# gagal (`unused-allowed-license`), agar daftar ini tidak diam-diam melebar.
 
 [graph]
 all-features = true
@@ -14,6 +16,7 @@ ignore = []
 
 [licenses]
 confidence-threshold = 0.93
+unused-allowed-license = "deny"
 allow = [
     "MIT",
     "Apache-2.0",
@@ -26,8 +29,8 @@ allow = [
     "CC0-1.0",
     "Unlicense",
     "Unicode-3.0",
-    # Perlu ditinjau pemilik (lihat docs/supply-chain.md):
-    "MPL-2.0",             # copyleft per file: cssparser, selectors, dtoa-short, option-ext
+    # Disetujui pemilik 2026-12-06; kewajiban: docs/supply-chain.md.
+    "MPL-2.0",             # copyleft per file: cssparser(-macros), selectors, dtoa-short, option-ext
     "CDLA-Permissive-2.0", # data: webpki-roots
     "BSL-1.0",             # xxhash-rust
 ]

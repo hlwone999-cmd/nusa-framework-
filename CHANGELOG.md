@@ -39,6 +39,9 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 * Pemeriksaan rantai pasok: `deny.toml` dan workflow CI "Supply chain" (`cargo deny check` +
   `cargo audit`, juga terjadwal mingguan). Hasil pertama: 0 kerentanan. Lihat
   [docs/supply-chain.md](docs/supply-chain.md).
+* Lisensi dependensi `MPL-2.0`, `CDLA-Permissive-2.0`, dan `BSL-1.0` disetujui pemilik; kewajiban
+  masing-masing didokumentasikan di docs/supply-chain.md. `deny.toml` kini juga menolak lisensi
+  di daftar izin yang tidak dipakai (`unused-allowed-license = "deny"`).
 
 * Lisensi `MIT OR Apache-2.0` disetujui pemilik (ADR-020): `LICENSE-MIT` dan `LICENSE-APACHE`
   dengan notice `Copyright (c) 2026 Femas Syahrul Khusnaini`, di akar repo dan di setiap crate
