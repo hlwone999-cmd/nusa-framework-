@@ -1,0 +1,5 @@
+error: view!: handler `on:click` harus closure dalam {...}, mis. on:click={move || ...}; JavaScript inline tidak didukung
+ --> tests/ui/event_string.rs:4:45
+  |
+4 |     let _n: Node = view! { <button on:click="alert(1)">"x"</button> };
+  |                                             ^^^^^^^^^^

@@ -1,0 +1,5 @@
+error: view!: `<div>` tidak ditutup; tambahkan `</div>` atau tulis `<div />`
+ --> tests/ui/unclosed_tag.rs:5:10
+  |
+5 |         <div>
+  |          ^^^

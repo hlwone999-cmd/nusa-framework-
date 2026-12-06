@@ -1,0 +1,5 @@
+error: view!: tag penutup `</div>` tanpa tag pembuka
+ --> tests/ui/closing_without_opening.rs:4:28
+  |
+4 |     let _n: Node = view! { </div> };
+  |                            ^

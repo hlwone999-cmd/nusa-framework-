@@ -16,29 +16,33 @@ use quote::{quote, quote_spanned};
 ///     </div>
 /// }
 /// ```
+///
+/// Grammar lengkap dan daftar pesan error: `docs/view-macro.md`.
 #[proc_macro]
 pub fn view(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    expand(TokenStream::from(input)).into()
+}
+
+/// Ekspansi `view!` di atas `proc_macro2` (bisa diuji tanpa kompiler).
+fn expand(input: TokenStream) -> TokenStream {
     let mut p = Parser {
-        tokens: TokenStream::from(input).into_iter().collect(),
+        tokens: input.into_iter().collect(),
         pos: 0,
     };
     match p.nodes(None) {
-        Ok(nodes) => {
-            let out = match nodes.len() {
-                0 => quote!(::nusa::Node::Text(::std::string::String::new())),
-                1 => nodes.into_iter().next().unwrap().root(),
-                _ => {
-                    let items = nodes.into_iter().map(|n| n.root());
-                    quote!({
-                        #[allow(clippy::useless_vec)]
-                        let __nodes: ::std::vec::Vec<::nusa::Node> = ::std::vec![#(#items),*];
-                        __nodes
-                    })
-                }
-            };
-            out.into()
-        }
-        Err((span, msg)) => quote_spanned!(span=> ::core::compile_error!(#msg)).into(),
+        Ok(nodes) => match nodes.len() {
+            0 => quote!(::nusa::Node::Text(::std::string::String::new())),
+            1 => nodes.into_iter().next().unwrap().root(),
+            _ => {
+                let items = nodes.into_iter().map(|n| n.root());
+                quote!({
+                    #[allow(clippy::useless_vec)]
+                    let __nodes: ::std::vec::Vec<::nusa::Node> = ::std::vec![#(#items),*];
+                    __nodes
+                })
+            }
+        },
+        Err((span, msg)) => quote_spanned!(span=> ::core::compile_error!(#msg)),
     }
 }
 
@@ -139,21 +143,44 @@ impl Parser {
         Ok((name.trim_start_matches("r#").to_string(), span))
     }
 
+    /// Nama atribut; `on:`/`class:` tanpa nama sesudahnya dilaporkan jelas.
+    fn attr_name(&mut self, allow_colon: bool) -> Result<(String, Span)> {
+        let (name, span) = self.name(allow_colon)?;
+        if allow_colon && (name == "on" || name == "class") && is_punct(self.peek(), ':') {
+            return Err((
+                span,
+                format!("view!: nama setelah `{name}:` kosong, mis. `{name}:click`"),
+            ));
+        }
+        Ok((name, span))
+    }
+
     /// Daftar node sampai `</tag>` (atau akhir input jika `close` = None).
-    fn nodes(&mut self, close: Option<&str>) -> Result<Vec<ViewNode>> {
+    /// `close` membawa span tag pembuka agar error "tidak ditutup" menunjuk
+    /// ke sana, bukan ke akhir makro.
+    fn nodes(&mut self, close: Option<(&str, Span)>) -> Result<Vec<ViewNode>> {
         let mut out = Vec::new();
         loop {
             match self.peek() {
                 None => {
                     return match close {
                         None => Ok(out),
-                        Some(tag) => Err((self.span(), format!("view!: `<{tag}>` tidak ditutup"))),
+                        Some((tag, open)) => Err((
+                            open,
+                            format!("view!: `<{tag}>` tidak ditutup; tambahkan `</{tag}>` atau tulis `<{tag} />`"),
+                        )),
                     }
                 }
                 Some(TokenTree::Punct(p)) if p.as_char() == '<' => {
                     if is_punct(self.peek_at(1), '/') {
-                        let Some(tag) = close else {
-                            return Err((self.span(), "view!: tag penutup tanpa pembuka".into()));
+                        let Some((tag, _)) = close else {
+                            let span = self.span();
+                            self.pos += 2;
+                            let name = self.name(false).map(|n| n.0).unwrap_or_default();
+                            return Err((
+                                span,
+                                format!("view!: tag penutup `</{name}>` tanpa tag pembuka"),
+                            ));
                         };
                         self.pos += 2;
                         let (name, span) = self.name(false)?;
@@ -181,27 +208,31 @@ impl Parser {
                     out.push(ViewNode::Expr(g));
                 }
                 Some(t) => {
+                    let hint = match t {
+                        TokenTree::Ident(i) => format!("; tulis \"{i}\" atau {{{i}}}"),
+                        _ => String::new(),
+                    };
                     return Err((
                         t.span(),
-                        "view!: teks harus dalam tanda kutip (\"...\") dan ekspresi dalam {...}"
-                            .into(),
-                    ))
+                        format!(
+                            "view!: teks harus dalam tanda kutip (\"...\") dan ekspresi dalam {{...}}{hint}"
+                        ),
+                    ));
                 }
             }
         }
     }
 
-    fn attr_value(&mut self) -> Result<Option<TokenStream>> {
+    fn attr_value(&mut self) -> Result<Option<Value>> {
         if !is_punct(self.peek(), '=') {
             return Ok(None);
         }
         self.pos += 1;
         let span = self.span();
         match self.next() {
-            Some(TokenTree::Literal(l)) => Ok(Some(quote!(#l))),
+            Some(TokenTree::Literal(l)) => Ok(Some(Value::Lit(l))),
             Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Brace => {
-                let inner = g.stream();
-                Ok(Some(quote!({ #inner })))
+                Ok(Some(Value::Expr(g)))
             }
             _ => Err((
                 span,
@@ -211,23 +242,48 @@ impl Parser {
     }
 
     fn element(&mut self) -> Result<ViewNode> {
+        let open = self.span();
         self.expect_punct('<')?;
+        if is_punct(self.peek(), '>') {
+            return Err((
+                open,
+                "view!: fragment `<>` tidak didukung; tulis beberapa elemen berurutan \
+                 (hasilnya Vec<Node>)"
+                    .into(),
+            ));
+        }
         let (tag, tag_span) = self.name(false)?;
         let is_component = tag.starts_with(|c: char| c.is_ascii_uppercase());
 
         let mut calls = Vec::new(); // untuk elemen
         let mut fields = Vec::new(); // untuk komponen
+        let mut seen: Vec<String> = Vec::new();
         loop {
             match self.peek() {
                 Some(TokenTree::Punct(p)) if p.as_char() == '/' || p.as_char() == '>' => break,
-                None => return Err((tag_span, format!("view!: `<{tag}` tidak ditutup"))),
+                None => {
+                    return Err((
+                        tag_span,
+                        format!("view!: tag `<{tag}` tidak ditutup dengan `>` atau `/>`"),
+                    ))
+                }
                 _ => {}
             }
-            let (name, span) = self.name(!is_component)?;
+            let (name, span) = self.attr_name(!is_component)?;
+            if seen.contains(&name) {
+                return Err((span, format!("view!: atribut `{name}` ditulis dua kali")));
+            }
+            seen.push(name.clone());
             let value = self.attr_value()?;
             if is_component {
+                if name.contains('-') {
+                    return Err((
+                        span,
+                        format!("view!: prop komponen `{name}` harus berupa nama field Rust"),
+                    ));
+                }
                 let field = Ident::new(&name, span);
-                let v = value.unwrap_or_else(|| quote!(true));
+                let v = value.map_or_else(|| quote!(true), Value::tokens);
                 fields.push(quote_spanned!(span=> #field: ::core::convert::Into::into(#v)));
                 continue;
             }
@@ -242,7 +298,7 @@ impl Parser {
         let children = if self_closing {
             Vec::new()
         } else {
-            self.nodes(Some(&tag))?
+            self.nodes(Some((&tag, tag_span)))?
         };
 
         if is_component {
@@ -275,12 +331,48 @@ impl Parser {
     }
 }
 
-fn element_attr(name: &str, span: Span, value: Option<TokenStream>) -> Result<TokenStream> {
-    let need = |v: Option<TokenStream>| {
-        v.ok_or_else(|| (span, format!("view!: atribut `{name}` membutuhkan nilai")))
+/// Nilai atribut: `"teks"` atau `{ekspresi}`.
+enum Value {
+    Lit(Literal),
+    Expr(Group),
+}
+
+impl Value {
+    fn tokens(self) -> TokenStream {
+        match self {
+            Value::Lit(l) => quote!(#l),
+            Value::Expr(g) => {
+                let inner = g.stream();
+                quote!({ #inner })
+            }
+        }
+    }
+}
+
+fn element_attr(name: &str, span: Span, value: Option<Value>) -> Result<TokenStream> {
+    let need = |v: Option<Value>| {
+        v.map(Value::tokens)
+            .ok_or_else(|| (span, format!("view!: atribut `{name}` membutuhkan nilai")))
     };
     if let Some(event) = name.strip_prefix("on:") {
-        let f = need(value)?;
+        let f = match value {
+            Some(Value::Expr(_)) => need(value)?,
+            Some(Value::Lit(l)) => {
+                return Err((
+                    l.span(),
+                    format!(
+                        "view!: handler `{name}` harus closure dalam {{...}}, mis. \
+                         {name}={{move || ...}}; JavaScript inline tidak didukung"
+                    ),
+                ))
+            }
+            None => {
+                return Err((
+                    span,
+                    format!("view!: `{name}` membutuhkan handler, mis. {name}={{move || ...}}"),
+                ))
+            }
+        };
         let method = match event {
             "click" => "on_click",
             "input" => "on_input",
@@ -307,8 +399,129 @@ fn element_attr(name: &str, span: Span, value: Option<TokenStream>) -> Result<To
             let v = need(v)?;
             quote_spanned!(span=> .key(#v))
         }
-        ("class", Some(v)) => quote_spanned!(span=> .class(#v)),
-        (_, Some(v)) => quote_spanned!(span=> .attr_value(#name, #v)),
+        ("class", Some(v)) => {
+            let v = v.tokens();
+            quote_spanned!(span=> .class(#v))
+        }
+        (_, Some(v)) => {
+            let v = v.tokens();
+            quote_spanned!(span=> .attr_value(#name, #v))
+        }
         (_, None) => quote_spanned!(span=> .attr(#name, "")),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Pesan `compile_error!` dan lokasinya (baris, kolom 1-based), atau
+    /// `None` bila ekspansi berhasil.
+    fn error(src: &str) -> Option<(String, usize, usize)> {
+        let out = expand(src.parse().expect("token valid"));
+        let toks: Vec<TokenTree> = out.into_iter().collect();
+        // Lokasi = span token `compile_error` (quote_spanned); literal pesan
+        // sendiri ber-span call_site.
+        let start = toks.iter().find_map(|t| match t {
+            TokenTree::Ident(i) if i == "compile_error" => Some(i.span().start()),
+            _ => None,
+        })?;
+        let Some(TokenTree::Group(g)) = toks.last() else {
+            panic!("bentuk compile_error tak terduga")
+        };
+        let lit = g.stream().into_iter().next().unwrap();
+        let msg: String = syn_str(&lit.to_string());
+        Some((msg, start.line, start.column + 1))
+    }
+
+    /// Literal string Rust → isinya (cukup untuk pesan kita: hanya `\"`).
+    fn syn_str(lit: &str) -> String {
+        lit.trim_matches('"').replace("\\\"", "\"")
+    }
+
+    fn assert_err(src: &str, want: &str, line: usize, col: usize) {
+        let (msg, l, c) = error(src).unwrap_or_else(|| panic!("diharapkan error: {src}"));
+        assert!(msg.contains(want), "pesan {msg:?} tidak memuat {want:?}");
+        assert_eq!((l, c), (line, col), "lokasi error untuk {msg:?}");
+    }
+
+    #[test]
+    fn valid_input_expands_without_errors() {
+        for ok in [
+            r#"<div id="a" class:x={b} on:click={move || f()}>"t" {x}</div>"#,
+            r#"<input disabled />"#,
+            r#"<p>"a"</p> <p>"b"</p>"#,
+            r#"<Kartu judul="x" jumlah={3}>"isi"</Kartu>"#,
+            "",
+        ] {
+            assert_eq!(error(ok), None, "{ok}");
+        }
+    }
+
+    #[test]
+    fn unclosed_tag_points_at_the_opening_tag() {
+        assert_err("<div>\n  <p>\"x\"</p>\n", "`<div>` tidak ditutup", 1, 2);
+        assert_err(
+            "<ul>\n  <li>\"x\"\n</ul>",
+            "diharapkan `</li>`, ditemukan `</ul>`",
+            3,
+            3,
+        );
+        assert_err("<div id=\"a\"", "tag `<div` tidak ditutup", 1, 2);
+    }
+
+    #[test]
+    fn malformed_tags_are_reported() {
+        assert_err("</div>", "tag penutup `</div>` tanpa tag pembuka", 1, 1);
+        assert_err("<>\"x\"</>", "fragment `<>` tidak didukung", 1, 1);
+        assert_err("<p>halo</p>", "tulis \"halo\" atau {halo}", 1, 4);
+        assert_err("<1>", "diharapkan nama", 1, 2);
+    }
+
+    #[test]
+    fn invalid_attributes_are_reported() {
+        assert_err("<a href=x />", "nilai atribut harus", 1, 9);
+        assert_err(
+            "<a id=\"1\" id=\"2\" />",
+            "atribut `id` ditulis dua kali",
+            1,
+            11,
+        );
+        assert_err(
+            "<a foo:bar={1} />",
+            "awalan atribut `foo:bar` tidak dikenal",
+            1,
+            4,
+        );
+        assert_err("<a class:x />", "atribut `class:x` membutuhkan nilai", 1, 4);
+        assert_err(
+            "<Kartu aria-label=\"x\" />",
+            "prop komponen `aria-label`",
+            1,
+            8,
+        );
+    }
+
+    #[test]
+    fn malformed_events_are_reported() {
+        assert_err(
+            "<button on:click=\"alert(1)\" />",
+            "harus closure dalam {...}",
+            1,
+            18,
+        );
+        assert_err(
+            "<button on:click />",
+            "`on:click` membutuhkan handler",
+            1,
+            9,
+        );
+        assert_err("<button on:={f} />", "nama setelah `on:` kosong", 1, 9);
+        assert_err(
+            "<b on:click={f} on:click={g} />",
+            "atribut `on:click` ditulis dua kali",
+            1,
+            17,
+        );
+    }
 }

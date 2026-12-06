@@ -1,0 +1,5 @@
+error: view!: diharapkan `</li>`, ditemukan `</ul>`
+ --> tests/ui/mismatched_close.rs:4:41
+  |
+4 |     let _n: Node = view! { <ul><li>"x"</ul> };
+  |                                         ^^
