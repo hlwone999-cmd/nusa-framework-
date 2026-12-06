@@ -891,3 +891,155 @@ fn randomized_keyed_diff_matches_dom_with_optimal_moves() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Review P0-01: computed terdaftar di owner dan dihentikan saat dispose
+// ---------------------------------------------------------------------------
+
+#[test]
+fn computed_in_component_is_stopped_when_component_unmounts() {
+    let show = Signal::new(true);
+    let src = Signal::new(1);
+    let runs = Rc::new(Cell::new(0));
+    let handle: Rc<RefCell<Option<Computed<i32>>>> = Rc::default();
+    let (s, sr, r, h) = (show.clone(), src.clone(), runs.clone(), handle.clone());
+    let mut rt = Runtime::new(move || {
+        if !s.get() {
+            return text("");
+        }
+        let (sr, r, h) = (sr.clone(), r.clone(), h.clone());
+        component((), move |_| {
+            let c = computed(move || {
+                r.set(r.get() + 1);
+                sr.get() * 10
+            });
+            *h.borrow_mut() = Some(c.clone()); // handle disimpan di luar owner
+            move || p().child(c.get()).into()
+        })
+        .into()
+    });
+    rt.mount();
+    let c = handle.borrow().clone().unwrap();
+    assert_eq!((c.get(), runs.get()), (10, 1));
+    src.set(2);
+    rt.update_if_dirty();
+    assert_eq!((c.get(), runs.get()), (20, 2));
+    assert_eq!(src.subscriber_count(), 1);
+    assert!(!c.is_disposed());
+
+    // Owner komponen di-dispose (unmount).
+    show.set(false);
+    rt.update_if_dirty();
+    assert!(c.is_disposed());
+    assert_eq!(src.subscriber_count(), 0, "langganan ke sumber dilepas");
+    assert_eq!(c.subscriber_count(), 0, "pengamat computed dilepas");
+
+    // Sumber berubah: tidak ada perhitungan ulang, nilai terakhir beku.
+    src.set(3);
+    rt.update_if_dirty();
+    assert_eq!(c.get(), 20);
+    assert_eq!(runs.get(), 2, "tidak menghitung ulang setelah dispose");
+
+    // Membaca computed beku di dalam effect tidak membuat langganan.
+    let seen = Rc::new(Cell::new(0));
+    let (c2, s2) = (c.clone(), seen.clone());
+    let e = effect(move || s2.set(c2.get()));
+    assert_eq!((seen.get(), c.subscriber_count()), (20, 0));
+    e.dispose();
+}
+
+#[test]
+fn computed_never_read_before_dispose_is_computed_once_then_frozen() {
+    let src = Signal::new(5);
+    let runs = Rc::new(Cell::new(0));
+    let handle: Rc<RefCell<Option<Computed<i32>>>> = Rc::default();
+    let (sr, r, h) = (src.clone(), runs.clone(), handle.clone());
+    let mut rt = Runtime::with_setup(move || {
+        *h.borrow_mut() = Some(computed(move || {
+            r.set(r.get() + 1);
+            sr.get() + 1
+        }));
+        || div().into()
+    });
+    rt.mount();
+    rt.dispose(); // owner runtime di-dispose sebelum computed pernah dibaca
+    let c = handle.borrow().clone().unwrap();
+
+    assert_eq!(runs.get(), 0);
+    assert_eq!(c.get(), 6);
+    assert_eq!(src.subscriber_count(), 0, "bacaan beku tidak berlangganan");
+    src.set(100);
+    assert_eq!((c.get(), runs.get()), (6, 1));
+}
+
+#[test]
+fn computed_created_in_dying_owner_and_dropped_handles_do_not_leak() {
+    let src = Signal::new(1);
+    let sr = src.clone();
+    let mut rt = Runtime::with_setup(move || {
+        // Handle langsung di-drop: owner hanya memegang Weak.
+        for _ in 0..100 {
+            let s = sr.clone();
+            let c = computed(move || s.get());
+            assert_eq!(c.get(), 1);
+        }
+        || div().into()
+    });
+    rt.mount();
+    assert_eq!(
+        src.subscriber_count(),
+        0,
+        "computed yang di-drop melepas langganan"
+    );
+    rt.dispose();
+}
+
+// ---------------------------------------------------------------------------
+// Review P0-02: pembatalan task diteruskan lewat CancelToken
+// ---------------------------------------------------------------------------
+
+#[test]
+fn unmount_cancels_token_held_by_component_task() {
+    use crate::task::CancelToken;
+    let show = Signal::new(true);
+    let token = CancelToken::new();
+    let worker_side = token.clone(); // salinan yang dipegang "thread pekerja"
+    let s = show.clone();
+    let mut rt = Runtime::new(move || {
+        if !s.get() {
+            return text("");
+        }
+        let t = token.clone();
+        component((), move |_| {
+            let guard = t.drop_guard();
+            spawn(async move {
+                let _guard = guard; // di-drop saat future dibuang (abort)
+                std::future::pending::<()>().await;
+            });
+            || div().into()
+        })
+        .into()
+    });
+    rt.mount();
+    task::run_ready();
+    assert!(!worker_side.is_canceled());
+    show.set(false);
+    rt.update_if_dirty();
+    assert!(
+        worker_side.is_canceled(),
+        "unmount -> abort -> token dibatalkan"
+    );
+    // Pekerja yang menunggu langsung bangun.
+    assert!(worker_side.wait_timeout(std::time::Duration::from_secs(60)));
+}
+
+#[test]
+fn oneshot_send_after_receiver_dropped_is_discarded() {
+    let (tx, rx) = task::oneshot::<u32>();
+    drop(rx);
+    assert!(tx.is_canceled());
+    tx.send(1); // tidak panic, tidak membangunkan apa pun
+    let guard_token = task::CancelToken::new();
+    guard_token.drop_guard().disarm();
+    assert!(!guard_token.is_canceled(), "disarm tidak membatalkan");
+}

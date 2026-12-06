@@ -287,7 +287,21 @@ impl Observer {
             return;
         }
         self.clear_sources();
-        self.exec.borrow_mut().take();
+        // Computed yang belum pernah dihitung menyimpan fungsinya agar
+        // `Computed::get` masih bisa menghasilkan nilai sekali (lihat
+        // dokumentasi `Computed`). Selain itu fungsi dilepas sekarang.
+        let never_ran = self.run_id.get() == 0;
+        match &self.kind {
+            Kind::Computed(out) => {
+                out.subs.borrow_mut().clear();
+                if !never_ran {
+                    self.exec.borrow_mut().take();
+                }
+            }
+            _ => {
+                self.exec.borrow_mut().take();
+            }
+        }
         if let Some(o) = self.run_owner.borrow_mut().take() {
             o.dispose();
         }
@@ -351,6 +365,9 @@ pub(crate) struct Owner {
     cleanups: RefCell<Vec<Box<dyn FnOnce()>>>,
     children: RefCell<Vec<Rc<Owner>>>,
     observers: RefCell<Vec<Rc<Observer>>>,
+    /// Computed milik owner ini. `Weak`: umur computed tetap ditentukan
+    /// handle-nya; owner hanya menghentikannya saat di-dispose.
+    computeds: RefCell<Vec<Weak<Observer>>>,
     tasks: RefCell<Vec<TaskHandle>>,
     intervals: RefCell<Vec<IntervalHandle>>,
     disposed: Cell<bool>,
@@ -393,6 +410,7 @@ impl Owner {
             cleanups: RefCell::new(Vec::new()),
             children: RefCell::new(Vec::new()),
             observers: RefCell::new(Vec::new()),
+            computeds: RefCell::new(Vec::new()),
             tasks: RefCell::new(Vec::new()),
             intervals: RefCell::new(Vec::new()),
             disposed: Cell::new(false),
@@ -445,6 +463,21 @@ impl Owner {
         is.push(h);
     }
 
+    /// Daftarkan computed. Bila owner sudah di-dispose, computed langsung
+    /// dihentikan. Entri yang handle-nya sudah di-drop dibuang secara
+    /// teramortisasi (saat panjang daftar berlipat dua).
+    fn add_computed(&self, o: &Rc<Observer>) {
+        if self.disposed.get() {
+            o.dispose();
+            return;
+        }
+        let mut cs = self.computeds.borrow_mut();
+        if cs.len() >= 16 && cs.len().is_power_of_two() {
+            cs.retain(|w| w.strong_count() > 0);
+        }
+        cs.push(Rc::downgrade(o));
+    }
+
     fn add_observer(&self, o: Rc<Observer>) {
         let mut os = self.observers.borrow_mut();
         os.retain(|o| !o.disposed.get());
@@ -464,6 +497,11 @@ impl Owner {
         }
         for o in std::mem::take(&mut *self.observers.borrow_mut()) {
             o.dispose();
+        }
+        for c in std::mem::take(&mut *self.computeds.borrow_mut()) {
+            if let Some(c) = c.upgrade() {
+                c.dispose();
+            }
         }
         for t in std::mem::take(&mut *self.tasks.borrow_mut()) {
             t.abort();
@@ -637,6 +675,23 @@ pub fn untrack<R>(f: impl FnOnce() -> R) -> R {
 /// dibacanya berubah. Pengamat hanya diberi tahu bila nilainya benar-benar
 /// berbeda (`PartialEq`).
 ///
+/// # Umur
+///
+/// Computed milik owner tempat ia dibuat (komponen, runtime, atau satu run
+/// effect). Saat owner itu di-dispose, computed **dihentikan**: langganannya
+/// ke sinyal sumber dilepas, pengamatnya dilepas, dan fungsinya tidak pernah
+/// dijalankan lagi. Handle yang masih disimpan tetap aman dipakai:
+///
+/// * [`Computed::get`] / [`Computed::with`] mengembalikan **nilai terakhir yang
+///   sudah dihitung** sebelum dispose (beku), tanpa menghitung ulang dan tanpa
+///   menjadikannya dependensi observer yang membacanya. Perubahan sinyal yang
+///   belum sempat dihitung sebelum dispose tidak tercermin.
+/// * Bila computed belum pernah dibaca sebelum dispose, bacaan pertama
+///   menjalankan fungsinya **sekali** tanpa pelacakan, lalu nilai itu beku.
+/// * [`Computed::is_disposed`] memberi tahu apakah nilai sudah beku.
+///
+/// Computed yang dibuat di luar owner mana pun hidup selama handle-nya ada.
+///
 /// ```
 /// use nusa_core::prelude::*;
 /// let harga = Signal::new(10);
@@ -667,7 +722,8 @@ impl<T> Clone for Computed<T> {
 /// Buat [`Computed`].
 pub fn computed<T: PartialEq + 'static>(f: impl Fn() -> T + 'static) -> Computed<T> {
     let out = Source::new();
-    let obs = Observer::new(Kind::Computed(out.clone()), current_owner());
+    let owner = current_owner();
+    let obs = Observer::new(Kind::Computed(out.clone()), owner.clone());
     *out.producer.borrow_mut() = Some(Rc::downgrade(&obs));
     let inner = Rc::new(ComputedInner {
         value: RefCell::new(None),
@@ -685,14 +741,32 @@ pub fn computed<T: PartialEq + 'static>(f: impl Fn() -> T + 'static) -> Computed
             v.set(v.get().wrapping_add(1));
         }
     }));
+    if let Some(o) = &owner {
+        o.add_computed(&obs);
+    }
     Computed { inner }
 }
 
 impl<T: 'static> Computed<T> {
     /// Baca nilai lewat referensi (dihitung ulang dulu bila perlu).
+    ///
+    /// Setelah owner di-dispose, mengembalikan nilai terakhir (lihat
+    /// [`Computed`]).
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
-        self.inner.obs.refresh();
-        self.inner.out.track();
+        let obs = &self.inner.obs;
+        if obs.disposed.get() {
+            // Nilai beku: tidak dihitung ulang dan tidak dilacak. Bila belum
+            // pernah dihitung, hitung sekali tanpa berlangganan.
+            if self.inner.value.borrow().is_none() {
+                let exec = obs.exec.borrow_mut().take();
+                if let Some(mut exec) = exec {
+                    untrack(&mut exec);
+                }
+            }
+        } else {
+            obs.refresh();
+            self.inner.out.track();
+        }
         let v = self.inner.value.borrow();
         f(v.as_ref()
             .expect("Nusa: computed belum punya nilai (fungsi computed panic?)"))
@@ -701,6 +775,11 @@ impl<T: 'static> Computed<T> {
     /// Jumlah pengamat aktif (untuk diagnosis/tes).
     pub fn subscriber_count(&self) -> usize {
         self.inner.out.subscriber_count()
+    }
+
+    /// `true` bila owner computed ini sudah di-dispose: nilainya beku.
+    pub fn is_disposed(&self) -> bool {
+        self.inner.obs.disposed.get()
     }
 }
 

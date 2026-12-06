@@ -46,6 +46,19 @@ patch.
   (cancellation propagation). Interval yang owner-nya sudah di-dispose menjadi no-op.
 * Di luar owner mana pun (mis. sebelum `Runtime::new`), effect dan task tetap hidup
   sampai dibatalkan manual; perilaku 0.1 dipertahankan.
+* **Computed** (perbaikan review R1): computed didaftarkan ke owner tempat ia dibuat
+  sebagai referensi lemah, jadi umurnya tetap ditentukan handle-nya. Saat owner
+  di-dispose, computed dihentikan: langganan ke sumber dan daftar pengamatnya
+  dikosongkan, fungsinya dilepas dan tidak dijalankan lagi.
+  * `Computed::get` / `with` setelah dispose mengembalikan **nilai terakhir yang sudah
+    dihitung** (beku), tidak menghitung ulang, dan tidak membuat langganan pada
+    observer yang membacanya.
+  * Bila belum pernah dihitung sebelum dispose, bacaan pertama menjalankan fungsinya
+    sekali tanpa pelacakan, lalu nilainya beku.
+  * `Computed::is_disposed()` memberi tahu keadaan ini.
+  * Dipilih dibanding panic (handle yang disimpan di luar owner akan menjadi jebakan)
+    dan dibanding terus menghitung tanpa langganan (hasilnya bisa basi tanpa
+    disadari, dan fungsi bisa mengakses sumber daya yang sudah dibersihkan).
 
 ### 3. Komponen stateful
 

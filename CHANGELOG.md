@@ -18,6 +18,7 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 * `Runtime::dispose`, `is_disposed`, `after_apply`, `has_pending_work`,
   `render_count`, `route`.
 * `Patch::InsertBefore` dan op wire `"ib"` (ADR-012).
+* `task::CancelToken`, `task::CancelGuard`, `Computed::is_disposed` (perbaikan review).
 * `examples/patchcount.rs` (hitungan patch deterministik) dan skenario benchmark
   komponen-per-baris serta fan-out 1/100/1.000 subscriber.
 * 28 regression test baru di `crates/nusa-core/src/tests_phase1.rs`; E2E web menguji
@@ -36,7 +37,8 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
   Renderer web menolak interpreter v1.
 * **[breaking]** Enum publik `Node` dan `Patch` mendapat variant baru (`Component`,
   `InsertBefore`); `match` exhaustive perlu arm tambahan.
-* Keyed diff memakai awalan/akhiran + LIS: prepend 1 ke 10.000 baris turun dari 10.007
+* Keyed diff: awalan dan akhiran yang key-nya sama di posisi sama di-diff di tempat tanpa
+  dipindah; hanya bagian tengah yang memakai peta key + LIS. Prepend 1 ke 10.000 baris turun dari 10.007
   menjadi 7 patch, tukar 2 baris dari 9.990 menjadi 2.
 * Antrean perintah JS (`js::eval`, `Navigate`) dan sinyal route kini per runtime.
 * Model *scope + epoch* P0 diganti grafik reaktif; sinyal "detached" tidak lagi memicu
@@ -45,6 +47,17 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
   Penutupan jendela memanggil `Runtime::dispose` sebelum `task::shutdown`.
 * Web: `AppHandle::dispose` memanggil `Runtime::dispose` lebih dulu; jadwal bangun hanya
   dibuat bila masih ada pekerjaan tertunda.
+
+### Diperbaiki (review Fase 1)
+* **R1 / P0-01:** `computed` kini didaftarkan ke owner dan dihentikan saat komponen atau
+  runtime di-dispose (langganan dilepas, tidak menghitung ulang). `Computed::get` setelah
+  dispose mengembalikan nilai terakhir; `Computed::is_disposed` ditambahkan (ADR-011).
+* **R2 / P0-02:** pembatalan task diteruskan ke thread pekerja native lewat
+  `task::CancelToken` / `CancelGuard`. `sleep` bisa diinterupsi; `fetch` berhenti di
+  titik periksa berikutnya (best-effort, C15); hasil yang tidak lagi dibutuhkan tidak
+  dikirim. `oneshot::Sender::send` membuang nilai bila penerima sudah di-drop (ADR-004).
+* Deskripsi optimasi awalan/akhiran keyed diff dikoreksi agar sesuai implementasi
+  (ADR-012).
 
 ## Fase P0 menuju 1.0
 
