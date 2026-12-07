@@ -24,5 +24,6 @@
 | [020](020-license.md) | Lisensi `MIT OR Apache-2.0`, copyright holder Femas Syahrul Khusnaini | Accepted (Fase 5A) |
 | [021](021-cli-executable-name.md) | Nama executable CLI `transcendence` (D9) | Accepted (Fase 5A) |
 | [022](022-public-crates-and-msrv.md) | Enam crate publik (D11) dan hasil uji MSRV | Accepted |
+| [023](023-third-party-notices.md) | Notice pihak ketiga per target: `transcendence licenses`, cargo-about 0.9.3 dipatok (TD-37) | Accepted untuk Tahap 0–4; target Apple diblokir (K1) |
 
 **Proposed** = perlu persetujuan pemilik proyek sebelum diimplementasikan.

@@ -6,6 +6,20 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 
 ## [Unreleased] — Fase 5A: distribusi dan nama Transcendence
 
+### Ditambahkan
+* `transcendence licenses` (TD-37 Tahap 0–4, ADR-023): notice lisensi pihak ketiga per paket dan
+  target (`x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `wasm32-unknown-unknown`), memakai
+  cargo-about 0.9.3 yang dipatok (dipasang otomatis bila belum ada; `--no-install`). Gagal bila
+  lisensi tidak dikenal, checksum salah, placeholder, atau notice tidak lengkap. Target Apple
+  ditolak (TD-37 K1). Perintah ini opsional; `transcendence build` tidak berubah.
+* Arsip CLI Linux/Windows memuat `THIRD-PARTY-LICENSES.md`; verifikasi rilis menolak notice yang
+  hilang/usang dan artefak macOS. `transcendence doctor` memeriksa cargo-about (peringatan saja).
+* Job CI "Third-party notices (TD-37)".
+
+### Diubah
+* Workflow "Release artifacts" tidak lagi membuat arsip CLI macOS (TD-37 K1); macOS dibangun dan
+  diuji sebagai job internal. Toolchain rilis dipatok ke 1.97.0.
+
 ### Diubah
 * **[breaking]** Nama produk menjadi **Transcendence Framework**. Package diganti nama
   (ADR-018, [docs/distribution.md](docs/distribution.md)): `nusa` → `transcendence`,

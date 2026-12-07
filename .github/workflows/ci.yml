@@ -118,6 +118,48 @@ jobs:
       # (mode crates.io) dibangun terhadap crate hasil `cargo package`.
       - run: scripts/check-distribution.sh "$RUNNER_TEMP/dist"
 
+  notices:
+    # TD-37 (K5-K7): notice pihak ketiga per target. Tes integrasi wajib
+    # memakai cargo-about 0.9.3 sungguhan (bukan dilewati).
+    name: Third-party notices (TD-37)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout (SHA-256)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Pasang cargo-about (versi dipatok)
+        run: cargo install cargo-about --version =0.9.3 --locked --features cli
+      - name: Tes integrasi `transcendence licenses` (positif + negatif)
+        env:
+          TRANSCENDENCE_REQUIRE_CARGO_ABOUT: "1"
+        run: cargo test -p transcendence-cli --locked
+      - name: Arsip CLI + notice (hilang, usang, macOS)
+        run: scripts/test-cli-archive-notices.sh "$RUNNER_TEMP/archive-test"
+      - name: Notice per target + Source Code Form MPL-2.0 dapat diakses (K3)
+        shell: bash
+        run: |
+          cargo build -q -p transcendence-cli --locked
+          T="$GITHUB_WORKSPACE/target/debug/transcendence"
+          mkdir -p "$RUNNER_TEMP/notices"
+          for t in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc wasm32-unknown-unknown; do
+            (cd examples/showcase && "$T" licenses --no-install --target "$t" --output "$RUNNER_TEMP/notices/showcase-$t.md")
+            (cd crates/transcendence-cli && "$T" licenses --no-install --target "$t" --output "$RUNNER_TEMP/notices/cli-$t.md")
+          done
+          scripts/check-notice-sources.sh "$RUNNER_TEMP/notices/showcase-x86_64-unknown-linux-gnu.md" 1
+      - uses: actions/upload-artifact@v4
+        with:
+          # Pratinjau untuk ditinjau (bukan artefak distribusi; tanpa macOS).
+          name: third-party-notices-preview
+          path: ${{ runner.temp }}/notices/
+          if-no-files-found: error
+
   desktop-check:
     name: Check ${{ matrix.os }}
     strategy:

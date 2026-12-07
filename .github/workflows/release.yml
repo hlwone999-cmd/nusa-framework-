@@ -16,12 +16,20 @@ on:
       - ".github/workflows/release.yml"
       - "scripts/package-cli.sh"
       - "scripts/verify-release-artifacts.sh"
+      - "scripts/verify-cli-archive.sh"
+      - "crates/transcendence-cli/licenses/**"
+      - "crates/transcendence-cli/src/licenses.rs"
 
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
+  # Toolchain dipatok untuk executable CLI: THIRD-PARTY-LICENSES.md memuat
+  # notice pustaka standar Rust dari toolchain itu, dan job verifikasi
+  # membandingkannya byte-per-byte (TD-37).
+  RELEASE_TOOLCHAIN: "1.97.0"
+  CARGO_ABOUT_VERSION: "0.9.3"
 
 jobs:
   verify:
@@ -87,6 +95,9 @@ jobs:
           if-no-files-found: error
 
   cli:
+    # Hanya Linux dan Windows MSVC. Arsip CLI macOS TIDAK dibuat: distribusi
+    # macOS diblokir sampai TD-37 K1 (lisensi objc2) diselesaikan; lihat job
+    # `cli-macos-internal`.
     name: CLI ${{ matrix.label }}
     needs: verify
     strategy:
@@ -97,8 +108,6 @@ jobs:
             label: x86_64-unknown-linux-gnu
           - os: windows-latest
             label: x86_64-pc-windows-msvc
-          - os: macos-latest
-            label: aarch64-apple-darwin
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout (SHA-256)
@@ -113,8 +122,12 @@ jobs:
           git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
           git fetch -q --depth 1 origin "${{ github.sha }}"
           git checkout -q FETCH_HEAD
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Bangun dan kemas executable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RELEASE_TOOLCHAIN }}
+      - name: Pasang cargo-about (versi dipatok)
+        run: cargo install cargo-about --version "=${{ env.CARGO_ABOUT_VERSION }}" --locked --features cli
+      - name: Bangun dan kemas executable (+ THIRD-PARTY-LICENSES.md)
         shell: bash
         run: scripts/package-cli.sh "${{ matrix.label }}" cli-out
       - uses: actions/upload-artifact@v4
@@ -122,6 +135,42 @@ jobs:
           name: cli-${{ matrix.label }}
           path: cli-out/
           if-no-files-found: error
+
+  cli-macos-internal:
+    # Pengujian internal saja (TD-37 K7): build + tes CLI di macOS tetap
+    # berjalan, tetapi tidak ada arsip dan tidak ada upload artefak. Notice
+    # target Apple ditolak (K1).
+    name: CLI macOS (internal, tidak didistribusikan; TD-37 K1)
+    needs: verify
+    runs-on: macos-latest
+    steps:
+      - name: Checkout (SHA-256)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git config core.autocrlf false
+          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RELEASE_TOOLCHAIN }}
+      - name: Build + tes (tanpa pengemasan)
+        shell: bash
+        run: |
+          cargo build -p transcendence-cli --release --locked
+          ./target/release/transcendence --version
+          cargo test -p transcendence-cli --locked
+      - name: Pengemasan dan notice macOS ditolak (K1)
+        shell: bash
+        run: |
+          if scripts/package-cli.sh aarch64-apple-darwin cli-out; then
+            echo "error: arsip macOS tidak boleh dibuat"; exit 1; fi
+          if ./target/release/transcendence licenses --no-install --target aarch64-apple-darwin; then
+            echo "error: notice macOS tidak boleh dibuat"; exit 1; fi
+          test ! -e cli-out
 
   checksums:
     # Mengunduh ulang semua artefak dari workflow ini lalu memverifikasi
@@ -142,11 +191,17 @@ jobs:
           git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
           git fetch -q --depth 1 origin "${{ github.sha }}"
           git checkout -q FETCH_HEAD
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RELEASE_TOOLCHAIN }}
+      - name: Pasang cargo-about (versi dipatok)
+        run: cargo install cargo-about --version "=${{ env.CARGO_ABOUT_VERSION }}" --locked --features cli
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
       - run: ls -lR artifacts
+      # Label default: Linux + Windows MSVC. Artefak macOS apa pun = gagal (K1).
+      # THIRD-PARTY-LICENSES.md tiap arsip dibandingkan dengan hasil generate ulang.
       - run: scripts/verify-release-artifacts.sh artifacts
       - name: Executable Linux berjalan dari arsip
         shell: bash
