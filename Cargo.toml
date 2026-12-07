@@ -19,6 +19,8 @@ edition = "2021"
 # Disetujui pemilik proyek 2026-12-06 (ADR-020). Teks: LICENSE-MIT, LICENSE-APACHE.
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/hlwone999-cmd/nusa-framework-"
+# MSRV disetujui pemilik proyek 2026-12-06 (ADR-022): diuji dengan 1.92.0, dijaga job CI "MSRV".
+rust-version = "1.92"
 
 [workspace.dependencies]
 # Crate internal dirilis bersamaan (lockstep): versi dipatok persis agar

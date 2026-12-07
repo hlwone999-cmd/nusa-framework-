@@ -23,5 +23,6 @@
 | [019](019-phase5-owner-decisions.md) | Keputusan pemilik Fase 5: platform rilis awal, arah HTML allowlist, panic fail-fast | Accepted sebagai arah (implementasi 5B/5C) |
 | [020](020-license.md) | Lisensi `MIT OR Apache-2.0`, copyright holder Femas Syahrul Khusnaini | Accepted (Fase 5A) |
 | [021](021-cli-executable-name.md) | Nama executable CLI `transcendence` (D9) | Accepted (Fase 5A) |
+| [022](022-public-crates-and-msrv.md) | Enam crate publik (D11) dan hasil uji MSRV | Accepted |
 
 **Proposed** = perlu persetujuan pemilik proyek sebelum diimplementasikan.
