@@ -1121,7 +1121,10 @@ pub fn run(opts: &Options) -> Result<()> {
     errln!("[transcendence licenses] {name} untuk {target}");
     crate::run(
         Command::new("cargo")
-            .args(["fetch", "--locked", "--target", &target])
+            // Tanpa `--target`: cargo-about menjalankan `cargo metadata`
+            // offline untuk seluruh workspace (semua platform), jadi semua
+            // paket di Cargo.lock harus sudah ada di cache.
+            .args(["fetch", "--locked"])
             .stdout(Stdio::null()),
     )
     .map_err(|e| {
