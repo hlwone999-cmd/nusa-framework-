@@ -17,6 +17,7 @@ on:
       - "scripts/package-cli.sh"
       - "scripts/verify-release-artifacts.sh"
       - "scripts/verify-cli-archive.sh"
+      - "scripts/check-std-notice.sh"
       - "crates/transcendence-cli/licenses/**"
       - "crates/transcendence-cli/src/licenses.rs"
 
@@ -25,10 +26,17 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # Toolchain dipatok untuk executable CLI: THIRD-PARTY-LICENSES.md memuat
-  # notice pustaka standar Rust dari toolchain itu, dan job verifikasi
-  # membandingkannya byte-per-byte (TD-37).
-  RELEASE_TOOLCHAIN: "1.97.0"
+  # Toolchain stable dipatok untuk seluruh build rilis (paket .crate dan
+  # executable CLI): THIRD-PARTY-LICENSES.md memuat notice pustaka standar Rust
+  # dari toolchain itu, dan job verifikasi membandingkannya byte-per-byte
+  # (TD-37). Mengganti versi = verifikasi ulang COPYRIGHT-library.html
+  # (Linux + Windows MSVC) lalu perbarui RELEASE_STD_NOTICE_SHA256.
+  # MSRV tetap 1.92 (Cargo.toml, job CI "MSRV 1.92.0"); ini bukan MSRV.
+  RELEASE_TOOLCHAIN: "1.100.1"
+  # SHA-256 share/doc/rust/COPYRIGHT-library.html Rust 1.100.1, identik di
+  # tarball rustc resmi x86_64-unknown-linux-gnu dan x86_64-pc-windows-msvc
+  # (diverifikasi terhadap channel-rust-1.100.1.toml, 2026-12-07).
+  RELEASE_STD_NOTICE_SHA256: "626556344c12679d7cab2c1aa2ce80de01937b62c2c88c62f0650a469be18799"
   CARGO_ABOUT_VERSION: "0.9.3"
 
 jobs:
@@ -60,8 +68,9 @@ jobs:
           # (Pola dipecah agar baris ini tidak cocok dengan dirinya sendiri.)
           if grep -rnE 'gh rel''ease|action-gh-rel''ease|create-rel''ease|upload-release-as''set|CARGO_REGISTRY_TO''KEN' .github/workflows scripts; then
             echo "error: langkah rilis/publish terdeteksi"; exit 1; fi
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RELEASE_TOOLCHAIN }}
           targets: wasm32-unknown-unknown
       - name: Tag = versi workspace
         if: startsWith(github.ref, 'refs/tags/')
@@ -125,6 +134,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RELEASE_TOOLCHAIN }}
+      - name: Toolchain rilis + notice pustaka standar terverifikasi
+        shell: bash
+        run: scripts/check-std-notice.sh "$RELEASE_TOOLCHAIN" "$RELEASE_STD_NOTICE_SHA256"
       - name: Pasang cargo-about (versi dipatok)
         run: cargo install cargo-about --version "=${{ env.CARGO_ABOUT_VERSION }}" --locked --features cli
       - name: Bangun dan kemas executable (+ THIRD-PARTY-LICENSES.md)
@@ -194,6 +206,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RELEASE_TOOLCHAIN }}
+      - name: Toolchain rilis + notice pustaka standar terverifikasi
+        shell: bash
+        run: scripts/check-std-notice.sh "$RELEASE_TOOLCHAIN" "$RELEASE_STD_NOTICE_SHA256"
       - name: Pasang cargo-about (versi dipatok)
         run: cargo install cargo-about --version "=${{ env.CARGO_ABOUT_VERSION }}" --locked --features cli
       - uses: actions/download-artifact@v4

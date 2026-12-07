@@ -18,7 +18,11 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 
 ### Diubah
 * Workflow "Release artifacts" tidak lagi membuat arsip CLI macOS (TD-37 K1); macOS dibangun dan
-  diuji sebagai job internal. Toolchain rilis dipatok ke 1.97.0.
+  diuji sebagai job internal. Toolchain rilis dipatok ke **1.100.1** (sebelumnya 1.97.0), termasuk
+  job paket `.crate` yang sebelumnya memakai `stable` mengambang. `scripts/check-std-notice.sh`
+  menggagalkan rilis bila toolchain atau `COPYRIGHT-library.html`-nya berbeda dari yang
+  diverifikasi (`RELEASE_STD_NOTICE_SHA256`). Notice pustaka standar Rust 1.100.1 jauh lebih
+  besar (141 crate hulu, sebelumnya 25). MSRV tetap 1.92.
 
 ### Diubah
 * **[breaking]** Nama produk menjadi **Transcendence Framework**. Package diganti nama

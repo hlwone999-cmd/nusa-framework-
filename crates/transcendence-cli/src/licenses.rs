@@ -1368,6 +1368,82 @@ mod tests {
         }
     }
 
+    /// Notice pustaka standar dari toolchain yang sedang dipakai harus
+    /// terkonversi tanpa kehilangan isi. Format berkas ini berubah besar di
+    /// Rust 1.100 (25 → 141 crate di "Out-of-tree dependencies"); tes ini
+    /// menjaga agar perubahan format berikutnya terdeteksi. Pembanding
+    /// sengaja memakai jalur dekode terpisah dari `html_to_text`.
+    #[test]
+    fn toolchain_std_notice_converts_losslessly() {
+        let Ok(sysroot) = output_of(Command::new(rustc()).args(["--print", "sysroot"])) else {
+            eprintln!("rustc tidak tersedia; dilewati");
+            return;
+        };
+        let path = Path::new(sysroot.trim()).join("share/doc/rust/COPYRIGHT-library.html");
+        let Ok(html) = fs::read_to_string(&path) else {
+            eprintln!("{} tidak ada; dilewati", path.display());
+            return;
+        };
+        let text = html_to_text(&html);
+
+        // Setiap crate hulu yang dicantumkan ada di teks.
+        let crates: Vec<&str> = html
+            .split("\u{1F4E6} ")
+            .skip(1)
+            .map(|c| c.split("</h3>").next().unwrap().trim())
+            .collect();
+        assert!(
+            !crates.is_empty(),
+            "tidak ada entri crate di {}",
+            path.display()
+        );
+        for c in &crates {
+            assert!(text.contains(c), "crate {c} hilang dari notice std");
+        }
+
+        // Isi <body> tanpa tag, dengan dekode entitas sederhana, sama dengan
+        // hasil konversi (spasi diabaikan).
+        let body = html
+            .split_once("<body")
+            .unwrap()
+            .1
+            .split_once('>')
+            .unwrap()
+            .1;
+        let mut stripped = String::new();
+        let mut in_tag = false;
+        for c in body.chars() {
+            match c {
+                '<' => in_tag = true,
+                '>' if in_tag => in_tag = false,
+                c if !in_tag => stripped.push(c),
+                _ => {}
+            }
+        }
+        let mut reference = String::new();
+        let mut rest = stripped.as_str();
+        while let Some(i) = rest.find("&#") {
+            reference.push_str(&rest[..i]);
+            let end = rest[i..].find(';').expect("entitas tanpa ';'") + i;
+            let n: u32 = rest[i + 2..end].parse().expect("entitas numerik desimal");
+            reference.push(char::from_u32(n).unwrap());
+            rest = &rest[end + 1..];
+        }
+        reference.push_str(rest);
+        let reference = reference
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&amp;", "&");
+        let squash = |s: &str| s.split_whitespace().collect::<String>();
+        assert_eq!(
+            squash(&text),
+            squash(&reference),
+            "konversi notice std ({}) tidak sama dengan isi HTML",
+            path.display()
+        );
+    }
+
     /// Masukan sah minimal: aplikasi `app` dengan satu crate ter-link `a`
     /// dan satu proc-macro `m`.
     fn base() -> Inputs {
