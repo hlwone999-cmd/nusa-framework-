@@ -1,0 +1,4 @@
+# Teks lisensi dipatok + kebijakan cargo-about: checksum SHA-256-nya diverifikasi
+# byte-per-byte (TD-37), jadi selalu LF di checkout mana pun (termasuk Windows
+# dengan core.autocrlf=true).
+crates/transcendence-cli/licenses/** text eol=lf

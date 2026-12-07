@@ -198,6 +198,25 @@ fn env_dir(vars: &[&str]) -> Option<std::path::PathBuf> {
         .find(|p| p.is_dir())
 }
 
+/// cargo-about untuk `transcendence licenses` (opsional: dipasang otomatis
+/// ke folder alat pribadi saat perintah itu pertama kali dijalankan).
+/// `found` = keluaran `--version` dari PATH atau folder alat pribadi.
+pub fn cargo_about_check(found: &[String]) -> Check {
+    let want = format!("cargo-about {}", crate::licenses::CARGO_ABOUT_VERSION);
+    if found.contains(&want) {
+        return check("Lisensi (opsional)", "cargo-about", Status::Ok, want);
+    }
+    let detail = match found.first() {
+        Some(v) => format!("{v} (dibutuhkan {})", crate::licenses::CARGO_ABOUT_VERSION),
+        None => "tidak ditemukan".to_string(),
+    };
+    check("Lisensi (opsional)", "cargo-about", Status::Warn, detail).hint(format!(
+        "hanya untuk `transcendence licenses`, yang memasangnya otomatis; \
+         manual: cargo install cargo-about --version ={} --locked --features cli",
+        crate::licenses::CARGO_ABOUT_VERSION
+    ))
+}
+
 pub fn run_checks() -> Vec<Check> {
     let mut out = vec![rust_check(
         probe("rustc", &["--version"]).as_deref(),
@@ -215,6 +234,16 @@ pub fn run_checks() -> Vec<Check> {
         project::wasm_bindgen_cli_version().as_deref(),
         lock.as_deref(),
     ));
+
+    let mut about = Vec::new();
+    about.extend(probe("cargo-about", &["--version"]));
+    if let Some(root) = crate::licenses::tool_root() {
+        let bin = root
+            .join("bin")
+            .join(format!("cargo-about{}", std::env::consts::EXE_SUFFIX));
+        about.extend(probe(&bin.to_string_lossy(), &["--version"]));
+    }
+    out.push(cargo_about_check(&about));
 
     if cfg!(target_os = "linux") {
         let libs: Vec<(&str, Option<String>)> = ["webkit2gtk-4.1", "gtk+-3.0", "libsoup-3.0"]
@@ -339,6 +368,21 @@ mod tests {
         assert_eq!(c.status, Status::Fail);
         assert!(c.hint.unwrap().contains("--version 0.2.130"));
         assert_eq!(wasm_bindgen_check(None, None).status, Status::Fail);
+    }
+
+    #[test]
+    fn cargo_about_is_optional_and_pinned() {
+        let ok = cargo_about_check(&["cargo-about 0.9.3".into()]);
+        assert_eq!(ok.status, Status::Ok);
+        let old = cargo_about_check(&["cargo-about 0.8.0".into()]);
+        assert_eq!(old.status, Status::Warn);
+        assert!(old.detail.contains("dibutuhkan 0.9.3"), "{}", old.detail);
+        let none = cargo_about_check(&[]);
+        assert_eq!(none.status, Status::Warn);
+        assert!(none.hint.unwrap().contains("--version =0.9.3 --locked"));
+        // Versi lain di PATH tidak menutupi versi benar di folder alat pribadi.
+        let both = cargo_about_check(&["cargo-about 0.8.0".into(), "cargo-about 0.9.3".into()]);
+        assert_eq!(both.status, Status::Ok);
     }
 
     #[test]

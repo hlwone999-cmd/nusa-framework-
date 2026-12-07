@@ -86,12 +86,30 @@ Dampak pada artefak Transcendence saat ini:
 
 Tidak ada lisensi GPL/LGPL/AGPL di graf.
 
+## Notice pihak ketiga (TD-37, Tahap 0–4; ADR-023)
+
+Keputusan pemilik 2026-12-07: K2 (WebView2) disetujui dengan verifikasi, K3
+(MPL-2.0), K4 (CDLA), K6 (perintah opsional), K7 (release gate) disetujui, K5
+(cargo-about) disetujui dengan tes. **K1 (objc2 / Apple SDK) belum
+terselesaikan.**
+
+* `transcendence licenses` membuat notice per paket + target
+  ([docs/cli.md](cli.md)); arsip CLI Linux/Windows memuat
+  `THIRD-PARTY-LICENSES.md` ([docs/release.md](release.md)).
+* Kebijakan: `crates/transcendence-cli/licenses/about.toml`; teks hulu yang
+  dipatok + sumber + checksum: `crates/transcendence-cli/licenses/`.
+* Temuan spike: cargo-about 0.9.3 `--fail` **tidak** gagal pada checksum
+  klarifikasi yang salah (hanya WARN, teks generik, kode 0). CLI melakukan
+  validasinya sendiri. Selain 15 crate audit, berkas lisensi windows-rs
+  (`license-mit`), `dpi` (`LICENSE-LIBM-MIT`) dan `dunce` (CC0) tidak dikenali
+  cargo-about dan kini diklarifikasi dengan checksum.
+* **macOS:** notice target Apple ditolak; arsip CLI macOS tidak dibuat dan
+  artefak macOS apa pun ditolak verifikasi rilis. Build/tes macOS di CI tetap
+  berjalan.
+
 ## Belum dikerjakan
 
-* Berkas notice pihak ketiga (mis. `THIRD-PARTY-LICENSES`) untuk executable: arsip
-  CLI saat ini hanya memuat lisensi Transcendence. Lisensi MIT/Apache-2.0
-  dependensi meminta notice ikut di salinan; cara pemenuhannya untuk executable
-  (mis. dibuat dengan `cargo about`) belum diputuskan.
+* TD-37 K1: lisensi crate objc2 dan redistribusi kode turunan Apple SDK.
 * Temuan audit TD-37 (2026-12-06, fakta; interpretasi kewajiban menunggu keputusan pemilik):
   * Graf yang dikompilasi ke executable (`cargo tree -e normal` per target, contoh
     `showcase`): desktop Linux 143 crate pihak ketiga, Windows 97, macOS 94; web

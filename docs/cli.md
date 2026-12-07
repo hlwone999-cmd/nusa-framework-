@@ -134,7 +134,39 @@ Memeriksa toolchain dan dependensi platform, lalu mencetak saran untuk setiap ma
 | iOS (experimental, macOS) | target `aarch64-apple-ios` | peringatan |
 
 Kode keluar 1 bila ada pemeriksaan yang gagal. Peringatan tidak memengaruhi kode
-keluar.
+keluar. Kelompok "Lisensi (opsional)" memeriksa `cargo-about` 0.9.3 untuk
+`transcendence licenses`; bila tidak ada hanya peringatan.
+
+### `transcendence licenses [-p <paket>] [--target <triple>] [--output <file>] [--config <about.toml>] [--no-install]`
+
+Membuat notice lisensi pihak ketiga (Markdown) untuk satu paket dan satu target
+build (TD-37, ADR-023). Opsional: `build` tidak berubah dan tidak membuat notice.
+
+```sh
+transcendence licenses --target x86_64-unknown-linux-gnu --output THIRD-PARTY-LICENSES.md
+transcendence licenses --target wasm32-unknown-unknown --output dist/THIRD-PARTY-LICENSES.md
+```
+
+* `--target`: default host. Didukung: `x86_64-unknown-linux-gnu`,
+  `x86_64-pc-windows-msvc`, `wasm32-unknown-unknown`. **Target Apple ditolak**
+  (TD-37 K1, lisensi objc2 belum terverifikasi); target lain ditolak sebagai belum
+  diaudit.
+* Isi: tabel komponen yang di-link (`cargo tree -e normal,no-proc-macro`), teks
+  lisensi lengkap dari berkas hulu, Source Code Form MPL-2.0 (URL crates.io +
+  SHA-256 Cargo.lock), `LICENSE.txt`/`NOTICE.txt` Microsoft WebView2 SDK
+  1.0.3800.47 (Windows MSVC), notice pustaka standar Rust dari toolchain, dan
+  appendix proc-macro (tidak di-link). Tanpa waktu dan path absolut: dua kali
+  jalan = hasil identik.
+* Gagal (kode 1, tidak ada berkas ditulis) bila: lisensi di luar kebijakan,
+  checksum klarifikasi salah, teks generik/placeholder, notice tidak lengkap,
+  versi crate berbeda dari teks yang dipatok, atau biner WebView2 tidak cocok.
+* Alat: `cargo-about` 0.9.3. Bila tidak ada di PATH, dipasang otomatis ke
+  `$CARGO_HOME/transcendence-tools/cargo-about-0.9.3` (sekali, butuh jaringan);
+  `--no-install` mematikannya. Butuh `Cargo.lock` mutakhir.
+* `--config`: kebijakan cargo-about sendiri (format `about.toml`) sebagai ganti
+  `crates/transcendence-cli/licenses/about.toml`; validasi tetap berlaku.
+* Aplikasi Anda sendiri harus `publish = false` (bawaan template) atau punya
+  field `license`.
 
 ### `transcendence info`
 

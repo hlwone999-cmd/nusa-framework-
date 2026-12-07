@@ -9,8 +9,10 @@ mod out;
 mod args;
 mod doctor;
 mod error;
+mod licenses;
 mod project;
 mod serve;
+mod sha256;
 mod template;
 mod watch;
 
@@ -42,6 +44,9 @@ Perintah:
                                             Web: build ulang & muat ulang browser otomatis
   test [-p <paket>] [--release] [-- <arg>]  Jalankan tes (cargo test)
   doctor                                    Periksa toolchain & dependensi platform
+  licenses [-p <paket>] [--target <triple>] [--output <file>] [--config <about.toml>] [--no-install]
+                                            Buat notice lisensi pihak ketiga per target
+                                            (opsional; tidak mengubah build)
   info                                      Ringkasan proyek dan toolchain
   clean [-p <paket>] [--all]                Hapus dist/ dan hasil build paket
 
@@ -169,6 +174,25 @@ fn dispatch(raw: &[String]) -> Result<()> {
                     .hint("ikuti saran (→) di atas, lalu jalankan `transcendence doctor` lagi"))
             }
         }
+        "licenses" => {
+            let a = parse(
+                &[
+                    PKG,
+                    ("--target", true),
+                    ("--output", true),
+                    ("--config", true),
+                    ("--no-install", false),
+                ],
+                0,
+            )?;
+            licenses::run(&licenses::Options {
+                target: a.value("--target").map(String::from),
+                package: a.value("-p").map(String::from),
+                output: a.value("--output").map(PathBuf::from),
+                config: a.value("--config").map(PathBuf::from),
+                no_install: a.has("--no-install"),
+            })
+        }
         "info" => {
             parse(&[], 0)?;
             info();
@@ -190,7 +214,8 @@ fn dispatch(raw: &[String]) -> Result<()> {
 }
 
 const COMMANDS: &[&str] = &[
-    "new", "run", "build", "serve", "dev", "test", "doctor", "info", "clean", "help", "version",
+    "new", "run", "build", "serve", "dev", "test", "doctor", "licenses", "info", "clean", "help",
+    "version",
 ];
 
 /// Perintah terdekat (jarak edit ≤ 2) untuk salah ketik.
@@ -536,6 +561,9 @@ mod tests {
             &["new"],
             &["new", "../luar"],
             &["run", "--", "x"],
+            &["licenses", "--target"],
+            &["licenses", "ekstra"],
+            &["licenses", "--no-install=1"],
         ] {
             assert_eq!(code(bad), 2, "{bad:?}");
         }
@@ -572,6 +600,7 @@ mod tests {
         assert_eq!(suggest("doctr"), Some("doctor"));
         assert_eq!(suggest("serv"), Some("serve"));
         assert_eq!(suggest("deploy"), None);
+        assert_eq!(suggest("license"), Some("licenses"));
         let e = dispatch(&v(&["tset"])).unwrap_err();
         assert!(e.to_string().contains("transcendence test"), "{e}");
     }

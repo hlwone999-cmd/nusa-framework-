@@ -9,16 +9,19 @@
 #   <folder>/crates/*.crate + SHA256SUMS
 #   <folder>/cli-<label>/transcendence-cli-<versi>-<label>.tar.gz + .sha256
 #
-# Label default: x86_64-unknown-linux-gnu x86_64-pc-windows-msvc aarch64-apple-darwin.
-# Memeriksa: checksum, tepat enam .crate publik berversi workspace dengan berkas
-# lisensi, dan tiap arsip CLI berisi executable + LICENSE-MIT + LICENSE-APACHE +
-# README.md (tidak ada berkas lain).
+# Label default: x86_64-unknown-linux-gnu x86_64-pc-windows-msvc.
+# Memeriksa:
+# - tidak ada artefak macOS sama sekali (TD-37 K1: distribusi macOS desktop dan
+#   CLI macOS diblokir sampai lisensi objc2 terverifikasi);
+# - checksum, tepat enam .crate publik berversi workspace dengan berkas lisensi;
+# - tiap arsip CLI lewat scripts/verify-cli-archive.sh (isi tepat, termasuk
+#   THIRD-PARTY-LICENSES.md yang sama dengan hasil generate ulang).
 set -euo pipefail
 
 DIR="${1:?folder artefak wajib}"
 shift
 LABELS=("$@")
-[ ${#LABELS[@]} -gt 0 ] || LABELS=(x86_64-unknown-linux-gnu x86_64-pc-windows-msvc aarch64-apple-darwin)
+[ ${#LABELS[@]} -gt 0 ] || LABELS=(x86_64-unknown-linux-gnu x86_64-pc-windows-msvc)
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DIR="$(cd "$DIR" && pwd)"
 
@@ -26,6 +29,19 @@ sha_check() { # <file-checksum> (dijalankan di foldernya)
   if command -v sha256sum >/dev/null; then sha256sum -c "$1"; else shasum -a 256 -c "$1"; fi
 }
 fail() { echo "error: $*" >&2; exit 1; }
+
+echo "== tidak ada artefak macOS (TD-37 K1)"
+for l in "${LABELS[@]}"; do
+  case "$l" in *apple* | *darwin* | *ios*) fail "label $l diblokir: TD-37 K1" ;; esac
+done
+MAC=$(find "$DIR" \( -iname '*apple*' -o -iname '*darwin*' -o -iname '*macos*' \
+  -o -iname '*.dmg' -o -iname '*.app' -o -iname '*.pkg' \) -print)
+[ -z "$MAC" ] || fail "artefak macOS tidak boleh ada di distribusi publik (TD-37 K1):\n$MAC"
+for d in "$DIR"/cli-*; do
+  [ -e "$d" ] || continue
+  l=${d##*/cli-}
+  printf '%s\n' "${LABELS[@]}" | grep -qx "$l" || fail "artefak CLI tak terduga: cli-$l"
+done
 
 VERSION=$(cd "$ROOT" && cargo metadata --no-deps --format-version 1 --locked |
   python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="transcendence"))')
@@ -63,15 +79,6 @@ for label in "${LABELS[@]}"; do
   [ "$(ls)" = "$(printf '%s\n' "$name.tar.gz" "$name.tar.gz.sha256")" ] ||
     fail "isi cli-$label tidak sesuai: $(ls | tr '\n' ' ')"
   sha_check "$name.tar.gz.sha256"
-  exe=transcendence
-  case "$label" in *windows*) exe=transcendence.exe ;; esac
-  want=$(printf '%s\n' "$name/" "$name/LICENSE-APACHE" "$name/LICENSE-MIT" "$name/README.md" "$name/$exe" | sort)
-  got=$(tar -tzf "$name.tar.gz" | sort)
-  [ "$got" = "$want" ] || fail "isi $name.tar.gz tidak sesuai:\n$got"
-  # Lisensi di arsip harus sama persis dengan milik repo.
-  for l in LICENSE-MIT LICENSE-APACHE; do
-    tar -xzOf "$name.tar.gz" "$name/$l" | cmp -s - "$ROOT/$l" || fail "$name/$l berbeda dari repo"
-  done
-  echo "ok $name.tar.gz"
+  "$ROOT/scripts/verify-cli-archive.sh" "$d/$name.tar.gz" "$label"
 done
 echo "== semua artefak terverifikasi"
