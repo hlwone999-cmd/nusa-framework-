@@ -36,8 +36,10 @@ proyek dan dikerjakan terpisah.
    `LICENSE-APACHE`, `README.md`, `THIRD-PARTY-LICENSES.md`) dan `.sha256`.
    Skrip memeriksa `transcendence --version` = versi package, membuat notice
    dengan `transcendence licenses --target <label>` (cargo-about 0.9.3 dipatok,
-   toolchain `RELEASE_TOOLCHAIN` 1.97.0), dan memverifikasi `.sha256` yang baru
-   dibuatnya. Label Apple ditolak (TD-37 K1).
+   toolchain `RELEASE_TOOLCHAIN` 1.100.1), dan memverifikasi `.sha256` yang baru
+   dibuatnya. Label Apple ditolak (TD-37 K1). Sebelumnya
+   `scripts/check-std-notice.sh` memastikan toolchain aktif = `RELEASE_TOOLCHAIN`
+   dan SHA-256 `COPYRIGHT-library.html` = `RELEASE_STD_NOTICE_SHA256`.
 2b. **CLI macOS (internal)**: build + tes di macOS, tanpa arsip dan tanpa upload;
    memastikan pengemasan dan notice macOS ditolak.
 3. **Verifikasi artefak + checksum** (setelah job 1 dan 2): mengunduh ulang

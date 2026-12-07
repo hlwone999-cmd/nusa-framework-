@@ -45,8 +45,10 @@ jelas (K1).
 7. **Arsip CLI** memuat `THIRD-PARTY-LICENSES.md`; verifikasi rilis menghasilkan
    ulang dan membandingkannya byte-per-byte (notice hilang/usang = gagal). Arsip
    CLI macOS tidak dibuat dan artefak macOS apa pun ditolak (K1); macOS tetap
-   dibangun dan diuji di CI (K7). Toolchain rilis dipatok (1.97.0) karena notice
-   pustaka standar bergantung pada versi toolchain.
+   dibangun dan diuji di CI (K7). Toolchain rilis dipatok karena notice
+   pustaka standar bergantung pada versi toolchain: awalnya 1.97.0, sejak
+   2026-12-07 **1.100.1** (lihat "Pembaruan" di bawah). `RELEASE_STD_NOTICE_SHA256`
+   mematok berkas notice yang sudah diverifikasi (`scripts/check-std-notice.sh`).
 
 ## Integrasi cargo-about tanpa instalasi manual
 
@@ -77,3 +79,27 @@ tidak bertambah.
   objc2 hulu (checksum), tambah klarifikasi, buka target Apple, balik tesnya.
 * Ini bukan nasihat hukum; library sistem yang di-link dinamis (WebKitGTK/GTK,
   WebView2 Runtime) tidak dibundel dan tidak dicakup.
+
+## Pembaruan 2026-12-07: toolchain rilis 1.97.0 → 1.100.1
+
+- `COPYRIGHT-library.html` diambil dari tarball `rustc` resmi
+  (`static.rust-lang.org`, SHA-256 tarball dicocokkan dengan
+  `channel-rust-<versi>.toml`) untuk `x86_64-unknown-linux-gnu` dan
+  `x86_64-pc-windows-msvc`. Linux dan Windows identik di tiap versi:
+  1.97.0 `0a65bb74…47968ed` (279.302 byte), 1.100.1 `62655634…be18799`
+  (1.512.515 byte).
+- Isi berubah: bagian "Out-of-tree dependencies" dari 25 menjadi 141 crate.
+  Semua nama crate di 1.97.0 tetap ada (versi lebih baru); tambahannya
+  mencakup dependensi alat/tes di pohon library hulu (mis. clap, serde,
+  quickcheck, wit-*). Bagian "In-tree files" menyusun ulang entri Unicode di
+  `library/core/src/unicode`. Ekspresi lisensi baru di berkas itu antara lain
+  `Unlicense OR MIT`, `Apache-2.0 OR BSL-1.0`, `BSD-2-Clause` (`syscalls`), dan
+  `Apache-2.0` (`similar`). `MPL-2.0` (`fortanix-sgx-abi`) sudah ada di 1.97.0.
+  Notice ini direproduksi apa adanya dari hulu; daftar `accepted` tidak
+  berlaku untuknya.
+- Konversi HTML → teks diuji: isi teks identik dengan HTML (spasi diabaikan)
+  dan ke-141 crate tercakup (tes `toolchain_std_notice_converts_losslessly`).
+  `THIRD-PARTY-LICENSES.md` CLI Linux tumbuh dari ±290 KB menjadi ±1,46 MB.
+- Job `verify` (paket `.crate`) juga dipatok ke `RELEASE_TOOLCHAIN`
+  (sebelumnya `stable` mengambang).
+- MSRV tidak berubah (1.92).
