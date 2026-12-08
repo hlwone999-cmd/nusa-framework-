@@ -43,6 +43,47 @@ Uji negatif ulang (`deny.toml` diubah sementara, lalu dikembalikan):
 | hapus `BSL-1.0` | gagal (kode 4), 1 `error[rejected]` (`xxhash-rust`) |
 | tambah `GPL-3.0` yang tidak dipakai | gagal (kode 4), `error[license-not-encountered]` |
 
+## Advisory RustSec serde_json (2026-12-08)
+
+`cargo deny`/`cargo audit` di `main` (`0f936c5`) gagal setelah RustSec menerbitkan advisory baru
+untuk `serde_json 1.0.154`. Perbaikannya **hanya** mengubah versi dan checksum `serde_json` di
+`Cargo.lock` (1.0.154 → **1.0.157**); `Cargo.toml`, `deny.toml`, dan dependensi lain tidak
+berubah, sehingga tidak ada paket lain yang ikut naik (326 paket tetap, satu entri `serde_json`).
+
+| Advisory | Ringkasan | Tertambal | Status |
+|---|---|---|---|
+| RUSTSEC-2026-0649 | Deserialisasi `RawValue` dari `Map<String, Value>` melewati validasi JSON | >= 1.0.157 | Tertutup |
+| RUSTSEC-2026-0650 | Parsing `Value` dari input tak tepercaya dapat overflow stack (bypass batas kedalaman 128 lewat `$serde_json::private::RawValue`) | >= 1.0.157 | Tertutup |
+| RUSTSEC-2026-0659 | Deserialisasi `bool` sebagai key map menghasilkan pesan galat non-UTF-8 (UB) | >= 1.0.156 | Tertutup (ID ditetapkan 2026-12-08; sebelumnya placeholder `RUSTSEC-0000-0000`) |
+
+Catatan kompatibilitas: `rust-version` serde_json 1.0.157 = **1.71** (< MSRV 1.92), edition 2021,
+set fitur tidak berubah. Repo memakai fitur `default`/`std` saja; `raw_value` (jalur yang
+diperbaiki 0649/0650) tidak dipakai, sehingga perubahan perilaku validasi `RawValue` tidak
+memengaruhi kode ini. Checksum `debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc`
+cocok dengan crates.io dan isi `.crate`.
+
+### Hasil validasi lokal (2026-12-08, rustc 1.92.0)
+
+Dijalankan di branch `fix/serde-json-1.0.157` (basis `main` `0f936c5`), Linux x86_64:
+
+| Perintah | Hasil |
+|---|---|
+| `cargo metadata --locked` | lulus; 326 paket, `serde_json 1.0.157` |
+| `cargo check --workspace --all-targets --locked` | lulus |
+| `cargo test --workspace --locked --no-fail-fast` | **258 lulus, 0 gagal, 1 ignored** |
+| `cargo deny check` | `advisories ok, bans ok, licenses ok, sources ok` |
+| `cargo audit` | 1628 advisory dimuat, 326 crate: **0 kerentanan** |
+| `cargo check -p transcendence-web -p transcendence --target wasm32-unknown-unknown --locked` | lulus |
+| `cargo fmt --all -- --check` | lulus |
+| `cargo clippy --workspace --all-targets` (seperti CI) | lulus; 1 peringatan `needless_doctest_main` yang sudah ada di `main` (bukan akibat upgrade) |
+| `scripts/test-cli-archive-notices.sh` | 11 PASS (notice memuat `serde_json 1.0.157`) |
+| `scripts/check-notice-sources.sh` | lulus; 0 entri MPL-2.0 untuk CLI — tidak ada yang perlu diunduh |
+
+Pembanding di `main` `0f936c5` (worktree bersih, `serde_json 1.0.154`): `cargo deny check`
+gagal (kode 1) dengan RUSTSEC-2026-0649/0650/0659, `cargo audit` gagal dengan
+`3 vulnerabilities found!`. Artinya kegagalan itu nyata ada di `main` dan tertutup oleh
+perubahan ini.
+
 ## Kebijakan
 
 * **Kerentanan dan crate yanked** gagal. Pengecualian (`[advisories] ignore`)

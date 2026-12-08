@@ -57,6 +57,14 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
   sendiri tetap). `transcendence dev` tetap berjalan dan tetap menghentikan aplikasi anaknya.
   Tes regresi `crates/transcendence-cli/tests/broken_pipe.rs` (pipe tertutup; `/dev/full`
   di Linux) dan unit test `out::tests`.
+* Keamanan dependensi: `serde_json` dinaikkan **1.0.154 → 1.0.157** di `Cargo.lock` (hanya versi
+  dan checksum; `Cargo.toml`, `deny.toml`, dan dependensi lain tidak berubah). Menutup
+  **RUSTSEC-2026-0649** (*RawValue* dari `Map` melewati validasi JSON), **RUSTSEC-2026-0650**
+  (stack overflow saat mem-parse `Value` dari input tak tepercaya), dan **RUSTSEC-2026-0659**
+  (pesan galat non-UTF-8 untuk key map `bool`; tertambal sejak 1.0.156; ID ditetapkan
+  2026-12-08, sebelumnya placeholder `RUSTSEC-0000-0000`). Tidak ada
+  perubahan API atau MSRV (`rust-version` serde_json = 1.71; fitur yang dipakai tetap
+  `default`/`std`, tanpa `raw_value`). Lihat [docs/supply-chain.md](docs/supply-chain.md).
 
 ### Ditambahkan
 * `scripts/check-distribution.sh` dan job CI "Distribusi": publish dry-run dan build
