@@ -23,12 +23,24 @@
   }
 
   // Lapis kedua kebijakan keamanan (lapis utama ada di Rust, policy.rs).
+  // Dijaga identik dengan policy.rs agar SSR dan DOM konsisten.
   const URL_ATTRS = /^(href|src|action|formaction|xlink:href|poster|data|background|cite|longdesc|manifest|ping|codebase)$/i;
+  const RELATIVE_URL_ATTRS = /^(action|formaction)$/i;
+  const FORBIDDEN_TAGS = /^(script|base|animate|set|animatetransform|animatemotion|discard)$/i;
+  const SAFE_IMAGE_MIME = /^image\/(png|jpeg|jpg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|apng)$/;
   function unsafeAttr(name, value) {
-    if (/^on/i.test(name) || /^srcdoc$/i.test(name)) return true;
-    if (!URL_ATTRS.test(name)) return false;
+    if (/^on/i.test(name) || /^srcdoc$/i.test(name) || /^http-equiv$/i.test(name)) return true;
     const v = String(value).replace(/[\s\x00-\x1f\x7f]/g, "").toLowerCase();
-    return /^(javascript:|vbscript:|data:text\/html)/.test(v);
+    if (RELATIVE_URL_ATTRS.test(name)) {
+      if (v.slice(0, 2) === "//" || /^[a-z][a-z0-9+.\-]*:/.test(v)) return true;
+    }
+    if (!URL_ATTRS.test(name)) return false;
+    if (/^(javascript:|vbscript:)/.test(v)) return true;
+    if (v.slice(0, 5) === "data:") {
+      const mime = v.slice(5).split(/[,;]/)[0];
+      return !SAFE_IMAGE_MIME.test(mime);
+    }
+    return false;
   }
 
   function setAttr(el, name, value) {
@@ -42,6 +54,50 @@
     if (name === "value") el.value = "";
     else if (name === "checked") el.checked = false;
     el.removeAttribute(name);
+  }
+
+  // Namespace SVG (SF-12): elemen di dalam <svg> harus dibuat dengan
+  // createElementNS agar dirender sebagai SVG, bukan XHTML. Anak <foreignObject>
+  // tetap HTML. Struktur patch hanya membawa nama tag, jadi namespace anak
+  // ditentukan saat di-append berdasarkan induknya; node yang sudah dibuat di
+  // namespace keliru dikonversi (rekursif) sebelum dipasang.
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const HTML_NS = "http://www.w3.org/1999/xhtml";
+  function makeEl(tag, ns) {
+    return ns === SVG_NS ? document.createElementNS(SVG_NS, tag) : document.createElement(tag);
+  }
+  function nsFor(tag, parent) {
+    if (parent && parent.namespaceURI === SVG_NS &&
+        String(parent.localName).toLowerCase() !== "foreignobject") return SVG_NS;
+    if (String(tag).toLowerCase() === "svg") return SVG_NS;
+    return HTML_NS;
+  }
+  // Konversi node elemen (dan turunannya) ke namespace target.
+  function adopt(node, ns) {
+    if (!node || node.nodeType !== 1) return node;
+    let el = node;
+    if (node.namespaceURI !== ns) {
+      el = makeEl(node.localName, ns);
+      for (const a of Array.from(node.attributes)) el.setAttribute(a.name, a.value);
+      while (node.firstChild) {
+        const c = node.firstChild;
+        el.appendChild(c.nodeType === 1 ? adopt(c, nsFor(c.localName, el)) : c);
+      }
+      const id = ids.get(node);
+      if (id !== undefined) {
+        nodes.set(id, el);
+        ids.set(el, id);
+        const h = handlers.get(id);
+        if (h) for (const k in h) el.addEventListener(k, h[k]);
+      }
+      if (node.parentNode) node.parentNode.replaceChild(el, node);
+    } else {
+      // Node sudah di namespace yang benar; pastikan turunannya juga.
+      for (const c of Array.from(el.childNodes)) {
+        if (c.nodeType === 1) adopt(c, nsFor(c.localName, el));
+      }
+    }
+    return el;
   }
 
   // Route aktif disimpan sendiri; URL hanya dicerminkan bila webview mengizinkan
@@ -170,14 +226,14 @@
   function op1(p) {
     const [op, id, a, b] = p;
     switch (op) {
-      case "el": { const e = document.createElement(/^script$/i.test(a) ? "nusa-blocked" : a); nodes.set(id, e); ids.set(e, id); break; }
+      case "el": { const tag = FORBIDDEN_TAGS.test(a) ? "nusa-blocked" : a; const e = makeEl(tag, nsFor(tag, null)); nodes.set(id, e); ids.set(e, id); break; }
       case "tx": { const t = document.createTextNode(a); nodes.set(id, t); ids.set(t, id); break; }
       case "at": setAttr(nodes.get(id), a, b); break;
       case "ra": removeAttr(nodes.get(id), a); break;
       case "st": nodes.get(id).nodeValue = a; break;
-      case "ap": nodes.get(id).appendChild(nodes.get(a)); break;
-      case "ib": nodes.get(id).insertBefore(nodes.get(a), nodes.get(b)); break;
-      case "rp": { const old = nodes.get(id); old.replaceWith(nodes.get(a)); forget(old); break; }
+      case "ap": { const parent = nodes.get(id); const child = nodes.get(a); parent.appendChild(adopt(child, nsFor(child.nodeType === 1 ? child.localName : "", parent))); break; }
+      case "ib": { const parent = nodes.get(id); const before = nodes.get(b); const child = nodes.get(a); parent.insertBefore(adopt(child, nsFor(child.nodeType === 1 ? child.localName : "", parent)), before); break; }
+      case "rp": { const old = nodes.get(id); const upd = nodes.get(a); const parent = old.parentNode; if (parent) { parent.replaceChild(adopt(upd, nsFor(upd.nodeType === 1 ? upd.localName : "", parent)), old); } forget(old); break; }
       case "rm": { const n = nodes.get(id); n.remove(); forget(n); break; }
       case "nav": if (current !== a) { current = a; setUrl(a, id === 1); } break;
       case "go": travel(Number(a)); break;
