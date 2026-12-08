@@ -6,6 +6,22 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 
 ## [Unreleased] — Fase 5A: distribusi dan nama Transcendence
 
+### Keamanan (remediasi Phase 1)
+* **[breaking]** Kebijakan HTML menolak lebih banyak konstruksi yang dapat mengeksekusi skrip
+  atau mengalihkan data ke host lain, berlaku **identik di SSR dan DOM** (fase remediasi Phase 1):
+  - tag animasi SVG (`animate`, `set`, `animateTransform`, `animateMotion`, `discard`) — SF-01/KB-04;
+  - tag `<base>` — SF-03;
+  - atribut `http-equiv` (mis. `<meta http-equiv=refresh>`) — SF-04;
+  - `data:` non-gambar (SVG/XHTML/XML) pada atribut URL; `data:image/png|jpeg|gif|webp|avif|bmp|ico|apng`
+    tetap diizinkan — SF-02;
+  - `action`/`formaction` hanya menerima URL **relatif/tanpa skema**; URL absolut atau
+    protocol-relative (`//host`) ditolak (perubahan kompatibilitas) — SF-05.
+* Jalur DOM membuat elemen di dalam `<svg>` dengan namespace SVG yang benar (`createElementNS`);
+  anak `<foreignObject>` tetap HTML. Sebelumnya elemen SVG dibuat di namespace XHTML (SF-12/KB-04).
+  Protokol patch tidak berubah.
+* Tes baru: `crates/transcendence-core/src/tests_phase5_p0.rs` (policy/SSR/DOM/paritas) dan
+  `tests/e2e/phase1-security.mjs` (Chromium; dijalankan di job CI "Web").
+
 ### Ditambahkan
 * `transcendence licenses` (TD-37 Tahap 0–4, ADR-023): notice lisensi pihak ketiga per paket dan
   target (`x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `wasm32-unknown-unknown`), memakai

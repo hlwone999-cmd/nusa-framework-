@@ -20,3 +20,17 @@ Status: **Accepted**
   diganti `<nusa-blocked>` tanpa anak. Interpreter JS punya lapis pengaman kedua.
 * Diagnostik dilaporkan sekali per pesan (`diag::warn_once`).
 * Uji regresi: `tests.rs::policy_p0`. Benchmark tidak berubah (lihat docs/benchmark.md).
+
+## Pembaruan (2026-12-08, remediasi Phase 1)
+
+Kebijakan diperluas (masih ADR-019 D3: arah allowlist bertahap). Teks di atas
+dipertahankan sebagai histori; yang berlaku kini juga menolak:
+
+* tag animasi SVG `animate`/`set`/`animateTransform`/`animateMotion`/`discard` (SF-01);
+* tag `base` (SF-03) dan atribut `http-equiv` (SF-04);
+* `data:` non-gambar (SVG/XHTML/XML) pada atribut URL; gambar raster tetap diizinkan (SF-02);
+* `action`/`formaction` absolut atau protocol-relative — hanya URL relatif (SF-05).
+
+Jalur DOM membuat elemen di dalam `<svg>` dengan namespace SVG (`createElementNS`),
+bukan XHTML (SF-12). Uji: `tests_phase5_p0` (Rust, policy/SSR/DOM/paritas) dan
+`tests/e2e/phase1-security.mjs` (Chromium).

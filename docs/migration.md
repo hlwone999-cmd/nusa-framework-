@@ -1,11 +1,31 @@
 # Panduan migrasi
 
+* [Remediasi Phase 1 — keamanan HTML](#remediasi-phase-1--keamanan-html)
 * [Fase 4 → Fase 5A](#fase-4--fase-5a)
 * [Fase 3 → Fase 4](#fase-3--fase-4)
 * [Fase 2 → Fase 3](#fase-2--fase-3)
 * [Fase 1 → Fase 2](#fase-1--fase-2)
 * [Fase P0 → Fase 1](#fase-p0--fase-1)
 * [0.1 → fase P0](#01--fase-p0)
+
+## Remediasi Phase 1 — keamanan HTML
+
+Kebijakan HTML (`transcendence_core::policy`) kini menolak beberapa konstruksi
+yang sebelumnya lolos, **identik di SSR dan DOM**. API tidak berubah
+(`check_tag`/`check_attr` signature sama); yang berubah adalah keputusan
+terima/tolak. Item yang kini ditolak/dibuang:
+
+| Yang ditolak | Alasan | Cara migrasi |
+|---|---|---|
+| Tag `animate`, `set`, `animateTransform`, `animateMotion`, `discard` | Dapat mengubah `href`/atribut URL menjadi `javascript:` saat runtime (SF-01) | Gunakan animasi CSS/JS yang tidak mengubah URL; jangan andalkan atribut URL dinamis pada SVG |
+| Tag `<base>` | Mengalihkan semua URL relatif ke host lain (SF-03) | Tetapkan URL absolut eksplisit pada tiap tautan/resource |
+| Atribut `http-equiv` (`<meta http-equiv=…>`) | `<meta refresh>` dapat menavigasi ke host lain (SF-04) | Gunakan navigasi router Nusa (`navigate`) |
+| `data:` non-gambar (SVG/XHTML/XML) pada atribut URL | Dapat mengeksekusi skrip di origin opaque (SF-02) | Pakai `data:image/png\|jpeg\|gif\|webp\|avif\|bmp\|ico\|apng`, atau sajikan berkas dari origin sendiri |
+| `action`/`formaction` absolut atau protocol-relative (`//host`, `https://…`) | Form dapat mengirim data ke host lain (SF-05) | Gunakan URL relatif (`/kirim`) ke endpoint di origin yang sama |
+
+Catatan kompatibilitas: `data:image/png` (dan gambar raster lain) tetap
+didukung; `<svg>` beserta bentuk/teks di dalamnya tetap didukung dan kini
+dirender di namespace SVG yang benar (sebelumnya salah sebagai XHTML — SF-12).
 
 ## Fase 4 → Fase 5A
 
