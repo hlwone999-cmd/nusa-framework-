@@ -3,9 +3,12 @@
 //! * Teks dan nilai atribut selalu diperlakukan sebagai data (di-escape di SSR,
 //!   `textContent`/`setAttribute` di DOM). Tidak ada API HTML mentah.
 //! * Nama tag/atribut harus valid.
-//! * Ditolak: atribut event mentah (`onclick`, ...), `srcdoc`, URL berskema
-//!   `javascript:`/`vbscript:`/`data:text/html` pada atribut URL, dan tag `script`.
-//!   Gunakan event handler Nusa (`on:click`) dan `js::eval` untuk kode tepercaya.
+//! * Ditolak: atribut event mentah (`onclick`, ...), `srcdoc`, `http-equiv`,
+//!   tag `script`/`base` dan tag animasi SVG (`animate`, `set`,
+//!   `animateTransform`, `animateMotion`, `discard`), URL berskema
+//!   `javascript:`/`vbscript:` dan `data:` non-gambar, serta `action`/
+//!   `formaction` absolut/protocol-relative. Gunakan event handler Nusa
+//!   (`on:click`) dan `js::eval` untuk kode tepercaya.
 
 use std::fmt;
 
@@ -66,6 +69,23 @@ const URL_ATTRS: &[&str] = &[
     "codebase",
 ];
 
+/// Atribut yang hanya boleh berisi URL relatif/tanpa skema. URL absolut
+/// (skema apa pun) atau protocol-relative (`//host`) ditolak agar form tidak
+/// bisa mengirim data ke host lain (SF-05).
+const RELATIVE_URL_ATTRS: &[&str] = &["action", "formaction"];
+
+/// Tag yang tidak pernah dirender, terlepas dari atributnya. `base` mengalihkan
+/// seluruh URL relatif (SF-03); tag animasi SVG dapat mengubah atribut URL
+/// menjadi `javascript:` saat runtime (SF-01).
+const FORBIDDEN_TAGS: &[&str] = &[
+    "base",
+    "animate",
+    "set",
+    "animatetransform",
+    "animatemotion",
+    "discard",
+];
+
 /// Periksa nama tag.
 pub fn check_tag(tag: &str) -> Result<(), Violation> {
     let mut chars = tag.chars();
@@ -75,8 +95,12 @@ pub fn check_tag(tag: &str) -> Result<(), Violation> {
     if !valid {
         return Err(Violation::InvalidTag(tag.into()));
     }
-    if tag.eq_ignore_ascii_case("script") {
-        return Err(Violation::ForbiddenTag(tag.to_ascii_lowercase()));
+    let lower = tag.to_ascii_lowercase();
+    if lower == "script" {
+        return Err(Violation::ForbiddenTag(lower));
+    }
+    if FORBIDDEN_TAGS.contains(&lower.as_str()) {
+        return Err(Violation::ForbiddenTag(lower));
     }
     Ok(())
 }
@@ -99,8 +123,19 @@ pub fn check_attr(name: &str, value: &str) -> Result<(), Violation> {
     if lower == "srcdoc" {
         return Err(Violation::RawHtmlAttr(name.into()));
     }
+    if lower == "http-equiv" {
+        // `<meta http-equiv=refresh>` dapat menavigasi ke host lain (SF-04).
+        return Err(Violation::RawHtmlAttr(name.into()));
+    }
     if lower == "style" && is_unsafe_style(value) {
         return Err(Violation::UnsafeStyle(value.chars().take(60).collect()));
+    }
+    if RELATIVE_URL_ATTRS.contains(&lower.as_str()) && is_absolute_or_schemeful(value) {
+        // Form hanya boleh mengirim ke URL relatif di origin yang sama (SF-05).
+        return Err(Violation::UnsafeUrl {
+            attr: name.into(),
+            value: value.chars().take(60).collect(),
+        });
     }
     if URL_ATTRS.contains(&lower.as_str()) && is_unsafe_url(value) {
         return Err(Violation::UnsafeUrl {
@@ -111,7 +146,33 @@ pub fn check_attr(name: &str, value: &str) -> Result<(), Violation> {
     Ok(())
 }
 
+/// URL absolut (`skema:`) atau protocol-relative (`//host`), setelah membuang
+/// spasi/kontrol yang diabaikan browser.
+fn is_absolute_or_schemeful(value: &str) -> bool {
+    let norm: String = value
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace() && !c.is_control())
+        .collect();
+    if norm.starts_with("//") {
+        return true;
+    }
+    match norm.find(':') {
+        // Skema harus diawali huruf dan hanya [A-Za-z0-9+.-] sebelum ':'.
+        Some(i) => {
+            let scheme = &norm[..i];
+            !scheme.is_empty()
+                && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+        }
+        None => false,
+    }
+}
+
 /// Skema berbahaya, setelah membuang spasi/kontrol yang diabaikan browser.
+/// `data:` hanya diizinkan untuk gambar raster; `data:` SVG/XHTML/XML dapat
+/// menjalankan skrip di origin opaque (SF-02) sehingga ditolak.
 fn is_unsafe_url(value: &str) -> bool {
     let norm: String = value
         .chars()
@@ -119,9 +180,33 @@ fn is_unsafe_url(value: &str) -> bool {
         .take(32)
         .collect::<String>()
         .to_ascii_lowercase();
-    norm.starts_with("javascript:")
-        || norm.starts_with("vbscript:")
-        || norm.starts_with("data:text/html")
+    if norm.starts_with("javascript:") || norm.starts_with("vbscript:") {
+        return true;
+    }
+    if let Some(rest) = norm.strip_prefix("data:") {
+        // Ambil MIME sebelum ',' atau ';', lalu bandingkan dengan allowlist gambar.
+        let mime = rest.split([',', ';']).next().unwrap_or("");
+        return !is_safe_image_mime(mime);
+    }
+    false
+}
+
+/// MIME `data:` yang aman di atribut URL mana pun (gambar raster). SVG sengaja
+/// tidak termasuk.
+fn is_safe_image_mime(mime: &str) -> bool {
+    matches!(
+        mime,
+        "image/png"
+            | "image/jpeg"
+            | "image/jpg"
+            | "image/gif"
+            | "image/webp"
+            | "image/avif"
+            | "image/bmp"
+            | "image/x-icon"
+            | "image/vnd.microsoft.icon"
+            | "image/apng"
+    )
 }
 
 /// Konstruksi CSS inline yang bisa menjalankan kode (IE `expression`,
