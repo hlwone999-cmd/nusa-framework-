@@ -66,7 +66,13 @@ cargo publish --workspace --dry-run --locked "${DIRTY[@]}"
 
 echo "== 3. CLI dari package, transcendence new di luar repo"
 PKG="$ROOT/target/package"
-CARGO_TARGET_DIR="$WORK/cli-target" cargo build -q --locked \
+# Sejak Phase 2, CLI bergantung pada `transcendence-core` (CSP dev server).
+# Package CLI tidak lagi bisa dibangun sendirian dari crates.io selama core belum
+# dipublikasikan; patch ke package core yang baru saja dibuat, seperti urutan
+# publish sungguhan (core lebih dulu). Lock package diperbarui untuk patch ini,
+# jadi `--locked` tidak dipakai; `--offline` memakai cache hangat dari langkah 2.
+CARGO_TARGET_DIR="$WORK/cli-target" cargo build -q --offline \
+  --config "patch.crates-io.transcendence-core.path='$PKG/transcendence-core-$VERSION'" \
   --manifest-path "$PKG/transcendence-cli-$VERSION/Cargo.toml"
 CLI="$WORK/cli-target/debug/transcendence"
 rm -rf "$WORK/proj" && mkdir -p "$WORK/proj/.cargo"
