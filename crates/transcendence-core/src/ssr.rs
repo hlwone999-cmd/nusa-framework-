@@ -18,6 +18,7 @@
 use crate::node::Node;
 use crate::policy::{self, Violation};
 use crate::reactive::{current_owner, untrack, with_owner, Owner, RuntimeCtx};
+use crate::resource::ResourcePolicy;
 
 const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track",
@@ -43,19 +44,37 @@ fn escape(s: &str, out: &mut String) {
 /// `diag`), sama seperti di jalur DOM. Pakai [`try_render_to_string`] untuk
 /// mode ketat yang mengembalikan error.
 pub fn render_to_string(node: &Node) -> String {
+    render_to_string_with_policy(node, &ResourcePolicy::default())
+}
+
+/// Seperti [`render_to_string`], dengan kebijakan resource aplikasi.
+pub fn render_to_string_with_policy(node: &Node, resource_policy: &ResourcePolicy) -> String {
     let mut out = String::new();
-    let _ = write(node, &mut out, false);
+    let _ = write(node, &mut out, false, resource_policy);
     out
 }
 
 /// Seperti [`render_to_string`], tetapi gagal pada pelanggaran pertama.
 pub fn try_render_to_string(node: &Node) -> Result<String, Violation> {
+    try_render_to_string_with_policy(node, &ResourcePolicy::default())
+}
+
+/// Seperti [`try_render_to_string`], dengan kebijakan resource aplikasi.
+pub fn try_render_to_string_with_policy(
+    node: &Node,
+    resource_policy: &ResourcePolicy,
+) -> Result<String, Violation> {
     let mut out = String::new();
-    write(node, &mut out, true)?;
+    write(node, &mut out, true, resource_policy)?;
     Ok(out)
 }
 
-fn write(node: &Node, out: &mut String, strict: bool) -> Result<(), Violation> {
+fn write(
+    node: &Node,
+    out: &mut String,
+    strict: bool,
+    resource_policy: &ResourcePolicy,
+) -> Result<(), Violation> {
     let fail = |v: Violation| -> Result<(), Violation> {
         if strict {
             Err(v)
@@ -66,7 +85,7 @@ fn write(node: &Node, out: &mut String, strict: bool) -> Result<(), Violation> {
     };
     match node {
         Node::Text(t) => escape(t, out),
-        Node::Memo(m) => write(&(m.render)(), out, strict)?,
+        Node::Memo(m) => write(&(m.render)(), out, strict, resource_policy)?,
         Node::Component(c) => {
             // Render sekali di owner sementara, lalu bersihkan (tanpa hydration).
             // Warisi konteks runtime (route) pemanggil.
@@ -76,7 +95,7 @@ fn write(node: &Node, out: &mut String, strict: bool) -> Result<(), Violation> {
             let result = match setup {
                 Some((mut render, _props)) => {
                     let tree = with_owner(Some(owner.clone()), || untrack(&mut render));
-                    write(&tree, out, strict)
+                    write(&tree, out, strict, resource_policy)
                 }
                 None => {
                     crate::diag::error("SSR: node komponen yang sama dirender dua kali");
@@ -97,10 +116,23 @@ fn write(node: &Node, out: &mut String, strict: bool) -> Result<(), Violation> {
                 return Ok(());
             }
             let tag = e.tag.to_ascii_lowercase();
+            if tag == "style" {
+                if let Err(v) = policy::check_style_element(e, resource_policy) {
+                    fail(v)?;
+                    out.push('<');
+                    out.push_str(policy::BLOCKED_TAG);
+                    out.push_str("></");
+                    out.push_str(policy::BLOCKED_TAG);
+                    out.push('>');
+                    return Ok(());
+                }
+            }
             out.push('<');
             out.push_str(&tag);
             for (name, value) in &e.attrs {
-                if let Err(v) = policy::check_attr(name, value) {
+                if let Err(v) =
+                    policy::check_attr_for_element(&tag, &e.attrs, name, value, resource_policy)
+                {
                     fail(v)?;
                     continue;
                 }
@@ -117,7 +149,7 @@ fn write(node: &Node, out: &mut String, strict: bool) -> Result<(), Violation> {
                 return Ok(());
             }
             for c in &e.children {
-                write(c, out, strict)?;
+                write(c, out, strict, resource_policy)?;
             }
             out.push_str("</");
             out.push_str(&tag);
@@ -140,12 +172,38 @@ pub fn render_page(title: &str, css: &str, body: &Node) -> String {
 /// per route). Dijalankan di konteks terpisah: route aplikasi lain di thread
 /// ini tidak berubah; komponen dan effect yang dibuat dibersihkan setelahnya.
 pub fn render_route(route: &str, view: impl FnOnce() -> Node) -> String {
-    with_route(route, render_to_string, view)
+    render_route_with_policy(route, view, &ResourcePolicy::default())
+}
+
+/// Seperti [`render_route`], dengan kebijakan resource aplikasi.
+pub fn render_route_with_policy(
+    route: &str,
+    view: impl FnOnce() -> Node,
+    resource_policy: &ResourcePolicy,
+) -> String {
+    with_route(
+        route,
+        |node| render_to_string_with_policy(node, resource_policy),
+        view,
+    )
 }
 
 /// Seperti [`render_route`], tetapi gagal pada pelanggaran kebijakan pertama.
 pub fn try_render_route(route: &str, view: impl FnOnce() -> Node) -> Result<String, Violation> {
-    with_route(route, try_render_to_string, view)
+    try_render_route_with_policy(route, view, &ResourcePolicy::default())
+}
+
+/// Seperti [`try_render_route`], dengan kebijakan resource aplikasi.
+pub fn try_render_route_with_policy(
+    route: &str,
+    view: impl FnOnce() -> Node,
+    resource_policy: &ResourcePolicy,
+) -> Result<String, Violation> {
+    with_route(
+        route,
+        |node| try_render_to_string_with_policy(node, resource_policy),
+        view,
+    )
 }
 
 fn with_route<T>(route: &str, write: impl FnOnce(&Node) -> T, view: impl FnOnce() -> Node) -> T {
@@ -215,6 +273,7 @@ pub struct Page {
     metas: Vec<(&'static str, String, String)>,
     css: Vec<TrustedCss>,
     head: Vec<TrustedHtml>,
+    resource_policy: ResourcePolicy,
 }
 
 impl Page {
@@ -264,20 +323,43 @@ impl Page {
         self
     }
 
+    /// Tetapkan kebijakan resource aplikasi (default: tolak eksternal).
+    pub fn resource_policy(mut self, policy: ResourcePolicy) -> Self {
+        self.resource_policy = policy;
+        self
+    }
+
     /// Render dokumen dengan `body` (kebijakan longgar, seperti
     /// [`render_to_string`]).
     pub fn render(&self, body: &Node) -> String {
-        self.wrap(&render_to_string(body))
+        self.wrap(&render_to_string_with_policy(body, &self.resource_policy))
     }
 
     /// Seperti [`render`](Page::render), tetapi gagal pada pelanggaran pertama.
     pub fn try_render(&self, body: &Node) -> Result<String, Violation> {
-        Ok(self.wrap(&try_render_to_string(body)?))
+        self.validate_css()?;
+        Ok(self.wrap(&try_render_to_string_with_policy(
+            body,
+            &self.resource_policy,
+        )?))
     }
 
     /// Render dokumen untuk satu route (lihat [`render_route`]).
     pub fn render_route(&self, route: &str, view: impl FnOnce() -> Node) -> String {
-        self.wrap(&render_route(route, view))
+        self.wrap(&render_route_with_policy(
+            route,
+            view,
+            &self.resource_policy,
+        ))
+    }
+
+    fn validate_css(&self) -> Result<(), Violation> {
+        for css in &self.css {
+            self.resource_policy
+                .validate_css_trusted(css.as_str())
+                .map_err(|e| Violation::UnsafeStyle(e.to_string()))?;
+        }
+        Ok(())
     }
 
     fn wrap(&self, body: &str) -> String {
@@ -306,9 +388,14 @@ impl Page {
             out.push_str("<style></style>");
         }
         for css in &self.css {
-            out.push_str("<style>");
-            out.push_str(&escape_style(css.as_str()));
-            out.push_str("</style>");
+            match self.resource_policy.validate_css_trusted(css.as_str()) {
+                Ok(()) => {
+                    out.push_str("<style>");
+                    out.push_str(&escape_style(css.as_str()));
+                    out.push_str("</style>");
+                }
+                Err(e) => crate::diag::warn_once(format!("SSR: CSS ditolak: {e}")),
+            }
         }
         for h in &self.head {
             out.push_str(h.as_str());

@@ -58,7 +58,7 @@ Status: **Terbuka** · **Fase 1** = dijadwalkan di Fase 1 · **Selesai** = diper
 | P10 | URI IPC di WebKitGTK adalah URI main frame, bukan frame pengirim. | Pemeriksaan IPC tidak bisa membedakan iframe; pertahanan utama adalah pemblokiran navigasi iframe asing | Terbuka (batasan wry) |
 | P11 | Storage desktop menulis ulang seluruh file pada setiap `set`/`remove`. | O(ukuran data) per tulis; cocok untuk data kecil (ADR-009) | Terbuka |
 | P12 | `permission()` memakai `navigator.permissions.query`, yang tidak mengenal semua nama di semua browser (mis. `clipboard-read` di Firefox/Safari). | Hasilnya `Prompt` (bukan error) bila tidak bisa ditanyakan | Terbuka |
-| P13 | Kebijakan `style` adalah denylist vektor skrip yang dikenal, bukan sanitasi CSS. | `url()` ke domain luar tetap diizinkan (ADR-016) | Terbuka (disengaja) |
+| P13 | Kebijakan `style` adalah denylist vektor skrip yang dikenal, bukan sanitasi CSS. | Dulu `url()` ke domain luar diizinkan (ADR-016). **Phase 2/ADR-024:** CSS divalidasi tokenizer; resource eksternal default-deny dan origin harus di-allowlist. | **Selesai Phase 2 (ADR-024)**; sisa CSP ketat/`eval` di SF-07 |
 
 ## Backlog prioritas (review pra-Fase 4)
 

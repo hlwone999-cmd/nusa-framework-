@@ -13,20 +13,18 @@
 //! ```no_run
 //! use transcendence::prelude::*;
 //!
-//! fn main() {
-//!     transcendence::launch(Config::new("Penghitung"), || {
-//!         let count = Signal::new(0);           // setup: dijalankan sekali
-//!         move || {                             // render: dijalankan tiap state berubah
-//!             let c = count.clone();
-//!             view! {
-//!                 <div>
-//!                     <h1>"Nilai: " {count.get()}</h1>
-//!                     <button on:click={move || c.update(|n| *n += 1)}>"+1"</button>
-//!                 </div>
-//!             }
+//! transcendence::launch(Config::new("Penghitung"), || {
+//!     let count = Signal::new(0);           // setup: dijalankan sekali
+//!     move || {                             // render: dijalankan tiap state berubah
+//!         let c = count.clone();
+//!         view! {
+//!             <div>
+//!                 <h1>"Nilai: " {count.get()}</h1>
+//!                 <button on:click={move || c.update(|n| *n += 1)}>"+1"</button>
+//!             </div>
 //!         }
-//!     });
-//! }
+//!     }
+//! });
 //! ```
 //!
 //! Backend dipilih otomatis berdasarkan target kompilasi:

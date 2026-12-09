@@ -6,6 +6,31 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 
 ## [Unreleased] — Fase 5A: distribusi dan nama Transcendence
 
+### Keamanan (remediasi Phase 2 — SF-06)
+
+* **[breaking]** Resource eksternal kini **ditolak secara default** di HTML dan CSS.
+  Resource relatif/same-origin dan `data:` gambar raster tetap diizinkan. Origin
+  eksternal harus didaftarkan eksplisit per jenis resource (`Style`, `Image`,
+  `Font`, `Frame`, `Media`, `Connect`) melalui
+  `Config::allow_origin`/`ResourcePolicy::allow_origin`; wildcard ditolak.
+* **[breaking]** `style`, `<style>`, `TrustedCss`, dan `Config.css` divalidasi dengan
+  tokenizer CSS (`cssparser`). `@import`, `url()`, `image-set()`,
+  `-webkit-image-set()`, `@font-face`, escape CSS, dan komentar diperiksa.
+  `data:image/svg+xml`, `data:text/css`, dan data non-gambar ditolak.
+* **[breaking]** `<img src/srcset>`, `<source>`, `<video>`, `<audio>`, `<track>`,
+  `<iframe>`, `<frame>`, `<embed>`, `<object>`, `<link>`, `<use>`, `<image>`,
+  `<feImage>`, `<body/table background>`, `<a ping>`, dan style attribute mengikuti
+  kebijakan resource. `href` pada `<a>`/`<area>` tetap navigasi.
+* CSP default-deny dipasang pada halaman native dan web; dev server mengirim
+  header CSP untuk HTML. SSR menyediakan `ResourcePolicy::csp_header()` dan
+  dokumentasi host di `docs/csp.md`. `'unsafe-inline'`/`'unsafe-eval'` tetap
+  diizinkan sementara sampai SF-07/D15-c.
+* Tes: `tests_phase2_css.rs` (escape/komentar/@import/url()/image-set/@font-face/
+  allowlist/CSP) dan `tests/e2e/phase2-resources.mjs` (Chromium: request eksternal
+  diblokir, same-origin/data raster diizinkan).
+* Verifikasi: Linux/Chromium. WebView2/WKWebView/WebKitGTK selain Linux
+  **UNVERIFIED** sampai diuji. ADR-024.
+
 ### Keamanan (remediasi Phase 1)
 * **[breaking]** Kebijakan HTML menolak lebih banyak konstruksi yang dapat mengeksekusi skrip
   atau mengalihkan data ke host lain, berlaku **identik di SSR dan DOM** (fase remediasi Phase 1):

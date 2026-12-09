@@ -1,5 +1,6 @@
 # Panduan migrasi
 
+* [Remediasi Phase 2 — resource eksternal dan CSP](#remediasi-phase-2--resource-eksternal-dan-csp)
 * [Remediasi Phase 1 — keamanan HTML](#remediasi-phase-1--keamanan-html)
 * [Fase 4 → Fase 5A](#fase-4--fase-5a)
 * [Fase 3 → Fase 4](#fase-3--fase-4)
@@ -7,6 +8,36 @@
 * [Fase 1 → Fase 2](#fase-1--fase-2)
 * [Fase P0 → Fase 1](#fase-p0--fase-1)
 * [0.1 → fase P0](#01--fase-p0)
+
+## Remediasi Phase 2 — resource eksternal dan CSP
+
+Resource eksternal kini **ditolak secara default** (ADR-024, D15-b). URL relatif/
+same-origin dan `data:` gambar raster tetap boleh. Origin eksternal harus
+didaftarkan eksplisit per jenis resource:
+
+```rust
+use transcendence::prelude::*;
+use transcendence_core::resource::ResourceKind;
+
+let config = Config::new("Aplikasi")
+    .allow_origin(ResourceKind::Image, "https://cdn.example.com")?
+    .allow_origin(ResourceKind::Font, "https://cdn.example.com")?;
+```
+
+| Yang berubah | Dampak | Cara migrasi |
+|---|---|---|
+| `Config` mendapat field `resource_policy` | Struct literal `Config { .. }` perlu field baru; `Config::new` tidak berubah | Gunakan `Config::new(...).resource_policy(...)` atau `allow_origin` |
+| CSS `url()`/`@import` eksternal | Ditolak oleh validator CSS | Daftarkan origin `Style`/`Image`/`Font`, atau self-host aset |
+| `<link rel=stylesheet href=https://…>` | Ditolak kecuali origin `Style` terdaftar | Daftarkan origin, atau gunakan stylesheet same-origin |
+| `<img>`, `<iframe>`, `<video>`, `<audio>`, `<object>`, `<embed>` eksternal | Ditolak sesuai jenis resource | Daftarkan `Image`/`Frame`/`Media` |
+| `data:image/svg+xml`, `data:text/css`, data non-gambar | Ditolak | Gunakan gambar raster atau berkas same-origin |
+| `style`/`<style>` dengan pola eksekusi/URL terlarang | Atribut/tag dibuang/diblokir | Gunakan CSS lokal dan properti yang didukung |
+| CSP halaman native/web | `'unsafe-inline'`/`'unsafe-eval'` masih diizinkan sementara | Rencanakan migrasi SF-07/D15-c |
+| SSR | Tidak ada header otomatis | Host wajib mengirim CSP dari `ResourcePolicy::csp_header()`; lihat `docs/csp.md` |
+
+`href` pada `<a>`/`<area>` tetap navigasi biasa dan tidak terkena kebijakan
+resource. `--allow-origin` pada `transcendence serve`/`dev web` hanya untuk CSP
+dev server dan harus konsisten dengan allowlist aplikasi.
 
 ## Remediasi Phase 1 — keamanan HTML
 

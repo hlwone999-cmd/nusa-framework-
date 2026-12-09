@@ -11,3 +11,5 @@ keywords = ["ui","reactive","virtual-dom","ssr"]
 categories = ["gui","web-programming"]
 
 [dependencies]
+cssparser = "0.38"
+url = "2.5"

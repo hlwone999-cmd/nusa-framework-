@@ -86,16 +86,18 @@ Menjalankan `cargo run` (aplikasi desktop).
 * `desktop`: `cargo build`.
 * `android`, `ios`: belum didukung (experimental, ADR-007). Perintah ini gagal dengan kode 1, menyebut prasyaratnya, dan menyarankan `transcendence doctor`.
 
-### `transcendence serve [dir] [--port <port>]`
+### `transcendence serve [dir] [--port <port>] [--allow-origin <origin[,origin]>]`
 
 Menyajikan `dir` (bawaan `dist/`) di `http://localhost:8080`, khusus untuk
-pengembangan. Server hanya mendengarkan `127.0.0.1`.
+pengembangan. Server hanya mendengarkan `127.0.0.1`. Respons HTML memakai CSP
+default-deny; `--allow-origin` (dipisah koma) menambahkan origin eksplisit untuk
+CSP dev server. Nilai ini harus sama dengan allowlist aplikasi.
 
 * **Path confinement.** Path di luar folder ditolak, termasuk `..` yang di-encode dan symlink ke luar. File tersembunyi (`.env`) juga ditolak.
 * **Header.** Respons memakai `X-Content-Type-Options: nosniff` dan `Cache-Control: no-store`.
 * **MIME.** html, js/mjs, css, wasm, json, svg, png, jpg, gif, webp, avif, ico, font (woff, woff2, ttf, otf), txt, map, webmanifest, xml, audio/video umum, dan pdf. Ekstensi lain disajikan sebagai `application/octet-stream`.
 
-### `transcendence dev [desktop|web] [-p <paket>] [--port <port>] [--poll]`
+### `transcendence dev [desktop|web] [-p <paket>] [--port <port>] [--poll] [--allow-origin <origin[,origin]>]`
 
 Build ulang otomatis saat file berubah.
 

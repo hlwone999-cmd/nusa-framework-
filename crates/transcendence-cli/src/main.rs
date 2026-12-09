@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex};
 
 use args::{Args, Spec};
 use error::{Error, Result};
+use transcendence_core::resource::{ResourceKind, ResourcePolicy};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const WASM_TARGET: &str = "wasm32-unknown-unknown";
@@ -38,9 +39,10 @@ Perintah:
   run [-p <paket>] [--release]              Jalankan sebagai aplikasi desktop
   build web [-p <paket>] [--release]        Build versi web ke dist/
   build desktop [-p <paket>] [--release]    Build aplikasi desktop
-  serve [dir] [--port <port>]               Sajikan dist/ di http://localhost:8080
+  serve [dir] [--port <port>] [--allow-origin <origin[,origin]>]
+                                            Sajikan dist/ di http://localhost:8080
   dev [-p <paket>] [--poll]                 Desktop: build & jalankan ulang saat kode berubah
-  dev web [-p <paket>] [--port <port>] [--poll]
+  dev web [-p <paket>] [--port <port>] [--poll] [--allow-origin <origin[,origin]>]
                                             Web: build ulang & muat ulang browser otomatis
   test [-p <paket>] [--release] [-- <arg>]  Jalankan tes (cargo test)
   doctor                                    Periksa toolchain & dependensi platform
@@ -57,6 +59,7 @@ const PKG: (&str, bool) = ("-p", true);
 const RELEASE: (&str, bool) = ("--release", false);
 const PORT: (&str, bool) = ("--port", true);
 const POLL: (&str, bool) = ("--poll", false);
+const ALLOW_ORIGIN: (&str, bool) = ("--allow-origin", true);
 
 fn main() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
@@ -136,19 +139,30 @@ fn dispatch(raw: &[String]) -> Result<()> {
             }
         }
         "serve" => {
-            let a = parse(&[PORT], 1)?;
+            let a = parse(&[PORT, ALLOW_ORIGIN], 1)?;
             let port = parse_port(a.value("--port"))?;
             let dir = PathBuf::from(a.pos(0).unwrap_or("dist"));
-            serve::serve(dir, port, None).map_err(Error::from)
+            let policy = parse_resource_policy(&a)?;
+            serve::serve_with_policy(dir, port, None, policy).map_err(Error::from)
         }
         "dev" => {
-            let a = parse(&[PKG, PORT, POLL], 1)?;
+            let a = parse(&[PKG, PORT, POLL, ALLOW_ORIGIN], 1)?;
             let poll = a.has("--poll");
             match a.pos(0) {
-                Some("web") => dev_web(a.value("-p"), parse_port(a.value("--port"))?, poll),
+                Some("web") => dev_web(
+                    a.value("-p"),
+                    parse_port(a.value("--port"))?,
+                    poll,
+                    parse_resource_policy(&a)?,
+                ),
                 Some("desktop") | None => {
                     if a.has("--port") {
                         return Err(Error::usage("--port hanya untuk `transcendence dev web`"));
+                    }
+                    if a.has("--allow-origin") {
+                        return Err(Error::usage(
+                            "--allow-origin hanya untuk `transcendence serve` / `dev web`",
+                        ));
                     }
                     dev_desktop(a.value("-p"), poll)
                 }
@@ -438,12 +452,33 @@ fn dev_desktop(pkg: Option<&str>, poll: bool) -> Result<()> {
     }
 }
 
-fn dev_web(pkg: Option<&str>, port: u16, poll: bool) -> Result<()> {
+fn parse_resource_policy(args: &Args) -> Result<ResourcePolicy> {
+    let mut policy = ResourcePolicy::default();
+    if let Some(list) = args.value("--allow-origin") {
+        for origin in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            for kind in [
+                ResourceKind::Style,
+                ResourceKind::Image,
+                ResourceKind::Font,
+                ResourceKind::Frame,
+                ResourceKind::Media,
+                ResourceKind::Connect,
+            ] {
+                policy
+                    .allow_origin(kind, origin)
+                    .map_err(|e| Error::usage(format!("--allow-origin {origin:?}: {e}")))?;
+            }
+        }
+    }
+    Ok(policy)
+}
+
+fn dev_web(pkg: Option<&str>, port: u16, poll: bool, policy: ResourcePolicy) -> Result<()> {
     let version = Arc::new(AtomicU64::new(0));
     build_web(pkg, false)?;
     let v = version.clone();
     std::thread::spawn(move || {
-        if let Err(e) = serve::serve(PathBuf::from("dist"), port, Some(v)) {
+        if let Err(e) = serve::serve_with_policy(PathBuf::from("dist"), port, Some(v), policy) {
             errln!("error: server gagal: {e}");
             exit(1);
         }

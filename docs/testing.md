@@ -6,6 +6,7 @@
 | Aplikasi utuh tanpa browser | `transcendence::testing::TestApp` | render, event, router, lifecycle, interval, `js::eval` |
 | Pesan error `view!` | `trybuild` (lihat `crates/transcendence/tests/ui`) | diagnostik kompilasi |
 | Browser/webview sungguhan | E2E (`tests/e2e`) | CSS, layout, Web API, platform |
+| Kebijakan resource/CSP | `tests_phase2_css.rs`, `tests/e2e/phase2-resources.mjs` | CSS `url()`/`@import`/`image-set`/`@font-face`, allowlist, CSP, request eksternal diblokir |
 
 Jalankan dengan `transcendence test` (atau `cargo test`). Proyek dari `transcendence new` sudah berisi
 satu tes `TestApp`.

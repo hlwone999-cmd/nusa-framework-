@@ -7,6 +7,7 @@
 | API | Status | Catatan |
 |---|---|---|
 | `transcendence::launch`, `Config` (`new`, `size`, `css`, `app_id`, `validate`) | Stable | |
+| `Config::resource_policy`, `Config::allow_origin`, `ResourcePolicy`, `ResourceKind` | Stable (additive, Phase 2) | Field `Config::resource_policy` baru; `Config::new` tetap |
 | `Signal` (`new`, `get`, `set`, `update`, `with`, `try_set`, `try_update`) | Stable | `get`/`with` kini melacak dependensi (ADR-011) |
 | `Signal::{with_untracked, get_untracked}`, `untrack` | Experimental | Fase 1 |
 | `Signal::subscriber_count`, `Computed::subscriber_count` | Experimental | untuk diagnosa/tes |

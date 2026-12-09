@@ -192,14 +192,13 @@ fn targets_get_their_own_notices() {
     assert!(windows.contains("| `webview2-com-sys` | 0.39.1 |"));
     assert!(!windows.contains("| `gtk` |"));
 
-    // Web: tanpa MPL/CDLA/Microsoft; wasm-bindgen ada.
+    // Web: wasm-bindgen ada; cssparser (MPL-2.0) ikut ter-link sejak Phase 2
+    // (validasi CSS di `transcendence-core`), jadi teks MPL memang muncul.
+    // Tanpa CDLA, Microsoft WebView2, atau gtk.
     assert!(web.contains("| `wasm-bindgen` |"));
-    for absent in [
-        "Mozilla Public License 2.0: Source Code Form",
-        "CDLA-Permissive-2.0",
-        "Microsoft WebView2 SDK",
-        "| `gtk` |",
-    ] {
+    assert!(web.contains("| `cssparser` |"));
+    assert!(web.contains("## Mozilla Public License 2.0: Source Code Form"));
+    for absent in ["CDLA-Permissive-2.0", "Microsoft WebView2 SDK", "| `gtk` |"] {
         assert!(!web.contains(absent), "web memuat {absent}");
     }
 
@@ -276,9 +275,11 @@ fn cli_archive_notices_match_audit_counts() {
         "x86_64-pc-windows-msvc",
         &dir.join("w.md"),
     );
-    // TD-37 audit §9: 25 crate (Linux), 23 crate (Windows); tanpa webview2.
-    assert_eq!(components(&linux).len(), 25);
-    assert_eq!(components(&windows).len(), 23);
+    // TD-37 audit §9 awalnya 25 crate (Linux), 23 crate (Windows). Sejak
+    // Phase 2 CLI memakai `transcendence-core` untuk CSP dev server, sehingga
+    // cssparser/url dan transitifnya ikut: 56 crate (Linux), 54 crate (Windows).
+    assert_eq!(components(&linux).len(), 56);
+    assert_eq!(components(&windows).len(), 54);
     assert!(linux.contains("| `xxhash-rust` |") && linux.contains("(BSL-1.0)"));
     assert!(!windows.contains("webview2"));
 }

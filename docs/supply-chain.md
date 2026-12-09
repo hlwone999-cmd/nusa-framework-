@@ -109,7 +109,7 @@ dihapus** atau diubah bila kode tersebut disalin atau dimodifikasi.
 
 | Lisensi | Crate | Masuk ke | Kewajiban |
 |---|---|---|---|
-| MPL-2.0 | `option-ext`; `cssparser`, `selectors`, `dtoa-short`, `cssparser-macros` (proc-macro, hanya saat build) | **Desktop Linux/macOS** (build default): hanya `option-ext`, lewat `transcendence-native` → `wry` → `dirs` → `dirs-sys`; tidak ada di Windows. `cssparser`, `selectors`, `dtoa-short` hanya masuk di **Android** (`wry` → `dom_query`, dependensi khusus `target_os = "android"`; Android masih eksperimental, ADR-019). `cargo deny` memeriksa semua target, jadi kelimanya tetap terlihat di sana | Copyleft **per file**, tidak menular ke kode Transcendence atau aplikasi (Larger Work, §3.3). Mendistribusikan **source** file ber-MPL (termasuk modifikasinya) harus di bawah MPL-2.0 dan memberi tahu penerima (§3.1). Mendistribusikan **executable** yang memuatnya (aplikasi desktop buatan pengguna) wajib membuat Source Code Form file MPL tersedia dan memberi tahu penerima cara memperolehnya, dengan biaya tidak melebihi biaya distribusi (§3.2). Cara pemenuhannya untuk artefak Transcendence (mis. merujuk crate dan versinya di crates.io) belum diputuskan; lihat proposal TD-37. Notice lisensi, hak cipta, dan disclaimer di source tidak boleh dihapus atau diubah (§3.4). |
+| MPL-2.0 | `option-ext`; `cssparser`, `selectors`, `dtoa-short`, `cssparser-macros` (proc-macro, hanya saat build) | **Desktop Linux/macOS** (build default): hanya `option-ext`, lewat `transcendence-native` → `wry` → `dirs` → `dirs-sys`; tidak ada di Windows. `cssparser`, `selectors`, `dtoa-short` hanya masuk di **Android** (`wry` → `dom_query`, dependensi khusus `target_os = "android"`; Android masih eksperimental, ADR-019). `cargo deny` memeriksa semua target, jadi kelimanya tetap terlihat di sana. **Phase 2 (ADR-024):** `cssparser` dan `dtoa-short` juga ter-link ke target web dan CLI lewat `transcendence-core` | Copyleft **per file**, tidak menular ke kode Transcendence atau aplikasi (Larger Work, §3.3). Mendistribusikan **source** file ber-MPL (termasuk modifikasinya) harus di bawah MPL-2.0 dan memberi tahu penerima (§3.1). Mendistribusikan **executable** yang memuatnya (aplikasi desktop buatan pengguna) wajib membuat Source Code Form file MPL tersedia dan memberi tahu penerima cara memperolehnya, dengan biaya tidak melebihi biaya distribusi (§3.2). Cara pemenuhannya untuk artefak Transcendence (mis. merujuk crate dan versinya di crates.io) belum diputuskan; lihat proposal TD-37. Notice lisensi, hak cipta, dan disclaimer di source tidak boleh dihapus atau diubah (§3.4). |
 | CDLA-Permissive-2.0 | `webpki-roots` (data sertifikat root) | `transcendence-native` → `transcendence` (desktop, lewat `ureq`) | Lisensi data permisif. Pihak yang membagikan (Share) data tersebut, termasuk di dalam executable, wajib menyertakan teks perjanjian atau tautannya (https://cdla.dev/permissive-2-0). Hasil (Results) pemakaian data tidak dibatasi. Tanpa jaminan. |
 | BSL-1.0 | `xxhash-rust` | `transcendence-cli` (lewat `notify`, di Linux/Windows/macOS) | Boost, permisif. Notice hak cipta dan teks lisensi wajib ikut di semua salinan source (utuh atau sebagian) dan karya turunannya; **tidak** wajib untuk salinan yang hanya berupa kode objek hasil compiler (mis. executable CLI rilis). |
 
@@ -117,13 +117,26 @@ Dampak pada artefak Transcendence saat ini:
 
 * **Paket `.crate`**: hanya kode Transcendence; tidak memuat kode ketiga lisensi.
 * **Arsip CLI rilis** (`scripts/package-cli.sh`): memuat `xxhash-rust` sebagai kode
-  objek (BSL-1.0: tanpa kewajiban notice) dan **tidak** memuat crate MPL-2.0 atau
-  CDLA-Permissive-2.0 (`transcendence-cli` tidak bergantung pada
-  `transcendence-native`).
+  objek (BSL-1.0: tanpa kewajiban notice) dan, sejak Phase 2, `cssparser` +
+  `dtoa-short` (MPL-2.0) serta `url` karena `transcendence-cli` memakai
+  `transcendence-core` untuk CSP dev server. Notice arsip kini memuat teks
+  MPL-2.0; **tidak** memuat CDLA-Permissive-2.0 (`transcendence-native` tidak
+  dipakai CLI).
 * **Aplikasi desktop pengguna**: memuat `option-ext` (MPL-2.0; Linux dan macOS) dan data CDLA-Permissive-2.0 (`webpki-roots`, ketiga OS);
   kewajiban §3.2 MPL dan pemberitahuan CDLA berlaku bagi pendistribusi aplikasi.
   Belum ada alat yang membuat berkas notice pihak ketiga otomatis (lihat
   "Belum dikerjakan").
+
+### Pembaruan Phase 2 (2026-12-09, D15-b / SF-06)
+
+`transcendence-core` kini bergantung pada `cssparser 0.38` dan `url 2.5` untuk
+validasi CSS/resource (ADR-024). Keduanya sudah ada di `Cargo.lock` sebelum Phase 2
+(transitif desktop) dan `deny.toml` sudah mengizinkan `MPL-2.0`; tidak ada lisensi
+baru, tetapi `cssparser`/`dtoa-short` kini juga ter-link ke target **web** dan
+**CLI**. Jumlah komponen notice Phase 2: `transcendence-cli` Linux **56**,
+Windows **54**, `showcase` web **46**. Angka audit 2026-12-06 di bawah (web 18,
+CLI 25/23) adalah histori sebelum Phase 2. `cargo deny check` tetap
+`licenses ok` karena tidak ada lisensi di luar daftar izin.
 
 Tidak ada lisensi GPL/LGPL/AGPL di graf.
 

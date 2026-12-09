@@ -506,7 +506,18 @@ where
 
     diag::set_sink(console_sink);
     doc.set_title(&config.title);
+    let resource_policy = config.resource_policy.clone();
+    if let Some(head) = doc.head() {
+        if let Ok(meta) = doc.create_element("meta") {
+            let _ = meta.set_attribute("http-equiv", "Content-Security-Policy");
+            let _ = meta.set_attribute("content", &resource_policy.csp());
+            let _ = head.append_child(&meta);
+        }
+    }
     let style = if config.css.is_empty() {
+        None
+    } else if resource_policy.validate_css_trusted(&config.css).is_err() {
+        diag::warn_once("web: CSS aplikasi ditolak oleh ResourcePolicy");
         None
     } else {
         let style = doc.create_element("style").ok();
@@ -536,7 +547,10 @@ where
         nusa: nusa.clone(),
     };
     let app = Rc::new(App {
-        driver: Driver::new(Runtime::with_setup(setup), renderer),
+        driver: Driver::new(
+            Runtime::with_setup(setup).with_resource_policy(resource_policy),
+            renderer,
+        ),
         send: RefCell::new(None),
         intervals: RefCell::new(Vec::new()),
         style,

@@ -96,6 +96,8 @@ jobs:
         run: NUSA_TEMPLATE_DIR="$RUNNER_TEMP/demo-app" node tests/e2e/web.mjs
       - name: E2E security Phase 1 (SF-01/02/03/04/05/12)
         run: node tests/e2e/phase1-security.mjs
+      - name: E2E security Phase 2 (SF-06 external resources/CSP)
+        run: node tests/e2e/phase2-resources.mjs
 
   distribution:
     name: Distribusi (package + template crates.io)
