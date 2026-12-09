@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use transcendence_core::resource::ResourcePolicy;
+
 /// Tipe MIME menurut ekstensi (huruf kecil). Tipe yang tidak dikenal
 /// disajikan sebagai `application/octet-stream` (dengan `nosniff`, browser
 /// tidak menebak isinya).
@@ -89,33 +91,53 @@ pub fn resolve_path(root: &Path, url_path: &str) -> Option<PathBuf> {
     (file.starts_with(root) && file.is_file()).then_some(file)
 }
 
-/// Sajikan folder (hanya di 127.0.0.1). Bila `version` diisi, halaman HTML
-/// disuntik skrip yang memuat ulang halaman setiap kali versi berubah.
-pub fn serve(dir: PathBuf, port: u16, version: Option<Arc<AtomicU64>>) -> Result<(), String> {
+/// Sajikan folder (hanya di 127.0.0.1) dengan kebijakan CSP/resource aplikasi.
+/// Bila `version` diisi, halaman HTML disuntik skrip yang memuat ulang halaman
+/// setiap kali versi berubah.
+pub fn serve_with_policy(
+    dir: PathBuf,
+    port: u16,
+    version: Option<Arc<AtomicU64>>,
+    policy: ResourcePolicy,
+) -> Result<(), String> {
     let root = dir
         .canonicalize()
         .map_err(|e| format!("folder {} tidak bisa dibuka: {e}", dir.display()))?;
     let listener = TcpListener::bind(("127.0.0.1", port))
         .map_err(|e| format!("tidak bisa memakai port {port}: {e}"))?;
     outln!("Menyajikan {} di http://localhost:{port}", dir.display());
+    let csp = policy.csp_header();
     for stream in listener.incoming().flatten() {
         let root = root.clone();
         let version = version.clone();
+        let csp = csp.clone();
         // Satu thread per koneksi + batas waktu: klien lambat tidak memblokir server.
         std::thread::spawn(move || {
             let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
             let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
-            handle(&stream, &root, version.as_deref());
+            handle(&stream, &root, version.as_deref(), &csp);
         });
     }
     Ok(())
 }
 
-fn respond(mut out: &std::net::TcpStream, status: &str, mime: &str, body: &[u8], head: bool) {
+fn respond(
+    mut out: &std::net::TcpStream,
+    status: &str,
+    mime: &str,
+    body: &[u8],
+    head: bool,
+    csp: Option<&str>,
+) {
+    let csp_header = csp
+        .map(|value| {
+            format!("Content-Security-Policy: {value}\r\nReferrer-Policy: no-referrer\r\n")
+        })
+        .unwrap_or_default();
     let _ = write!(
         out,
         "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nCache-Control: no-store\r\n\
-         X-Content-Type-Options: nosniff\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+         X-Content-Type-Options: nosniff\r\n{csp_header}Content-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     if !head {
@@ -123,7 +145,7 @@ fn respond(mut out: &std::net::TcpStream, status: &str, mime: &str, body: &[u8],
     }
 }
 
-fn handle(stream: &std::net::TcpStream, root: &Path, version: Option<&AtomicU64>) {
+fn handle(stream: &std::net::TcpStream, root: &Path, version: Option<&AtomicU64>, csp: &str) {
     let mut reader = BufReader::new(stream.take(8192));
     let mut line = String::new();
     if reader.read_line(&mut line).is_err() {
@@ -133,11 +155,18 @@ fn handle(stream: &std::net::TcpStream, root: &Path, version: Option<&AtomicU64>
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
     let head = method == "HEAD";
     if method != "GET" && !head {
-        return respond(stream, "405 Method Not Allowed", "text/plain", b"", false);
+        return respond(
+            stream,
+            "405 Method Not Allowed",
+            "text/plain",
+            b"",
+            false,
+            None,
+        );
     }
     if let (Some(v), "/__nusa/version") = (version, target) {
         let body = v.load(Ordering::SeqCst).to_string();
-        return respond(stream, "200 OK", "text/plain", body.as_bytes(), head);
+        return respond(stream, "200 OK", "text/plain", body.as_bytes(), head, None);
     }
     let Some(file) = resolve_path(root, target) else {
         return respond(
@@ -146,6 +175,7 @@ fn handle(stream: &std::net::TcpStream, root: &Path, version: Option<&AtomicU64>
             "text/plain",
             b"tidak ditemukan",
             head,
+            None,
         );
     };
     let Ok(mut body) = fs::read(&file) else {
@@ -155,6 +185,7 @@ fn handle(stream: &std::net::TcpStream, root: &Path, version: Option<&AtomicU64>
             "text/plain",
             b"tidak ditemukan",
             head,
+            None,
         );
     };
     let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -162,12 +193,41 @@ fn handle(stream: &std::net::TcpStream, root: &Path, version: Option<&AtomicU64>
         body.extend_from_slice(RELOAD_JS.as_bytes());
     }
     let mime = mime_for(ext);
-    respond(stream, "200 OK", mime, &body, head);
+    let csp = mime.starts_with("text/html").then_some(csp);
+    respond(stream, "200 OK", mime, &body, head, csp);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn html_response_has_csp_and_referrer_policy() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = std::net::TcpStream::connect(addr).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        respond(
+            &server,
+            "200 OK",
+            "text/html; charset=utf-8",
+            b"ok",
+            false,
+            Some("default-src 'none'; frame-ancestors 'none'"),
+        );
+        drop(server);
+        let mut reader = BufReader::new(client);
+        let mut response = String::new();
+        reader.read_to_string(&mut response).unwrap();
+        assert!(
+            response.contains("Content-Security-Policy: default-src 'none'"),
+            "{response}"
+        );
+        assert!(
+            response.contains("Referrer-Policy: no-referrer"),
+            "{response}"
+        );
+    }
 
     #[test]
     fn mime_types() {

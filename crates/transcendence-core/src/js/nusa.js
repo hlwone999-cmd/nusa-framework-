@@ -28,8 +28,17 @@
   const RELATIVE_URL_ATTRS = /^(action|formaction)$/i;
   const FORBIDDEN_TAGS = /^(script|base|animate|set|animatetransform|animatemotion|discard)$/i;
   const SAFE_IMAGE_MIME = /^image\/(png|jpeg|jpg|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon|apng)$/;
+  function unsafeStyle(value) {
+    const v = String(value)
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/[\s\x00-\x1f\x7f\\]/g, "")
+      .toLowerCase();
+    return ["expression(", "javascript:", "vbscript:", "-moz-binding", "behavior:", "</", "<!--"]
+      .some((k) => v.includes(k));
+  }
   function unsafeAttr(name, value) {
     if (/^on/i.test(name) || /^srcdoc$/i.test(name) || /^http-equiv$/i.test(name)) return true;
+    if (/^style$/i.test(name) && unsafeStyle(value)) return true;
     const v = String(value).replace(/[\s\x00-\x1f\x7f]/g, "").toLowerCase();
     if (RELATIVE_URL_ATTRS.test(name)) {
       if (v.slice(0, 2) === "//" || /^[a-z][a-z0-9+.\-]*:/.test(v)) return true;

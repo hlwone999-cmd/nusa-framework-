@@ -34,3 +34,11 @@ dipertahankan sebagai histori; yang berlaku kini juga menolak:
 Jalur DOM membuat elemen di dalam `<svg>` dengan namespace SVG (`createElementNS`),
 bukan XHTML (SF-12). Uji: `tests_phase5_p0` (Rust, policy/SSR/DOM/paritas) dan
 `tests/e2e/phase1-security.mjs` (Chromium).
+
+## Pembaruan (2026-12-09, remediasi Phase 2 / SF-06)
+
+Resource eksternal kini **default-deny** dan CSS divalidasi dengan tokenizer
+(ADR-024). `TrustedCss`/`Config.css` tetap tidak di-escape, tetapi URL/resource di
+dalamnya harus same-origin, data gambar raster, atau origin yang didaftarkan
+eksplisit. CSP default-deny dipasang untuk native/web; SSR memakai header host.
+`'unsafe-inline'`/`'unsafe-eval'` masih sementara sampai SF-07/D15-c.

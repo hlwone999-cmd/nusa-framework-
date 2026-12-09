@@ -11,6 +11,7 @@ use std::rc::{Rc, Weak};
 
 use crate::node::{ComponentSpec, Event, Handler, Node};
 use crate::reactive::{self, untrack, with_owner, Kind, Observer, Owner, RuntimeCtx};
+use crate::resource::ResourcePolicy;
 
 /// ID simpul di sisi platform. `0` adalah wadah root sekaligus alamat
 /// event sistem (route, balasan JS).
@@ -281,6 +282,7 @@ pub struct Runtime {
     disposed: bool,
     /// Jumlah render komponen sejak dibuat (untuk diagnosis/tes).
     renders: u64,
+    resource_policy: ResourcePolicy,
 }
 
 impl Runtime {
@@ -322,7 +324,14 @@ impl Runtime {
             mounted: false,
             disposed: false,
             renders: 0,
+            resource_policy: ResourcePolicy::default(),
         }
+    }
+
+    /// Tetapkan kebijakan resource untuk render/diff berikutnya.
+    pub fn with_resource_policy(mut self, policy: ResourcePolicy) -> Self {
+        self.resource_policy = policy;
+        self
     }
 
     /// Render pertama: menghasilkan patch untuk membangun seluruh UI di root (id 0).
@@ -624,7 +633,7 @@ impl Runtime {
 
     fn create(&mut self, mut node: Node, out: &mut Vec<Patch>) -> Mounted {
         if let Node::Element(e) = &mut node {
-            crate::policy::sanitize(e);
+            crate::policy::sanitize_with(e, &self.resource_policy);
         }
         match node {
             Node::Memo(m) => {
@@ -698,7 +707,7 @@ impl Runtime {
 
     fn diff(&mut self, old: Mounted, mut new: Node, out: &mut Vec<Patch>) -> Mounted {
         if let Node::Element(e) = &mut new {
-            crate::policy::sanitize(e);
+            crate::policy::sanitize_with(e, &self.resource_policy);
         }
         match (old, new) {
             // Memo: dependensi sama → lewati render dan diff sepenuhnya.

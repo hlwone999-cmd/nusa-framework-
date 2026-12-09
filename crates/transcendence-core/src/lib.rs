@@ -24,6 +24,7 @@ pub mod node;
 pub mod policy;
 pub mod reactive;
 pub mod renderer;
+pub mod resource;
 pub mod router;
 pub mod runtime;
 pub mod signal;
@@ -56,6 +57,8 @@ pub struct Config {
     pub css: String,
     /// Pengenal aplikasi, mis. `"com.contoh.todo"`. Dipakai untuk nama folder data.
     pub app_id: String,
+    /// Kebijakan resource eksternal; default menolak semua origin eksternal.
+    pub resource_policy: resource::ResourcePolicy,
 }
 
 /// Periksa `app_id`: 1–128 karakter, segmen `[A-Za-z0-9_-]` dipisah titik
@@ -113,6 +116,7 @@ impl Config {
             height: 640.0,
             css: String::new(),
             app_id,
+            resource_policy: resource::ResourcePolicy::default(),
         }
     }
 
@@ -135,11 +139,29 @@ impl Config {
         self.css.push_str(&css.into());
         self
     }
+
+    /// Tetapkan kebijakan resource eksternal untuk aplikasi ini.
+    pub fn resource_policy(mut self, policy: resource::ResourcePolicy) -> Self {
+        self.resource_policy = policy;
+        self
+    }
+
+    /// Izinkan satu origin eksplisit untuk jenis resource tertentu.
+    /// Wildcard, path, query, dan fragment ditolak.
+    pub fn allow_origin(
+        mut self,
+        kind: resource::ResourceKind,
+        origin: &str,
+    ) -> Result<Self, String> {
+        self.resource_policy.allow_origin(kind, origin)?;
+        Ok(self)
+    }
 }
 
 /// Impor semua yang biasa dibutuhkan: `use transcendence::prelude::*;`
 pub mod prelude {
     pub use crate::node::tags::*;
+    pub use crate::resource::{ResourceKind, ResourcePolicy};
     pub use crate::router::{link, navigate, Params, Router};
     pub use crate::{
         batch, component, computed, effect, el, interval, memo, on_cleanup, on_mount, on_unmount,
@@ -155,6 +177,8 @@ mod tests;
 mod tests_phase1;
 #[cfg(test)]
 mod tests_phase2;
+#[cfg(test)]
+mod tests_phase2_css;
 #[cfg(test)]
 mod tests_phase3;
 #[cfg(test)]

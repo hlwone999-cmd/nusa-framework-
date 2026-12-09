@@ -12,6 +12,8 @@
 
 use std::fmt;
 
+use crate::resource::{ResourceKind, ResourcePolicy};
+
 /// Pelanggaran kebijakan.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Violation {
@@ -213,7 +215,7 @@ fn is_safe_image_mime(mime: &str) -> bool {
 /// `behavior`, `-moz-binding`), memuat skema skrip lewat `url()`, atau
 /// keluar dari konteks atribut/`<style>`. Spasi, komentar `/* */`, dan escape
 /// `\` dibuang lebih dulu agar tidak bisa dipakai menyamarkan kata kunci.
-fn is_unsafe_style(value: &str) -> bool {
+pub(crate) fn is_unsafe_style(value: &str) -> bool {
     let mut norm = String::with_capacity(value.len());
     let mut rest = value;
     while let Some(i) = rest.find("/*") {
@@ -248,23 +250,165 @@ pub(crate) fn report(v: &Violation) {
 /// tidak dirender apa pun oleh browser).
 pub const BLOCKED_TAG: &str = "nusa-blocked";
 
-/// Terapkan kebijakan pada satu elemen (tanpa anak-anaknya): tag yang ditolak
-/// diganti [`BLOCKED_TAG`] beserta anak-anaknya dibuang; atribut yang ditolak
-/// dihapus. Setiap pelanggaran dilaporkan lewat `diag`.
-pub(crate) fn sanitize(e: &mut crate::node::Element) {
+fn attr<'a>(attrs: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    attrs
+        .iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.as_str())
+}
+
+/// Jenis resource untuk atribut ini, bila atribut tersebut memicu pemuatan
+/// resource. `href` pada `<a>`/`<area>` adalah navigasi, bukan resource.
+fn resource_kind_for(tag: &str, attrs: &[(String, String)], name: &str) -> Option<ResourceKind> {
+    let attr_name = name.to_ascii_lowercase();
+    match tag {
+        "a" | "area" => {
+            if attr_name == "ping" {
+                Some(ResourceKind::Connect)
+            } else {
+                None
+            }
+        }
+        "link" if attr_name == "href" => {
+            let rel = attr(attrs, "rel").unwrap_or("").to_ascii_lowercase();
+            let rels: Vec<&str> = rel.split_ascii_whitespace().collect();
+            if rels.contains(&"stylesheet") {
+                Some(ResourceKind::Style)
+            } else if rels.contains(&"icon") {
+                Some(ResourceKind::Image)
+            } else if rels.contains(&"preconnect") || rels.contains(&"dns-prefetch") {
+                Some(ResourceKind::Connect)
+            } else if rels.contains(&"preload")
+                || rels.contains(&"prefetch")
+                || rels.contains(&"modulepreload")
+            {
+                match attr(attrs, "as")
+                    .unwrap_or("")
+                    .to_ascii_lowercase()
+                    .as_str()
+                {
+                    "style" => Some(ResourceKind::Style),
+                    "image" => Some(ResourceKind::Image),
+                    "font" => Some(ResourceKind::Font),
+                    "audio" | "video" | "track" => Some(ResourceKind::Media),
+                    _ => Some(ResourceKind::Connect),
+                }
+            } else {
+                Some(ResourceKind::Connect)
+            }
+        }
+        "link" if attr_name == "imagesrcset" => Some(ResourceKind::Image),
+        "img" if attr_name == "src" || attr_name == "srcset" => Some(ResourceKind::Image),
+        "input" if attr_name == "src" => {
+            if attr(attrs, "type").is_some_and(|t| t.eq_ignore_ascii_case("image")) {
+                Some(ResourceKind::Image)
+            } else {
+                None
+            }
+        }
+        "source" if attr_name == "src" => Some(ResourceKind::Media),
+        "source" if attr_name == "srcset" => Some(ResourceKind::Image),
+        "video" if attr_name == "src" => Some(ResourceKind::Media),
+        "video" if attr_name == "poster" => Some(ResourceKind::Image),
+        "audio" if attr_name == "src" => Some(ResourceKind::Media),
+        "track" if attr_name == "src" => Some(ResourceKind::Media),
+        "iframe" | "frame" | "embed" if attr_name == "src" => Some(ResourceKind::Frame),
+        "object" if attr_name == "data" => Some(ResourceKind::Frame),
+        "body" | "table" if attr_name == "background" => Some(ResourceKind::Image),
+        "use" | "image" | "feimage" if attr_name == "href" || attr_name == "xlink:href" => {
+            Some(ResourceKind::Image)
+        }
+        _ => None,
+    }
+}
+
+/// Periksa atribut dengan konteks elemen dan kebijakan resource.
+pub(crate) fn check_attr_for_element(
+    tag: &str,
+    attrs: &[(String, String)],
+    name: &str,
+    value: &str,
+    policy: &ResourcePolicy,
+) -> Result<(), Violation> {
+    check_attr(name, value)?;
+    if name.eq_ignore_ascii_case("style") {
+        policy
+            .validate_style(value)
+            .map_err(|e| Violation::UnsafeStyle(e.to_string()))?;
+        return Ok(());
+    }
+    let Some(kind) = resource_kind_for(tag, attrs, name) else {
+        return Ok(());
+    };
+    let allowed = if name.eq_ignore_ascii_case("srcset") || name.eq_ignore_ascii_case("imagesrcset")
+    {
+        policy.allows_srcset(kind, value)
+    } else {
+        policy.allows(kind, value)
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(Violation::UnsafeUrl {
+            attr: name.into(),
+            value: value.chars().take(80).collect(),
+        })
+    }
+}
+
+pub(crate) fn check_style_element(
+    e: &crate::node::Element,
+    policy: &ResourcePolicy,
+) -> Result<(), Violation> {
+    let mut css = String::new();
+    for child in &e.children {
+        match child {
+            crate::node::Node::Text(text) => css.push_str(text),
+            _ => {
+                return Err(Violation::UnsafeStyle(
+                    "elemen <style> hanya boleh berisi teks".into(),
+                ))
+            }
+        }
+    }
+    policy
+        .validate_css(&css)
+        .map_err(|e| Violation::UnsafeStyle(e.to_string()))
+}
+
+fn block(e: &mut crate::node::Element) {
+    e.tag = BLOCKED_TAG.into();
+    e.attrs.clear();
+    e.listeners.clear();
+    e.children.clear();
+}
+
+/// Terapkan kebijakan pada satu elemen: tag/atribut terlarang dibuang,
+/// resource eksternal yang tidak diizinkan dihapus, dan `<style>` yang berisi
+/// resource terlarang diganti [`BLOCKED_TAG`]. Setiap pelanggaran dilaporkan
+/// lewat `diag`.
+pub(crate) fn sanitize_with(e: &mut crate::node::Element, policy: &ResourcePolicy) {
     if let Err(v) = check_tag(&e.tag) {
         report(&v);
-        e.tag = BLOCKED_TAG.into();
-        e.attrs.clear();
-        e.listeners.clear();
-        e.children.clear();
+        block(e);
         return;
     }
-    e.attrs.retain(|(n, v)| match check_attr(n, v) {
-        Ok(()) => true,
-        Err(v) => {
+    let tag = e.tag.to_ascii_lowercase();
+    if tag == "style" {
+        if let Err(v) = check_style_element(e, policy) {
             report(&v);
-            false
+            block(e);
+            return;
         }
-    });
+    }
+    let attrs = e.attrs.clone();
+    e.attrs.retain(
+        |(n, v)| match check_attr_for_element(&tag, &attrs, n, v, policy) {
+            Ok(()) => true,
+            Err(v) => {
+                report(&v);
+                false
+            }
+        },
+    );
 }

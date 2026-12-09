@@ -42,16 +42,35 @@ enum UserEvent {
 
 const BASE_CSS: &str = "html,body{margin:0;padding:0}";
 
+fn escape_attr(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
 fn page(config: &Config, initial: &str) -> String {
+    let css = if config
+        .resource_policy
+        .validate_css_trusted(&config.css)
+        .is_ok()
+    {
+        config.css.replace("</", "<\\/")
+    } else {
+        diag::warn_once("native: CSS aplikasi ditolak oleh ResourcePolicy");
+        String::new()
+    };
+    let csp = escape_attr(&config.resource_policy.csp());
     format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">\
+<meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\">\
 <style>{BASE_CSS}{css}</style></head><body><div id=\"app\"></div><script>{js}\n\
 nusa.mount(document.getElementById('app'));\
 nusa.send=function(m){{window.ipc.postMessage(m)}};nusa.urlSync=false;nusa.externalLinks=true;\
 window.addEventListener('error',function(e){{nusa.send('0\\x1fjs-error\\x1f0\\x1f\\x1f'+e.message+' @'+e.lineno)}});\
 nusa.apply({initial});nusa.start();nusa.send(\"0\\x1fready\\x1f0\\x1f\\x1f\");</script></body></html>",
-        css = config.css.replace("</", "<\\/"),
         js = wire::INTERPRETER_JS,
     )
 }
@@ -581,8 +600,11 @@ where
 
     // Hook on_mount menunggu event "ready" dari halaman: patch awal
     // disisipkan ke HTML dan diterapkan sebelum skrip lain berjalan.
-    let driver =
-        Driver::new(Runtime::with_setup(setup), WebviewRenderer::default()).wait_for_ready();
+    let driver = Driver::new(
+        Runtime::with_setup(setup).with_resource_policy(config.resource_policy.clone()),
+        WebviewRenderer::default(),
+    )
+    .wait_for_ready();
     let initial = wire::patches_to_json(&driver.initial_patches());
 
     let window = WindowBuilder::new()
@@ -744,6 +766,30 @@ impl Renderer for WebviewRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use transcendence_core::resource::ResourceKind;
+
+    #[test]
+    fn page_has_csp_and_blocks_external_css_by_default() {
+        let config = Config::new("csp").css("body{background:url(https://attacker.example/x.png)}");
+        let html = page(&config, "[]");
+        assert!(html.contains("Content-Security-Policy"), "{html}");
+        assert!(html.contains("default-src 'none'"), "{html}");
+        assert!(
+            !html.contains("attacker.example"),
+            "CSS eksternal harus ditolak"
+        );
+
+        let config = Config::new("csp")
+            .css("body{background:url(https://cdn.example.com/x.png)}")
+            .allow_origin(ResourceKind::Image, "https://cdn.example.com")
+            .unwrap();
+        let html = page(&config, "[]");
+        assert!(html.contains("https://cdn.example.com/x.png"), "{html}");
+        assert!(
+            html.contains("img-src 'self' data: https://cdn.example.com"),
+            "{html}"
+        );
+    }
     use transcendence_core::storage::Backend;
 
     fn tmpdir(name: &str) -> PathBuf {

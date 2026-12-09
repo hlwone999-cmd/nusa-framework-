@@ -42,3 +42,6 @@ ada cara merender aplikasi untuk route tertentu tanpa mengubah route aplikasi la
   mode ketat), di DOM maupun SSR.
 * Daftar pola `style` adalah *denylist* untuk vektor eksekusi skrip yang dikenal, bukan
   sanitasi CSS penuh (mis. `url()` ke domain luar tetap diizinkan).
+* **Pembaruan Phase 2/ADR-024:** resource eksternal kini default-deny dan CSS
+  divalidasi dengan tokenizer; `url()` ke domain luar hanya boleh untuk origin yang
+  didaftarkan eksplisit. Teks di atas dipertahankan sebagai histori.
