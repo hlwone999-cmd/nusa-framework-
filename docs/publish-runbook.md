@@ -31,8 +31,12 @@ laporan audit eksternal (2026-12-10) dan melengkapi
 2. Semua perbaikan pra-publish sudah tuntas di komit rilis: AUD-01..04
    (CSP, dev server, CI hardening, metadata docs.rs), AUD-08 (sinkron versi
    docstring), AUD-12 (SECURITY.md).
-3. CI hijau di komit rilis (ci.yml, supply-chain.yml, release.yml).
-4. Dry-run final: `cargo publish --workspace --dry-run` (bagian dari
+3. **Teks publik jujur soal CSP (AUD-01):** description crate dan README
+   **tidak boleh** mengklaim "mengeksekusi tanpa `unsafe-inline`". Gunakan
+   frasa dari [csp.md](csp.md): *resource eksternal default-deny; eval kode
+   tepercaya via `js::eval`; CSP ketat menyusul.*
+4. CI hijau di komit rilis (ci.yml, supply-chain.yml, release.yml).
+5. Dry-run final: `cargo publish --workspace --dry-run` (bagian dari
    `scripts/check-distribution.sh`) lulus.
 
 ## Langkah 1 — Pemeriksaan ulang nama (AUD-05)
