@@ -26,5 +26,6 @@
 | [022](022-public-crates-and-msrv.md) | Enam crate publik (D11) dan hasil uji MSRV | Accepted |
 | [023](023-third-party-notices.md) | Notice pihak ketiga per target: `transcendence licenses`, cargo-about 0.9.3 dipatok (TD-37) | Accepted untuk Tahap 0–4; target Apple diblokir (K1) |
 | [024](024-resource-policy-csp.md) | Resource eksternal default-deny, allowlist origin, validasi CSS, dan CSP (D15-b / SF-06) | Accepted (Phase 2) |
+| [025](025-language-policy.md) | Kebijakan bahasa teks pengguna: README/description EN + `README.id.md`, pesan runtime ID untuk 0.1.0 (R7 / AUD-13) | Accepted (remediasi audit 2026-12-10) |
 
 **Proposed** = perlu persetujuan pemilik proyek sebelum diimplementasikan.

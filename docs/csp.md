@@ -59,6 +59,17 @@ meta (tanpa `frame-ancestors`).
 refactor SF-07/D15-c. Jangan menghapusnya tanpa mengganti mekanisme bootstrap/eval,
 karena aplikasi native/web akan berhenti berjalan.
 
+Sejak remediasi AUD-01, skrip muat-ulang dev server (`transcendence serve` /
+`dev web`) tidak lagi disisipkan sebagai skrip inline: server menyajikannya
+sebagai berkas eksternal same-origin `/__nusa/reload.js` yang diizinkan oleh
+`script-src 'self'`. Halaman dev dengan itu tidak menambah kebutuhan
+`'unsafe-inline'`; dua kompatibilitas di atas tetap dipertahankan sampai
+refactor SF-07/D15-c.
+
+**Wajib saat publikasi (AUD-01):** teks crates.io dan README tidak boleh
+mengklaim "mengeksekusi tanpa `unsafe-inline`". Frasa yang benar: *resource
+eksternal default-deny; eval kode tepercaya via `js::eval`; CSP ketat menyusul.*
+
 ### Batas platform
 
 Verifikasi CSP saat ini: **Linux/Chromium**. WebView2 (Windows), WKWebView

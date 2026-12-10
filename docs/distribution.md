@@ -6,6 +6,8 @@ dan [ADR-019](adr/019-phase5-owner-decisions.md).
 
 **Belum ada yang dipublikasikan.** Publish sungguhan butuh persetujuan terpisah
 dari pemilik proyek. Lisensi sudah diputuskan (lihat [Lisensi](#lisensi)).
+Prosedur hari-H tersedia di [publish-runbook.md](publish-runbook.md)
+(AUD-05: pemeriksaan nama, AUD-14: urutan publish lockstep).
 
 ## Nama package
 
