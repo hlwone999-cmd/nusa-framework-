@@ -67,12 +67,10 @@ const MAX_ACTIVE_CONNS: usize = 64;
 fn host_allowed(host: &str, port: u16) -> bool {
     let h = host.trim();
     let h = h.strip_suffix('.').unwrap_or(h); // bentuk FQDN "localhost."
-    let (name, port_part) = h
-        .rsplit_once(':')
-        .map_or((h, None), |(n, p)| (n, Some(p)));
+    let (name, port_part) = h.rsplit_once(':').map_or((h, None), |(n, p)| (n, Some(p)));
     let port_ok = match port_part {
         None => true,
-        Some(p) => p.parse().map_or(false, |v: u16| v == port),
+        Some(p) => p.parse().is_ok_and(|v: u16| v == port),
     };
     port_ok
         && matches!(
@@ -166,7 +164,7 @@ pub fn serve_with_policy(
     for stream in listener.incoming().flatten() {
         let Some(guard) = acquire_conn(&active) else {
             // Penuh (AUD-02): tolak tanpa membuat thread baru.
-            let _ = respond(
+            respond(
                 &stream,
                 "503 Service Unavailable",
                 "text/plain",
@@ -254,7 +252,7 @@ fn handle(
             .eq_ignore_ascii_case("host")
             .then(|| v.trim().to_ascii_lowercase())
     });
-    if !host.map_or(false, |h| host_allowed(&h, port)) {
+    if !host.is_some_and(|h| host_allowed(&h, port)) {
         return respond(
             stream,
             "421 Misdirected Request",
@@ -445,10 +443,7 @@ mod tests {
         assert!(acquire_conn(&active).is_none(), "harus penuh");
         drop(guards.pop());
         let again = acquire_conn(&active);
-        assert!(
-            again.is_some(),
-            "slot terbuka lagi setelah koneksi selesai"
-        );
+        assert!(again.is_some(), "slot terbuka lagi setelah koneksi selesai");
         assert_eq!(active.load(Ordering::SeqCst), MAX_ACTIVE_CONNS);
         drop(again);
     }
@@ -461,7 +456,11 @@ mod tests {
         fs::write(base.join("index.html"), "halo").unwrap();
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let root = base.clone();
+        // Kanonikalisasi seperti produksi (serve_with_policy): di macOS/Windows
+        // jalur mentah bisa berbeda dari jalur kanonikal (symlink /var, nama
+        // pendek 8.3), sehingga `file.starts_with(root)` di resolve_path
+        // gagal bila root tidak dikanonikalisasi lebih dulu.
+        let root = base.canonicalize().unwrap();
         std::thread::spawn(move || {
             for s in listener.incoming().flatten() {
                 handle(&s, &root, None, "default-src 'none'", port);
@@ -474,20 +473,25 @@ mod tests {
             BufReader::new(c).read_to_string(&mut r).unwrap();
             r
         };
+        let jawab_baik = ask(&format!("127.0.0.1:{port}"));
         assert!(
-            ask(&format!("127.0.0.1:{port}")).starts_with("HTTP/1.1 200"),
-            "host loopback harus diterima"
+            jawab_baik.starts_with("HTTP/1.1 200"),
+            "host loopback harus diterima, dapat: {jawab_baik}"
         );
+        let jawab_jahat = ask("evil.example.com");
         assert!(
-            ask("evil.example.com").starts_with("HTTP/1.1 421"),
-            "host asing harus ditolak 421"
+            jawab_jahat.starts_with("HTTP/1.1 421"),
+            "host asing harus ditolak 421, dapat: {jawab_jahat}"
         );
         let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
     fn reload_route_serves_external_script() {
-        assert!(!RELOAD_JS.contains("<script>"), "skrip tidak boleh inline lagi");
+        assert!(
+            !RELOAD_JS.contains("<script>"),
+            "skrip tidak boleh inline lagi"
+        );
         assert!(RELOAD_TAG.contains("src=\"/__nusa/reload.js\""));
         assert!(RELOAD_JS.contains("fetch('/__nusa/version')"));
     }
