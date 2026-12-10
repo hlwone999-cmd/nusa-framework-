@@ -20,3 +20,11 @@ transcendence-core.workspace = true
 tao = "0.38"
 wry = "0.58"
 ureq = { version = "3.5", optional = true }
+
+# AUD-04: sandbox docs.rs tidak punya pustaka GTK/WebKitGTK; build-script tao/wry
+# menjalankan pkg-config gtk3/webkit2gtk dan gagal di target host. Target wasm32
+# memakai backend wasm tao/wry (web-sys murni), dan no-default-features mematikan
+# feature `http` agar ureq tidak ikut ditarik saat build dokumentasi.
+[package.metadata.docs.rs]
+no-default-features = true
+targets = ["wasm32-unknown-unknown"]

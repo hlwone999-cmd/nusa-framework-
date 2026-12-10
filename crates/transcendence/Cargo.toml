@@ -22,3 +22,10 @@ transcendence-native.workspace = true
 
 [dev-dependencies]
 trybuild = "1.0.126"
+
+# AUD-04: sandbox docs.rs tidak punya pustaka sistem GTK/WebKitGTK, sehingga
+# build default (x86_64-linux) akan menarik `transcendence-native` (tao/wry)
+# dan gagal. Target wasm32 membuat cfg(target_arch = "wasm32") aktif sehingga
+# renderer web (web-sys murni) yang dikompilasi; backend native terlewat.
+[package.metadata.docs.rs]
+targets = ["wasm32-unknown-unknown"]
