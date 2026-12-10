@@ -102,17 +102,17 @@ Audit independen atas basis komit `a192aae` menghasilkan 15 temuan
 | AUD-01 | T | resource.rs (csp) | CSP masih `unsafe-inline` + `unsafe-eval` (SF-07); satu-satunya celah eksekusi skrip yang disengaja. | Terbuka (Fase 5) |
 | AUD-02 | T | cli/serve.rs | Dev server tanpa validasi header Host (SF-10, DNS rebinding) + thread per koneksi tanpa batas. | Terbuka (Fase 5) |
 | AUD-03 | T | .github/workflows | ci.yml dan supply-chain.yml tanpa blok `permissions`; action dipatok tag bukan SHA (A-01/A-02); token di URL remote checkout (A-03). | **Selesai** (Fase 3): `permissions: contents: read` di level ketiga workflow, semua action dipatok commit SHA penuh. Token pada checkout manual tetap diperlukan untuk checkout SHA-256 (T2), tetapi dampaknya kini minimal karena token hanya baca. |
-| AUD-04 | T | Cargo.toml (native + facade) | Dokumentasi docs.rs kemungkinan gagal build untuk `transcendence-native` dan `transcendence` (tao/wry butuh GTK). | Terbuka (Fase 4) |
-| AUD-05 | M | crates.io | Keenam nama tersedia tetapi tidak dicadangkan; risiko name-squatting sebelum hari-H. | Terbuka (Fase 4: runbook cadangan nama) |
+| AUD-04 | T | Cargo.toml (native + facade) | Dokumentasi docs.rs kemungkinan gagal build untuk `transcendence-native` dan `transcendence` (tao/wry butuh GTK). | **Selesai** (Fase 4): blok `[package.metadata.docs.rs]` pada kedua crate — target `wasm32-unknown-unknown` (renderer web yang dikompilasi), native tambah `no-default-features` agar `http`/ureq terlewat. Pantau build docs.rs pertama di hari rilis (Langkah 4 runbook). |
+| AUD-05 | M | crates.io | Keenam nama tersedia tetapi tidak dicadangkan; risiko name-squatting sebelum hari-H. | **Selesai** (Fase 4): runbook [publish-runbook.md](publish-runbook.md) — crates.io tidak bisa mencadangkan nama tanpa publish, mitigasinya cek ulang 404 pada hari-H (Langkah 1) dan publish sesegera mungkin setelah pra-syarat. |
 | AUD-06 | M | native/origin.rs | Origin pinning TOFU + IPC main-frame baru terverifikasi di WebKitGTK (SF-11, P8-P10). | Terbuka (butuh pengujian runtime; lihat P8) |
 | AUD-07 | M | platform | Windows/macOS baru build + unit test; runtime belum pernah diuji (P4). | Terbuka (butuh pengujian runtime; lihat P4) |
-| AUD-08 | L | core/wire.rs | Docstring menyebut versi "0.3" padahal workspace 0.1.0. | Terbuka (Fase 6) |
+| AUD-08 | L | core/wire.rs | Docstring menyebut versi "0.3" padahal workspace 0.1.0. | **Selesai** (Fase 4): docstring `decode_event` kini "Sejak 0.1" (R6). |
 | AUD-09 | L | core/js/nusa.js | Lapis kedua JS tidak menerapkan ResourcePolicy (bergantung CSP meta); batasan untuk renderer pihak ketiga belum didokumentasikan. | Terbuka (Fase 6) |
 | AUD-10 | L | native lib.rs | `mailto:` lolos dengan `%0d%0a` ter-encode (injeksi header klien mail); dekode lalu tolak karakter kontrol. | Terbuka (Fase 6) |
 | AUD-11 | L | native lib.rs | `data_dir(app_id)` tanpa sanitasi segmen (`..` lolos). | Terbuka (Fase 6) |
 | AUD-12 | M | repo root | Belum ada SECURITY.md, CONTRIBUTING.md, template issue; belum ada jalur laporan kerentanan privat. | **Selesai** (Fase 2, komit 8a60016) |
 | AUD-13 | M | seluruh UX | Semua teks pengguna berbahasa Indonesia; perlu keputusan bahasa (EN/dwibahasa) sebelum menghadap audiens global. | Terbuka (Fase 6: ADR-025) |
-| AUD-14 | I | Cargo.toml workspace | Lockstep `=0.1.0`: setiap rilis = 6 publish berurutan; yank satu crate memengaruhi seluruh set. | Terbuka (dicatat di runbook publish, Fase 4) |
+| AUD-14 | I | Cargo.toml workspace | Lockstep `=0.1.0`: setiap rilis = 6 publish berurutan; yank satu crate memengaruhi seluruh set. | **Selesai** (Fase 4): dicatat di [publish-runbook.md](publish-runbook.md) (konteks AUD-14, urutan publish, kebijakan yank). |
 | AUD-15 | I | repo | Nama repo `nusa-framework-` (hyphen akhir) janggal; description/topics belum optimal. | Terbuka (aksi pengaturan GitHub, bukan komit) |
 
 ## Di luar cakupan 1.0 (disengaja)
