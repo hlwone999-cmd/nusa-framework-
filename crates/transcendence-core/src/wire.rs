@@ -225,7 +225,7 @@ pub fn report_event_error(e: &EventError) {
 }
 
 /// Urai pesan event dari interpreter JS. Mengembalikan `None` jika rusak.
-/// Sejak 0.3 sama ketatnya dengan [`parse_event`]; pakai itu bila alasan
+/// Sejak 0.1 sama ketatnya dengan [`parse_event`]; pakai itu bila alasan
 /// penolakan dibutuhkan.
 pub fn decode_event(msg: &str) -> Option<(NodeId, Event)> {
     parse_event(msg).ok()
