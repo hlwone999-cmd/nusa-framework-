@@ -78,11 +78,17 @@ nusa.apply({initial});nusa.start();nusa.send(\"0\\x1fready\\x1f0\\x1f\\x1f\");</
 /// Folder data aplikasi untuk platform saat ini. Bisa ditimpa dengan
 /// variabel lingkungan `NUSA_DATA_DIR`.
 ///
+/// `app_id` disanitasi defensif ([`safe_data_segment`]) agar tidak bisa
+/// mengubah jalur keluar dari folder dasar (AUD-11). `Config::validate()`
+/// sudah menolak `app_id` semacam itu sejak awal - ini pertahanan kedua
+/// untuk pemanggilan `data_dir` langsung.
+///
 /// Di Android, folder ini adalah `/data/data/<app_id>/files`, sehingga
 /// `Config::app_id` harus sama dengan nama paket aplikasi.
 pub fn data_dir(app_id: &str) -> PathBuf {
+    let app_id = safe_data_segment(app_id);
     if let Some(d) = std::env::var_os("NUSA_DATA_DIR") {
-        return PathBuf::from(d).join(app_id);
+        return PathBuf::from(d).join(&app_id);
     }
     let home = || {
         std::env::var_os("HOME")
@@ -103,7 +109,33 @@ pub fn data_dir(app_id: &str) -> PathBuf {
             .map(PathBuf::from)
             .unwrap_or_else(|| home().join(".local/share"))
     };
-    base.join(app_id)
+    base.join(&app_id)
+}
+
+/// Sanitasi `app_id` menjadi satu segmen nama folder yang aman (AUD-11).
+/// Karakter di luar `A-Za-z0-9._-` dipetakan ke `_`; bila hasilnya kosong,
+/// tidak diawali huruf/angka, atau memuat segmen titik kosong (`..`/`.`),
+/// seluruh `app_id` diganti `app` agar jalur tidak bisa keluar dari folder
+/// dasar.
+fn safe_data_segment(app_id: &str) -> String {
+    let cleaned: String = app_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let risky = cleaned.is_empty()
+        || !cleaned.starts_with(|c: char| c.is_ascii_alphanumeric())
+        || cleaned.split('.').any(|seg| seg.is_empty());
+    if risky {
+        "app".to_string()
+    } else {
+        cleaned
+    }
 }
 
 /// Penyimpanan key-value dalam satu file teks (`storage.tsv`). Lihat ADR-013
@@ -506,7 +538,8 @@ fn fetch_blocking(_req: Request, _token: &CancelToken) -> Result<Response, HttpE
 pub const OPEN_URL_SCHEMES: &[&str] = &["http", "https", "mailto"];
 
 /// Periksa URL untuk [`open_url`]: skema harus ada di [`OPEN_URL_SCHEMES`],
-/// tanpa karakter kontrol/spasi, dan tidak diawali `-` (bukan opsi program).
+/// tanpa karakter kontrol/spasi, tidak diawali `-` (bukan opsi program),
+/// dan tanpa karakter kontrol ter-encode persen (AUD-10).
 pub fn check_open_url(url: &str) -> Result<(), String> {
     if url.is_empty() || url.len() > 8192 {
         return Err("URL kosong atau terlalu panjang".into());
@@ -516,6 +549,14 @@ pub fn check_open_url(url: &str) -> Result<(), String> {
         .any(|c| c.is_control() || c.is_whitespace() || c == '"' || c == '^' || c == '`')
     {
         return Err("URL berisi spasi, karakter kontrol, atau karakter terlarang".into());
+    }
+    // AUD-10: CRLF ter-encode persen (%0d/%0a pada mailto:) lolos pemeriksaan
+    // literal dan didekode klien mail - potensi injeksi header/subjek.
+    // Dekode persen lalu tolak bila hasilnya memuat karakter kontrol.
+    if let Some(decoded) = percent_decode_bytes(url) {
+        if decoded.iter().any(|&b| b < 0x20 || b == 0x7f) {
+            return Err("URL memuat karakter kontrol ter-encode (mis. %0d/%0a)".into());
+        }
     }
     let scheme = url
         .split_once(':')
@@ -531,6 +572,25 @@ pub fn check_open_url(url: &str) -> Result<(), String> {
         return Err("URL http(s) harus berbentuk http(s)://host".into());
     }
     Ok(())
+}
+
+/// Decode persen sederhana `%XX` menjadi byte. `None` bila encoding rusak.
+/// Bekerja pada byte sehingga hasil yang bukan UTF-8 pun tetap bisa diperiksa.
+fn percent_decode_bytes(s: &str) -> Option<Vec<u8>> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    Some(out)
 }
 
 /// Buka URL di aplikasi bawaan sistem (browser/email). Hanya `http`, `https`,
@@ -930,8 +990,19 @@ mod tests {
             "ms-settings:",
             "smb://host/share",
             "https://a^b",
+            // AUD-10: kontrol ter-encode persen ditolak.
+            "mailto:halo@contoh.id?subject=Hai%0d%0aBcc:korban@contoh.id",
+            "mailto:halo@contoh.id?subject=%0AInjeksi",
+            "https://a%0ab",
         ] {
             assert!(check_open_url(bad).is_err(), "{bad:?}");
+        }
+        // Persen yang bukan kontrol tetap lolos.
+        for ok in [
+            "mailto:halo@contoh.id?subject=Hai%20Ada",
+            "https://contoh.id/jalur%2Fsub",
+        ] {
+            assert!(check_open_url(ok).is_ok(), "{ok}");
         }
     }
 
@@ -941,6 +1012,33 @@ mod tests {
         assert_eq!(
             data_dir("com.contoh.app"),
             PathBuf::from("/tmp/nusa-data/com.contoh.app")
+        );
+    }
+
+    #[test]
+    fn data_dir_sanitizes_dangerous_segments() {
+        std::env::set_var("NUSA_DATA_DIR", "/tmp/nusa-data");
+        for bad in [
+            "..",
+            ".",
+            "a/../../b",
+            "..\\..\\x",
+            "",
+            "com..contoh",
+            ".hidden",
+            "/etc",
+        ] {
+            let d = data_dir(bad);
+            assert_eq!(
+                d.file_name().and_then(|s| s.to_str()),
+                Some("app"),
+                "{bad:?} -> {d:?}"
+            );
+        }
+        // Karakter ilegal dipetakan, bukan ditolak, bila aman.
+        assert_eq!(
+            data_dir("aplikasi kita!"),
+            PathBuf::from("/tmp/nusa-data/aplikasi_kita_")
         );
     }
 

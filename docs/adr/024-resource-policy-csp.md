@@ -56,3 +56,18 @@ dev server, dokumentasi integrasi SSR, serta kompatibilitas sementara
   bootstrap inline dan `js::eval`; itu pekerjaan SF-07/D15-c.
 - SSR tidak mengirim header; host wajib memasang `Content-Security-Policy` dari
   `ResourcePolicy::csp_header()` (lihat `docs/csp.md`).
+
+## Batasan lapis JS (AUD-09, remediasi 2026-12-10)
+
+Lapis kedua JavaScript (`js/nusa.js`) menyalin kebijakan tag/atribut/URL dari
+Rust, tetapi **tidak** menerapkan `ResourcePolicy` (allowlist origin).
+Pencegahan resource eksternal di jalur DOM sepenuhnya bergantung pada meta CSP
+yang disuntik renderer bawaan. Untuk renderer bawaan ini cukup (CSP selalu
+ada), tetapi pihak ketiga yang memakai protokol patch langsung tanpa meta CSP
+tidak tertahan di lapisan JS: `img src` eksternal tetap lolos pada level
+`nusa.js`.
+
+Konsekuensi bagi renderer pihak ketiga: wajib menyuntikkan meta CSP dari
+`ResourcePolicy::csp()` sendiri sebelum memuat halaman. Batasan ini juga
+berlaku pada skrip muat-ulang dev server yang kini eksternal
+(`/__nusa/reload.js`), yang hanya diizinkan oleh `script-src 'self'`.

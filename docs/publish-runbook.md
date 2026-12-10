@@ -35,8 +35,12 @@ laporan audit eksternal (2026-12-10) dan melengkapi
    **tidak boleh** mengklaim "mengeksekusi tanpa `unsafe-inline`". Gunakan
    frasa dari [csp.md](csp.md): *resource eksternal default-deny; eval kode
    tepercaya via `js::eval`; CSP ketat menyusul.*
-4. CI hijau di komit rilis (ci.yml, supply-chain.yml, release.yml).
-5. Dry-run final: `cargo publish --workspace --dry-run` (bagian dari
+4. **Kebijakan bahasa (AUD-13, [ADR-025](adr/025-language-policy.md)):**
+   README akar dan description keenam crate berbahasa Inggris,
+   `README.id.md` tersedia, dan catatan gaya pesan runtime Indonesia
+   ditulis di README sebelum publish.
+5. CI hijau di komit rilis (ci.yml, supply-chain.yml, release.yml).
+6. Dry-run final: `cargo publish --workspace --dry-run` (bagian dari
    `scripts/check-distribution.sh`) lulus.
 
 ## Langkah 1 — Pemeriksaan ulang nama (AUD-05)
