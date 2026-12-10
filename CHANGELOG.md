@@ -6,6 +6,47 @@ Perubahan yang merusak kompatibilitas ditandai **[breaking]** dan dijelaskan di
 
 ## [Unreleased] — Fase 5A: distribusi dan nama Transcendence
 
+### Keamanan (remediasi audit eksternal 2026-12-10 — AUD-01..AUD-15)
+
+Cabang `audit/remediasi-2026-12` menutup temuan laporan audit independen
+atas basis komit `a192aae`; status lengkap per temuan ada di
+[docs/known-issues.md](docs/known-issues.md).
+
+* **CI hardening (AUD-03):** `permissions: contents: read` di tingkat atas
+  ketiga workflow dan seluruh action dipatok commit SHA penuh (bukan
+  tag/branch) — ci.yml, supply-chain.yml, release.yml.
+* **Tata kelola (AUD-12):** SECURITY.md (jalur laporan kerentanan privat) dan
+  CONTRIBUTING.md.
+* **Dev server (AUD-02 / SF-10):** header Host wajib loopback
+  `localhost`/`127.0.0.1(:port)`; host lain ditolak **421** sehingga DNS
+  rebinding tidak bisa mengambil isi folder dist. Jumlah koneksi aktif
+  dibatasi 64; kelebihan ditolak **503** tanpa membuat thread baru.
+* **CSP (AUD-01 / SF-07, dikurangi):** skrip muat-ulang dev server tidak lagi
+  inline — disajikan sebagai berkas eksternal same-origin `/__nusa/reload.js`.
+  `'unsafe-inline'`/`'unsafe-eval'` untuk bootstrap inline dan `js::eval`
+  tetap kompatibilitas sementara (refactor nonce/hash dijadwalkan
+  pasca-rilis); frasa CSP yang jujur kini wajib di teks crates.io/README
+  (lihat `docs/csp.md` dan runbook publish).
+* **docs.rs (AUD-04):** blok `[package.metadata.docs.rs]` pada `transcendence`
+  dan `transcendence-native` (target `wasm32-unknown-unknown`; native tanpa
+  fitur `http`) sehingga build dokumentasi tidak lagi menarik tao/wry/GTK.
+* **Publish hari-H (AUD-05, AUD-14):** runbook baru
+  [docs/publish-runbook.md](docs/publish-runbook.md) — pemeriksaan ulang
+  ketersediaan nama, urutan publish enam crate lockstep `=0.1.0`, tag +
+  GitHub Release manual, konsekuensi yank.
+* **Native (AUD-10):** `open_url` menolak karakter kontrol ter-encode persen
+  (`%0d`/`%0a`) — celah injeksi header pada klien mail via `mailto:` ditutup.
+* **Native (AUD-11):** `data_dir` men-sanitasi `app_id` — segmen `..`/`.` dan
+  karakter ilegal tidak bisa mengeluarkan jalur dari folder data.
+* **Dokumentasi (AUD-08, AUD-09):** docstring `wire.rs` disinkronkan ke 0.1;
+  batasan lapis JS (ResourcePolicy) didokumentasikan di ADR-024.
+* **Kebijakan bahasa (AUD-13):** ADR-025 — README/description crate bahasa
+  Inggris + `README.id.md`, pesan runtime Indonesia untuk 0.1.0, migrasi
+  pesan error ke bahasa Inggris di 0.2.0.
+* **Masih terbuka (bukan perubahan kode):** AUD-06/AUD-07 verifikasi runtime
+  Windows/macOS (butuh mesin uji), AUD-15 penataan repo GitHub (nama,
+  description, topics) — dijalankan lewat pengaturan GitHub.
+
 ### Keamanan (remediasi Phase 2 — SF-06)
 
 * **[breaking]** Resource eksternal kini **ditolak secara default** di HTML dan CSS.
