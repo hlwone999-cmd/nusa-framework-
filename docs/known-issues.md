@@ -90,6 +90,31 @@ Direkomendasikan, tidak memblokir Fase 4.
 | T10 | Tes waktu nyata `timers::one_thread_drives_many_timers_at_their_own_rate` bergantung pada penjadwalan OS; runner macOS CI pernah hanya memberi 7 tick 10 ms dalam 400 ms (CI 47611231692). | Batas bawah dilonggarkan (≥ 3); batas atas dan urutan relatif tetap ketat | Terbuka (pantau) |
 | T11 | CLI panic "failed printing to stdout: Broken pipe" (kode 101) bila stdout/stderr ditutup pembacanya, mis. `transcendence info \| head -1` (ada sejak Fase 4; vault KB-14). | Semua output CLI lewat `outln!`/`errln!` (`src/out.rs`): hanya `BrokenPipe` yang diabaikan; error tulis lain dilaporkan sekali ke stderr dan kode keluar 0 menjadi 1. Tes `tests/broken_pipe.rs` (pipe ditutup sebelum proses berjalan; `/dev/full` di Linux) dan unit test `out::tests` | Diperbaiki |
 
+## Temuan audit eksternal (2026-12-10)
+
+Audit independen atas basis komit `a192aae` menghasilkan 15 temuan
+(AUD-01..AUD-15). Sev: **T** = tinggi (blokir publish), **M** = menengah,
+**L** = rendah, **I** = info. Remediasi dijalankan bertahap di cabang
+`audit/remediasi-2026-12` dan tabel ini diperbarui seiring berjalan.
+
+| ID | Sev | Lokasi | Temuan | Status |
+|---|---|---|---|---|
+| AUD-01 | T | resource.rs (csp) | CSP masih `unsafe-inline` + `unsafe-eval` (SF-07); satu-satunya celah eksekusi skrip yang disengaja. | Terbuka (Fase 5) |
+| AUD-02 | T | cli/serve.rs | Dev server tanpa validasi header Host (SF-10, DNS rebinding) + thread per koneksi tanpa batas. | Terbuka (Fase 5) |
+| AUD-03 | T | .github/workflows | ci.yml dan supply-chain.yml tanpa blok `permissions`; action dipatok tag bukan SHA (A-01/A-02); token di URL remote checkout (A-03). | **Selesai** (Fase 3): `permissions: contents: read` di level ketiga workflow, semua action dipatok commit SHA penuh. Token pada checkout manual tetap diperlukan untuk checkout SHA-256 (T2), tetapi dampaknya kini minimal karena token hanya baca. |
+| AUD-04 | T | Cargo.toml (native + facade) | Dokumentasi docs.rs kemungkinan gagal build untuk `transcendence-native` dan `transcendence` (tao/wry butuh GTK). | Terbuka (Fase 4) |
+| AUD-05 | M | crates.io | Keenam nama tersedia tetapi tidak dicadangkan; risiko name-squatting sebelum hari-H. | Terbuka (Fase 4: runbook cadangan nama) |
+| AUD-06 | M | native/origin.rs | Origin pinning TOFU + IPC main-frame baru terverifikasi di WebKitGTK (SF-11, P8-P10). | Terbuka (butuh pengujian runtime; lihat P8) |
+| AUD-07 | M | platform | Windows/macOS baru build + unit test; runtime belum pernah diuji (P4). | Terbuka (butuh pengujian runtime; lihat P4) |
+| AUD-08 | L | core/wire.rs | Docstring menyebut versi "0.3" padahal workspace 0.1.0. | Terbuka (Fase 6) |
+| AUD-09 | L | core/js/nusa.js | Lapis kedua JS tidak menerapkan ResourcePolicy (bergantung CSP meta); batasan untuk renderer pihak ketiga belum didokumentasikan. | Terbuka (Fase 6) |
+| AUD-10 | L | native lib.rs | `mailto:` lolos dengan `%0d%0a` ter-encode (injeksi header klien mail); dekode lalu tolak karakter kontrol. | Terbuka (Fase 6) |
+| AUD-11 | L | native lib.rs | `data_dir(app_id)` tanpa sanitasi segmen (`..` lolos). | Terbuka (Fase 6) |
+| AUD-12 | M | repo root | Belum ada SECURITY.md, CONTRIBUTING.md, template issue; belum ada jalur laporan kerentanan privat. | **Selesai** (Fase 2, komit 8a60016) |
+| AUD-13 | M | seluruh UX | Semua teks pengguna berbahasa Indonesia; perlu keputusan bahasa (EN/dwibahasa) sebelum menghadap audiens global. | Terbuka (Fase 6: ADR-025) |
+| AUD-14 | I | Cargo.toml workspace | Lockstep `=0.1.0`: setiap rilis = 6 publish berurutan; yank satu crate memengaruhi seluruh set. | Terbuka (dicatat di runbook publish, Fase 4) |
+| AUD-15 | I | repo | Nama repo `nusa-framework-` (hyphen akhir) janggal; description/topics belum optimal. | Terbuka (aksi pengaturan GitHub, bukan komit) |
+
 ## Di luar cakupan 1.0 (disengaja)
 
 * SSR tanpa hydration/streaming (ADR-006).

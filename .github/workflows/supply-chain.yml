@@ -10,6 +10,11 @@ on:
     - cron: "17 3 * * 1"
   workflow_dispatch:
 
+# AUD-03: token GitHub dibatasi `contents: read`, dan action dipatok ke commit
+# SHA penuh (bukan tag yang bisa digeser).
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -29,7 +34,7 @@ jobs:
           git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
           git fetch -q --depth 1 origin "${{ github.sha }}"
           git checkout -q FETCH_HEAD
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - name: Pasang cargo-deny dan cargo-audit (versi dipatok)
         run: |
           cargo install cargo-deny --version 0.22.3 --locked
