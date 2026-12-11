@@ -276,7 +276,9 @@ return [before, nav, frame, popup === null ? "popup-null" : "popup-ada", locatio
 /// yang sungguhan lewat `window.ipc.postMessage` — JSON terpotong, field tidak
 /// lengkap, id tidak valid, skema terlarang, kontrol biner, dan > 1 MiB.
 /// Semuanya harus ditolak terstruktur oleh decoder wire (`Incoming::Rejected`)
-/// tanpa panic; aplikasi tetap hidup (tests/e2e/ipc-malformed.py).
+/// dan dicatat handler native dengan hitungan berjalan (`[ipc] payload
+/// ditolak #N`) tanpa panic; aplikasi tetap hidup (tests/e2e/ipc-malformed.py
+/// menunggu hitungan #9 sebelum menutup aplikasi).
 #[cfg(not(target_arch = "wasm32"))]
 const IPC_MALFORMED_PROBE: &str = r#"
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));

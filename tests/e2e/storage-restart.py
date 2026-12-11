@@ -7,20 +7,46 @@ aplikasi dimulai ulang dengan NUSA_DATA_DIR yang sama — nilai harus bertahan.
 Prasyarat: Xvfb, python-xlib, `cargo build -p nusa-e2e-lifecycle`.
 Jalankan: python3 tests/e2e/storage-restart.py target/debug/nusa-e2e-lifecycle
 """
-import os, subprocess, sys, tempfile, time
+import os, select, shutil, subprocess, sys, tempfile, time
 from Xlib import X, display, protocol
 
 binary = sys.argv[1]
-data_dir = tempfile.mkdtemp(prefix="nusa-e2e-storage-")
-LOG = "/tmp/nusa-e2e-storage.log"
+# Data dir + log E2E di dalam satu direktori sementara yang dibersihkan di
+# akhir; data dir tetap dirandom per menjalankan agar run lama tak tercampur.
+tmp = tempfile.mkdtemp(prefix="nusa-e2e-storage-")
+data_dir = os.path.join(tmp, "data")
+LOG = os.path.join(tmp, "e2e.log")
 TITLE = "Nusa Lifecycle"
 
-xvfb = subprocess.Popen(["Xvfb", ":98", "-screen", "0", "800x600x24"],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-time.sleep(1)
+
+def start_xvfb():
+    """Mulai Xvfb pada display yang dipilih sendiri (`-displayfd`) supaya aman
+    dijalankan berdampingan dengan skrip X11 lain (tidak mematok :98/:99)."""
+    r, w = os.pipe()
+    xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(w), "-screen", "0",
+                             "800x600x24"],
+                            pass_fds=(w,), stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+    os.close(w)
+    num = ""
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        if xvfb.poll() is not None:
+            raise AssertionError("Xvfb keluar sebelum menyebut nomor display")
+        if select.select([r], [], [], 1)[0]:
+            num = os.read(r, 64).decode().strip()
+            if num:
+                break
+    os.close(r)
+    if not num.isdigit():
+        raise AssertionError(f"Xvfb tidak menyebut nomor display: {num!r}")
+    return xvfb, f":{num}"
+
+
+xvfb, disp = start_xvfb()
 app = None
 try:
-    d = display.Display(":98")
+    d = display.Display(disp)
     root = d.screen().root
     WM_DELETE = d.intern_atom("WM_DELETE_WINDOW")
     WM_PROTOCOLS = d.intern_atom("WM_PROTOCOLS")
@@ -84,13 +110,11 @@ try:
         assert code == 0, f"proses keluar dengan kode {code}, harus 0"
 
     def launch(scenario):
-        env = dict(os.environ, DISPLAY=":98", NUSA_DATA_DIR=data_dir,
+        env = dict(os.environ, DISPLAY=disp, NUSA_DATA_DIR=data_dir,
                    NUSA_E2E_LOG=LOG, NUSA_E2E_SCENARIO=scenario)
         return subprocess.Popen([binary], env=env)
 
     # --- Run 1: tulis nilai lewat storage sungguhan, tutup aplikasi ---
-    if os.path.exists(LOG):
-        os.remove(LOG)
     app = launch("storage-write")
     win = wait_window(app)
     line = wait_log("e2e:storage=written")
@@ -114,3 +138,4 @@ finally:
     if app is not None and app.poll() is None:
         app.kill()
     xvfb.kill()
+    shutil.rmtree(tmp, ignore_errors=True)

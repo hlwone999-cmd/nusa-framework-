@@ -2,28 +2,58 @@
 """Uji E2E desktop (Linux/X11) untuk gerbang IPC (5D, U6): halaman yang
 sungguhan mengirim payload IPC rusak/oversize lewat `window.ipc.postMessage`
 (JSON terpotong, field tidak lengkap, id tidak valid, skema terlarang, kontrol
-biner, > 1 MiB) — semuanya harus ditolak terstruktur oleh decoder wire
-(`Incoming::Rejected`), aplikasi tetap hidup, dan tetap bisa ditutup normal
-(exit 0).
+biner, > 1 MiB) — semuanya harus ditolak terstruktur oleh decoder wire.
+
+Bukti penolakan diambil dari DUA sisi:
+1. halaman: probe selesai dan mengirim 9/9 payload (`result=sent:9/9`);
+2. native: handler IPC mencatat tiap penolakan dengan hitungan berjalan
+   (diag → stderr, `[ipc] payload ditolak #N: <alasan>`); skrip menunggu
+   hitungan mencapai #9 SEBELUM menutup aplikasi, jadi payload 2 MiB benar-
+   benar sudah diproses. Setelah itu aplikasi tetap hidup dan tetap bisa
+   ditutup normal (exit 0).
 
 Prasyarat: Xvfb, python-xlib, `cargo build -p nusa-e2e-lifecycle`.
 Jalankan: python3 tests/e2e/ipc-malformed.py target/debug/nusa-e2e-lifecycle
 """
-import os, subprocess, sys, time
+import os, select, shutil, subprocess, sys, tempfile, time
 from Xlib import X, display, protocol
 
 binary = sys.argv[1]
-LOG = "/tmp/nusa-e2e-ipc.log"
-ERR = "/tmp/nusa-e2e-ipc.stderr"
+tmp = tempfile.mkdtemp(prefix="nusa-e2e-ipc-")
+LOG = os.path.join(tmp, "e2e.log")
+ERR = os.path.join(tmp, "stderr.log")
 TITLE = "Nusa Lifecycle"
 
-xvfb = subprocess.Popen(["Xvfb", ":99", "-screen", "0", "800x600x24"],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-time.sleep(1)
+
+def start_xvfb():
+    """Mulai Xvfb pada display yang dipilih sendiri (`-displayfd`) supaya aman
+    dijalankan berdampingan dengan skrip X11 lain (tidak mematok :98/:99)."""
+    r, w = os.pipe()
+    xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(w), "-screen", "0",
+                             "800x600x24"],
+                            pass_fds=(w,), stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+    os.close(w)
+    num = ""
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        if xvfb.poll() is not None:
+            raise AssertionError("Xvfb keluar sebelum menyebut nomor display")
+        if select.select([r], [], [], 1)[0]:
+            num = os.read(r, 64).decode().strip()
+            if num:
+                break
+    os.close(r)
+    if not num.isdigit():
+        raise AssertionError(f"Xvfb tidak menyebut nomor display: {num!r}")
+    return xvfb, f":{num}"
+
+
+xvfb, disp = start_xvfb()
 app = None
 errfile = None
 try:
-    d = display.Display(":99")
+    d = display.Display(disp)
     root = d.screen().root
     WM_DELETE = d.intern_atom("WM_DELETE_WINDOW")
     WM_PROTOCOLS = d.intern_atom("WM_PROTOCOLS")
@@ -76,27 +106,49 @@ try:
         isi = open(LOG).read() if os.path.exists(LOG) else "(kosong)"
         raise AssertionError(f"{prefix!r} tidak muncul dalam {timeout} dtk; log: {isi}")
 
-    if os.path.exists(LOG):
-        os.remove(LOG)
-    if os.path.exists(ERR):
-        os.remove(ERR)
+    def wait_rejections(n, timeout=60):
+        """Tunggu bukti penolakan dari sisi native: handler IPC mencatat tiap
+        payload ditolak dengan hitungan berjalan (diag → stderr)."""
+        lines = []
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            assert app.poll() is None, f"aplikasi keluar sendiri (kode {app.returncode})"
+            if os.path.exists(ERR):
+                with open(ERR, errors="replace") as f:
+                    lines = [l.strip() for l in f if "payload ditolak #" in l]
+                if len(lines) >= n:
+                    return lines
+            time.sleep(0.2)
+        raise AssertionError(
+            f"hanya {len(lines)} dari {n} penolakan native tercatat dalam "
+            f"{timeout} dtk; stderr terakhir:\n{err_tail()}")
+
+    def err_tail(limit=2000):
+        if not os.path.exists(ERR):
+            return "(stderr kosong)"
+        return open(ERR, errors="replace").read()[-limit:]
+
     errfile = open(ERR, "wb")
-    env = dict(os.environ, DISPLAY=":99", NUSA_E2E_LOG=LOG,
+    env = dict(os.environ, DISPLAY=disp, NUSA_E2E_LOG=LOG,
                NUSA_E2E_SCENARIO="ipc-malformed")
     app = subprocess.Popen([binary], env=env, stderr=errfile)
     win = wait_window()
     line = wait_log("e2e:ipc=alive")
     print(f"probe: {line}")
-    assert line.startswith("e2e:ipc=alive result=sent:"), \
-        f"probe gagal selesai: {line}"
+    assert "result=sent:9/9" in line, f"probe tidak mengirim 9 payload: {line}"
+    # Bukti penolakan dari sisi native — tunggu semua 9 payload diproses
+    # (termasuk 2 MiB) sebelum menutup aplikasi.
+    rej = wait_rejections(9)
+    for l in rej:
+        print(f"native: {l}")
+    assert "#9:" in rej[-1], f"hitungan penolakan tidak sampai 9: {rej[-1]}"
     # Aplikasi masih hidup dan jendela masih ada setelah semua payload rusak.
     assert app.poll() is None, "aplikasi mati setelah payload rusak"
     assert find(root), "jendela hilang setelah payload rusak"
     # Tidak boleh ada panic di stderr.
-    errfile.flush()
-    err_text = open(ERR, "r", errors="replace").read()
-    assert "panicked" not in err_text, f"panic di stderr:\n{err_text[-2000:]}"
-    print("ok    ipc: payload rusak/oversize ditolak, aplikasi tetap hidup")
+    err_text = err_tail()
+    assert "panicked" not in err_text, f"panic di stderr:\n{err_text}"
+    print("ok    ipc: 9 payload rusak/oversize ditolak (tercatat native), aplikasi tetap hidup")
     # Tutup normal: shutdown yang rapi tetap bekerja setelah IPC rusak.
     ev = protocol.event.ClientMessage(window=win, client_type=WM_PROTOCOLS,
                                       data=(32, [WM_DELETE, X.CurrentTime, 0, 0, 0]))
@@ -111,3 +163,4 @@ finally:
     if app is not None and app.poll() is None:
         app.kill()
     xvfb.kill()
+    shutil.rmtree(tmp, ignore_errors=True)
