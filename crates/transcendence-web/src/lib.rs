@@ -300,7 +300,9 @@ fn http_err(kind: HttpErrorKind, e: JsValue) -> HttpError {
 ///   pembacaan body.
 /// * Membatalkan task (abort/unmount/dispose) membatalkan request di browser.
 /// * Batas ukuran: ditolak lebih awal bila `content-length` melebihi batas;
-///   tanpa `content-length`, browser membaca body dulu lalu ukurannya diperiksa.
+///   tanpa `content-length`, body dibaca bertahap lewat `ReadableStream` dan
+///   dibatalkan begitu total melebihi batas — bukan setelah dibaca penuh
+///   (KB-09/C17).
 pub async fn fetch(req: Request) -> Result<Response, HttpError> {
     req.validate()?;
     let net = |e| http_err(HttpErrorKind::Network, e);
@@ -366,11 +368,48 @@ pub async fn fetch(req: Request) -> Result<Response, HttpError> {
     if declared.is_some_and(|n| n > limit as u64) {
         return Err(transcendence_core::http::too_large(limit)); // guard membatalkan body
     }
-    let buf = JsFuture::from(resp.array_buffer().map_err(net)?)
-        .await
-        .map_err(fail)?;
+    // KB-09 (C17): tanpa `content-length`, batas tetap ditagih DI TENGAH baca —
+    // body dibaca bertahap lewat `ReadableStream` dan dibatalkan begitu total
+    // melebihi batas, bukan setelah seluruh body selesai diunduh.
+    let bytes = match resp.body() {
+        Some(stream) => {
+            let reader = stream
+                .get_reader()
+                .dyn_into::<web_sys::ReadableStreamDefaultReader>()
+                .map_err(|e| net(e.into()))?;
+            let mut chunks: Vec<js_sys::Uint8Array> = Vec::new();
+            let mut total: usize = 0;
+            loop {
+                let result = JsFuture::from(reader.read()).await.map_err(fail)?;
+                let done = Reflect::get(&result, &JsValue::from_str("done")).map_err(net)?;
+                if done.is_truthy() {
+                    break;
+                }
+                let chunk = Reflect::get(&result, &JsValue::from_str("value"))
+                    .map_err(net)?
+                    .dyn_into::<js_sys::Uint8Array>()
+                    .map_err(net)?;
+                total += chunk.length() as usize;
+                if total > limit {
+                    // Berhenti SEKARANG: batalkan stream; Drop guard juga
+                    // membatalkan request di browser (AbortController).
+                    let _ = reader.cancel();
+                    return Err(transcendence_core::http::too_large(limit));
+                }
+                chunks.push(chunk);
+            }
+            let bytes = js_sys::Uint8Array::new_with_length(total as u32);
+            let mut off = 0u32;
+            for chunk in &chunks {
+                bytes.set(chunk, off);
+                off += chunk.length();
+            }
+            bytes
+        }
+        // Respons tanpa body (mis. 204): tidak ada yang dibaca.
+        None => js_sys::Uint8Array::new_with_length(0),
+    };
     guard.finished = true;
-    let bytes = js_sys::Uint8Array::new(&buf);
     if bytes.length() as usize > limit {
         return Err(transcendence_core::http::too_large(limit));
     }

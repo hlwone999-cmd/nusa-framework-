@@ -6,7 +6,7 @@ task yang masih aktif.
 Prasyarat: Xvfb, python-xlib, `cargo build -p nusa-e2e-lifecycle`.
 Jalankan: python3 tests/e2e/desktop-close.py target/debug/nusa-e2e-lifecycle
 """
-import http.server, os, subprocess, sys, tempfile, threading, time
+import http.server, os, select, shutil, subprocess, sys, tempfile, threading, time
 from Xlib import X, display, protocol
 
 # Server yang TIDAK boleh menerima permintaan: navigasi, iframe, dan popup ke
@@ -30,18 +30,43 @@ with open(os.path.join(fake_bin, "xdg-open"), "w") as f:
 os.chmod(os.path.join(fake_bin, "xdg-open"), 0o755)
 
 binary = sys.argv[1]
-xvfb = subprocess.Popen(["Xvfb", ":97", "-screen", "0", "800x600x24"],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-time.sleep(1)
-LOG = "/tmp/nusa-e2e-desktop.log"
-if os.path.exists(LOG):
-    os.remove(LOG)
-env = dict(os.environ, DISPLAY=":97", NUSA_DATA_DIR="/tmp/nusa-e2e-data", NUSA_E2E_LOG=LOG,
+# Log + data dir di bawah satu direktori sementara yang dibersihkan di akhir.
+tmp = tempfile.mkdtemp(prefix="nusa-e2e-desktop-close-")
+LOG = os.path.join(tmp, "e2e.log")
+DATA = os.path.join(tmp, "data")
+
+
+def start_xvfb():
+    """Mulai Xvfb pada display yang dipilih sendiri (`-displayfd`) supaya aman
+    dijalankan berdampingan dengan skrip X11 lain (tidak mematok :97)."""
+    r, w = os.pipe()
+    xvfb = subprocess.Popen(["Xvfb", "-displayfd", str(w), "-screen", "0",
+                             "800x600x24"],
+                            pass_fds=(w,), stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+    os.close(w)
+    num = ""
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        if xvfb.poll() is not None:
+            raise AssertionError("Xvfb keluar sebelum menyebut nomor display")
+        if select.select([r], [], [], 1)[0]:
+            num = os.read(r, 64).decode().strip()
+            if num:
+                break
+    os.close(r)
+    if not num.isdigit():
+        raise AssertionError(f"Xvfb tidak menyebut nomor display: {num!r}")
+    return xvfb, f":{num}"
+
+
+xvfb, disp = start_xvfb()
+env = dict(os.environ, DISPLAY=disp, NUSA_DATA_DIR=DATA, NUSA_E2E_LOG=LOG,
            NUSA_E2E_PROBE_PORT=str(srv.server_address[1]),
            PATH=fake_bin + os.pathsep + os.environ.get("PATH", ""))
 app = subprocess.Popen([binary], env=env)
 try:
-    d = display.Display(":97")
+    d = display.Display(disp)
     root = d.screen().root
     WM_DELETE = d.intern_atom("WM_DELETE_WINDOW")
     WM_PROTOCOLS = d.intern_atom("WM_PROTOCOLS")
@@ -146,3 +171,5 @@ finally:
         app.kill()
     xvfb.kill()
     srv.shutdown()
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.rmtree(fake_bin, ignore_errors=True)
