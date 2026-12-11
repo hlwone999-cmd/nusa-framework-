@@ -21,6 +21,7 @@ pub mod diag;
 pub mod http;
 pub mod js;
 pub mod node;
+pub mod open_url;
 pub mod policy;
 pub mod reactive;
 pub mod renderer;
@@ -34,6 +35,8 @@ pub mod task;
 pub mod testing;
 pub mod timer;
 pub mod wire;
+
+pub use open_url::check_open_url;
 
 pub use node::{
     component, el, memo, tags, text, AttrValue, Component, ComponentNode, Element, Event, Handler,

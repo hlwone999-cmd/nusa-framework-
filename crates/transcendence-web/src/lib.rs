@@ -207,13 +207,18 @@ fn storage_err(e: JsValue) -> StorageError {
         .ok()
         .and_then(|n| n.as_string())
         .unwrap_or_default();
+    StorageError::new(storage_kind_from_name(&name), js_err(e))
+}
+
+/// Pemetaan nama exception DOM → jenis `StorageError`; dipisahkan agar bisa
+/// diuji native (TD-42).
+fn storage_kind_from_name(name: &str) -> StorageErrorKind {
     // Firefox lama memakai NS_ERROR_DOM_QUOTA_REACHED.
-    let kind = if name == "QuotaExceededError" || name == "NS_ERROR_DOM_QUOTA_REACHED" {
+    if name == "QuotaExceededError" || name == "NS_ERROR_DOM_QUOTA_REACHED" {
         StorageErrorKind::Quota
     } else {
         StorageErrorKind::Io
-    };
-    StorageError::new(kind, js_err(e))
+    }
 }
 
 impl storage::Backend for LocalStorage {
@@ -234,12 +239,17 @@ fn unavailable() -> StorageError {
     StorageError::new(StorageErrorKind::Unavailable, "localStorage tidak tersedia")
 }
 
+/// `setTimeout`/`setInterval` di web menerima `i32`: kunci nilai ms di batas
+/// itu (dipakai `sleep` dan interval; dipisahkan agar bisa diuji native).
+fn clamp_ms(ms: u32) -> i32 {
+    ms.min(i32::MAX as u32) as i32
+}
+
 /// Tunggu `ms` milidetik tanpa memblokir UI.
 pub async fn sleep(ms: u32) {
     let promise = Promise::new(&mut |resolve, _| {
         if let Some(w) = web_sys::window() {
-            let ms = ms.min(i32::MAX as u32) as i32;
-            let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
+            let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, clamp_ms(ms));
         }
     });
     let _ = JsFuture::from(promise).await;
@@ -372,8 +382,11 @@ pub async fn fetch(req: Request) -> Result<Response, HttpError> {
     })
 }
 
-/// Buka URL di tab baru.
+/// Buka URL di tab baru. Kebijakan skema sama dengan platform native
+/// (`transcendence_core::check_open_url`): hanya `http`/`https`/`mailto` yang
+/// boleh dibuka (paritas policy, W2/TD-42).
 pub fn open_url(url: &str) -> Result<(), String> {
+    transcendence_core::check_open_url(url)?;
     window()?
         .open_with_url_and_target(url, "_blank")
         .map(|_| ())
@@ -390,7 +403,7 @@ fn schedule_interval(app: &Rc<App>, t: timer::Timer) {
         return;
     }
     let id = Rc::new(Cell::new(None::<i32>));
-    let ms = t.ms.min(i32::MAX as u32) as i32;
+    let ms = clamp_ms(t.ms);
     let done = Rc::new(Cell::new(false));
     let (weak, id2, done2) = (Rc::downgrade(app), id.clone(), done.clone());
     let tick = Closure::<dyn Fn()>::new(move || {
@@ -598,6 +611,68 @@ where
         console_sink(
             diag::Level::Error,
             &format!("gagal menjalankan aplikasi: {e}"),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Unit test native (TD-42 / Phase 5, opsi "pemisahan logika murni"): logika
+    // murni `transcendence-web` diuji di host lewat `cargo test --workspace`
+    // tanpa browser; perilaku DOM/halaman tetap diuji E2E `tests/e2e/web.mjs`.
+    use super::*;
+
+    #[test]
+    fn storage_kind_from_name_quota() {
+        use StorageErrorKind::{Io, Quota};
+        assert_eq!(storage_kind_from_name("QuotaExceededError"), Quota);
+        assert_eq!(storage_kind_from_name("NS_ERROR_DOM_QUOTA_REACHED"), Quota);
+        // Nama lain (termasuk beda huruf) bukan kuota.
+        assert_eq!(storage_kind_from_name("SecurityError"), Io);
+        assert_eq!(storage_kind_from_name(""), Io);
+        assert_eq!(storage_kind_from_name("quotaexceedederror"), Io);
+    }
+
+    #[test]
+    fn clamp_ms_identity_and_max() {
+        assert_eq!(clamp_ms(0), 0);
+        assert_eq!(clamp_ms(20), 20);
+        assert_eq!(clamp_ms(i32::MAX as u32), i32::MAX);
+        assert_eq!(clamp_ms(u32::MAX), i32::MAX);
+    }
+
+    #[test]
+    fn open_url_policy_parity_with_native() {
+        // Halaman web memakai kebijakan yang sama dengan desktop: skema di
+        // luar http/https/mailto ditolak sebelum window.open dipanggil.
+        assert!(transcendence_core::check_open_url("https://contoh.id/a?b=1").is_ok());
+        assert!(transcendence_core::check_open_url("mailto:halo@contoh.id").is_ok());
+        assert!(transcendence_core::check_open_url("javascript:alert(1)").is_err());
+        assert!(transcendence_core::check_open_url("file:///etc/passwd").is_err());
+        assert!(transcendence_core::check_open_url("data:text/html,hai").is_err());
+    }
+
+    #[test]
+    fn web_error_messages() {
+        assert_eq!(
+            WebError::NoDocument.to_string(),
+            "tidak ada window/document (bukan browser?)"
+        );
+        assert_eq!(
+            WebError::NoRoot.to_string(),
+            "tidak ada elemen #app atau <body>"
+        );
+        assert_eq!(
+            WebError::AlreadyMounted.to_string(),
+            "aplikasi Nusa sudah terpasang"
+        );
+        assert_eq!(
+            WebError::Config("app_id".into()).to_string(),
+            "konfigurasi: app_id"
+        );
+        assert_eq!(
+            WebError::Interpreter("versi".into()).to_string(),
+            "interpreter: versi"
         );
     }
 }
