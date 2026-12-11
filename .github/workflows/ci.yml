@@ -69,6 +69,8 @@ jobs:
         run: python3 tests/e2e/storage-restart.py target/debug/nusa-e2e-lifecycle
       - name: E2E desktop (IPC malformed/oversize)
         run: python3 tests/e2e/ipc-malformed.py target/debug/nusa-e2e-lifecycle
+      - name: E2E desktop (probe origin/TOFU + tutup — harness lintas-platform W3)
+        run: python3 tests/e2e/desktop-probe.py target/debug/nusa-e2e-lifecycle
 
   web:
     name: Web (wasm32 + E2E Chromium)

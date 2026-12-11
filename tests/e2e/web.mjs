@@ -20,6 +20,10 @@ const TYPES = { ".html": "text/html", ".js": "text/javascript", ".wasm": "applic
 // Statistik request /hang: berapa yang dimulai dan berapa yang ditutup klien
 // sebelum dijawab (AbortController).
 const hang = { started: 0, aborted: 0 };
+// Statistik /big-chunked (KB-09): body tanpa content-length yang dikirim
+// bertahap. `aborted` > 0 berarti klien berhenti membaca DI TENGAH body —
+// bukti batas response ditagih sebelum membaca penuh.
+const drip = { started: 0, finished: 0, aborted: 0 };
 
 function serve(dir) {
   const srv = createServer(async (req, res) => {
@@ -39,9 +43,22 @@ function serve(dir) {
       return res.end("x".repeat(2048));
     }
     if (path === "/big-chunked") {
-      res.writeHead(200); // tanpa content-length: transfer-encoding chunked
-      res.write("x".repeat(1000));
-      return res.end("y".repeat(1048));
+      // Tanpa content-length; body 16 KiB dikirim bertahap (32 × 512 B, 30 ms
+      // per potongan ≈ 1 dtk penuh). Klien yang menagih batas di tengah baca
+      // membatalkan setelah ~1 KiB → koneksi ditutup sebelum body selesai.
+      res.writeHead(200);
+      drip.started++;
+      let i = 0;
+      const t = setInterval(() => {
+        res.write("x".repeat(512));
+        if (++i >= 32) {
+          drip.finished++;
+          clearInterval(t);
+          res.end();
+        }
+      }, 30);
+      req.on("close", () => { clearInterval(t); if (!drip.finished) drip.aborted++; });
+      return;
     }
     if (path === "/hang") {
       hang.started++;
@@ -50,7 +67,7 @@ function serve(dir) {
     }
     if (path === "/stats") {
       res.writeHead(200, { "content-type": "application/json" });
-      return res.end(JSON.stringify(hang));
+      return res.end(JSON.stringify({ ...hang, drip }));
     }
     const file = normalize(join(dir, path));
     if (!file.startsWith(dir)) { res.writeHead(403); return res.end(); }
@@ -249,6 +266,10 @@ test("lifecycle: dispose menghentikan interval, melepas DOM, dan bisa mount ulan
   await waitFor(async () => (await stats()).started === 1, "request /hang dimulai");
   await pg.click("#h-hang-hide"); // unmount → task batal → AbortController
   await waitFor(async () => (await stats()).aborted === 1, "browser membatalkan request");
+  // KB-09: batas body tanpa content-length ditagih DI TENGAH baca — klien
+  // membatalkan /big-chunked (16 KiB) setelah ~1 KiB, sebelum body selesai.
+  await waitFor(async () => (await stats()).drip.aborted === 1, "klien berhenti membaca body drip (KB-09)");
+  assert.equal((await stats()).drip.finished, 0, "body 16 KiB tidak dihabiskan — dibatalkan di ~1 KiB");
 
   // Fase 3: router — query + encoding, redirect (replace), back/forward.
   const view = () => pg.textContent("#r-view");
