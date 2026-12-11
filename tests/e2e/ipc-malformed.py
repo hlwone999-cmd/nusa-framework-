@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Uji E2E desktop (Linux/X11) untuk gerbang IPC (5D, U6): halaman yang
-sungguhan mengirim payload IPC rusak/oversize lewat `window.ipc.postMessage`
+sungguhan mengirim 9 payload IPC rusak/oversize lewat `window.ipc.postMessage`
 (JSON terpotong, field tidak lengkap, id tidak valid, skema terlarang, kontrol
-biner, > 1 MiB) — semuanya harus ditolak terstruktur oleh decoder wire.
+biner, > 1 MiB) — TIDAK SATU PUN boleh hilang diam-diam. Sesuai arsitektur,
+bukti penanganannya muncul di tiga jalur log native (stderr):
 
-Bukti penolakan diambil dari DUA sisi:
-1. halaman: probe selesai dan mengirim 9/9 payload (`result=sent:9/9`);
-2. native: handler IPC mencatat tiap penolakan dengan hitungan berjalan
-   (diag → stderr, `[ipc] payload ditolak #N: <alasan>`); skrip menunggu
-   hitungan mencapai #9 SEBELUM menutup aplikasi, jadi payload 2 MiB benar-
-   benar sudah diproses. Setelah itu aplikasi tetap hidup dan tetap bisa
-   ditutup normal (exit 0).
+1. 7 payload rusak di decoder wire → `Incoming::Rejected` → handler native
+   mencatat dengan hitungan berjalan: `[ipc] payload ditolak #N: <alasan>`;
+2. payload `open javascript:alert(1)` adalah event valid → kebijakan
+   `open_url` menolaknya: `tautan ... tidak dibuka: skema "javascript" ...`;
+3. payload `js-error {{` adalah event valid → dilaporkan: `error JavaScript: {{`.
+
+Skrip menunggu KE-9 jejak (hitungan #7 + 2 jejak jalur lain) SEBELUM menutup
+aplikasi, jadi payload 2 MiB benar-benar sudah diproses. Setelah itu aplikasi
+tetap hidup dan tetap bisa ditutup normal (exit 0).
 
 Prasyarat: Xvfb, python-xlib, `cargo build -p nusa-e2e-lifecycle`.
 Jalankan: python3 tests/e2e/ipc-malformed.py target/debug/nusa-e2e-lifecycle
@@ -106,22 +109,26 @@ try:
         isi = open(LOG).read() if os.path.exists(LOG) else "(kosong)"
         raise AssertionError(f"{prefix!r} tidak muncul dalam {timeout} dtk; log: {isi}")
 
-    def wait_rejections(n, timeout=60):
-        """Tunggu bukti penolakan dari sisi native: handler IPC mencatat tiap
-        payload ditolak dengan hitungan berjalan (diag → stderr)."""
+    def wait_stderr(sub, count=1, timeout=60):
+        """Tunggu `count` baris stderr yang memuat `sub` (bukti log native)."""
         lines = []
         deadline = time.time() + timeout
         while time.time() < deadline:
             assert app.poll() is None, f"aplikasi keluar sendiri (kode {app.returncode})"
             if os.path.exists(ERR):
                 with open(ERR, errors="replace") as f:
-                    lines = [l.strip() for l in f if "payload ditolak #" in l]
-                if len(lines) >= n:
+                    lines = [l.strip() for l in f if sub in l]
+                if len(lines) >= count:
                     return lines
             time.sleep(0.2)
         raise AssertionError(
-            f"hanya {len(lines)} dari {n} penolakan native tercatat dalam "
-            f"{timeout} dtk; stderr terakhir:\n{err_tail()}")
+            f"{sub!r} hanya {len(lines)} dari {count} dalam {timeout} dtk; "
+            f"stderr terakhir:\n{err_tail()}")
+
+    def wait_rejections(n, timeout=60):
+        """Tunggu bukti penolakan decoder wire dari sisi native: handler IPC
+        mencatat tiap payload ditolak dengan hitungan berjalan (diag → stderr)."""
+        return wait_stderr("payload ditolak #", count=n, timeout=timeout)
 
     def err_tail(limit=2000):
         if not os.path.exists(ERR):
@@ -136,19 +143,26 @@ try:
     line = wait_log("e2e:ipc=alive")
     print(f"probe: {line}")
     assert "result=sent:9/9" in line, f"probe tidak mengirim 9 payload: {line}"
-    # Bukti penolakan dari sisi native — tunggu semua 9 payload diproses
+    # Bukti penanganan dari sisi native — tunggu semua payload diproses
     # (termasuk 2 MiB) sebelum menutup aplikasi.
-    rej = wait_rejections(9)
+    rej = wait_rejections(7)
     for l in rej:
         print(f"native: {l}")
-    assert "#9:" in rej[-1], f"hitungan penolakan tidak sampai 9: {rej[-1]}"
+    assert "#7:" in rej[-1], f"hitungan penolakan decoder tidak sampai 7: {rej[-1]}"
+    open_rej = wait_stderr('tautan "javascript:alert(1)" tidak dibuka')
+    for l in open_rej:
+        print(f"native: {l}")
+    js_err = wait_stderr("[nusa] error JavaScript: {{")
+    for l in js_err:
+        print(f"native: {l}")
     # Aplikasi masih hidup dan jendela masih ada setelah semua payload rusak.
     assert app.poll() is None, "aplikasi mati setelah payload rusak"
     assert find(root), "jendela hilang setelah payload rusak"
     # Tidak boleh ada panic di stderr.
     err_text = err_tail()
     assert "panicked" not in err_text, f"panic di stderr:\n{err_text}"
-    print("ok    ipc: 9 payload rusak/oversize ditolak (tercatat native), aplikasi tetap hidup")
+    print("ok    ipc: 9/9 payload tercatat — 7 ditolak decoder, 1 ditolak "
+          "kebijakan open_url, 1 dilaporkan JsError; aplikasi tetap hidup")
     # Tutup normal: shutdown yang rapi tetap bekerja setelah IPC rusak.
     ev = protocol.event.ClientMessage(window=win, client_type=WM_PROTOCOLS,
                                       data=(32, [WM_DELETE, X.CurrentTime, 0, 0, 0]))
