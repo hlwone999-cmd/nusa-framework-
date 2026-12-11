@@ -31,8 +31,11 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           git init -q --object-format=sha256 .
-          git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
-          git fetch -q --depth 1 origin "${{ github.sha }}"
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          # Token tidak ditulis ke URL remote atau .git/config (TD-21/TD-40):
+          # dikirim per-perintah lewat extraheader, dirakit di memori.
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" fetch -q --depth 1 origin "${{ github.sha }}"
           git checkout -q FETCH_HEAD
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - name: Pasang cargo-deny dan cargo-audit (versi dipatok)
