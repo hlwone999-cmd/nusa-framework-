@@ -272,6 +272,33 @@ await wait(300);
 return [before, nav, frame, popup === null ? "popup-null" : "popup-ada", location.href].join("|");
 "#;
 
+/// Probe W1 (gerbang IPC, U6): kirim payload IPC rusak/oversize dari halaman
+/// yang sungguhan lewat `window.ipc.postMessage` — JSON terpotong, field tidak
+/// lengkap, id tidak valid, skema terlarang, kontrol biner, dan > 1 MiB.
+/// Semuanya harus ditolak terstruktur oleh decoder wire (`Incoming::Rejected`)
+/// tanpa panic; aplikasi tetap hidup (tests/e2e/ipc-malformed.py).
+#[cfg(not(target_arch = "wasm32"))]
+const IPC_MALFORMED_PROBE: &str = r#"
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const payloads = [
+  "",
+  "{",
+  "0\u{1f}click\u{1f}0\u{1f}",
+  "x\u{1f}click\u{1f}0\u{1f}k\u{1f}v",
+  "99999999999\u{1f}click\u{1f}0\u{1f}k\u{1f}v",
+  "0\u{1f}open\u{1f}0\u{1f}k\u{1f}javascript:alert(1)",
+  "0\u{1f}js-error\u{1f}0\u{1f}k\u{1f}{{",
+  "\u0000\u0001\u0002biner",
+  "x".repeat(2 * 1024 * 1024),
+];
+let sent = 0;
+for (const p of payloads) {
+  try { window.ipc.postMessage(p); sent++; } catch (e) {}
+  await wait(80);
+}
+return "sent:" + sent + "/" + payloads.length;
+"#;
+
 fn app() -> impl FnMut() -> Node {
     let http_result = Signal::new(String::new());
     let hanging = Signal::new(false);
@@ -311,6 +338,37 @@ fn app() -> impl FnMut() -> Node {
                     ));
                 });
             });
+        }
+        // W1 (gerbang 5D, R8/U6): skenario storage persisten & IPC malformed,
+        // dipilih lewat `NUSA_E2E_SCENARIO` (tests/e2e/storage-restart.py dan
+        // tests/e2e/ipc-malformed.py); hasilnya ditulis ke log E2E.
+        match std::env::var("NUSA_E2E_SCENARIO").as_deref() {
+            Ok("storage-write") => on_mount(|| {
+                let v = format!("persist-{}", std::process::id());
+                match transcendence::storage::set("e2e-gate", &v) {
+                    Ok(()) => e2e_log(&format!("e2e:storage=written value={v}")),
+                    Err(e) => e2e_log(&format!("e2e:storage=write-err {:?}", e.kind)),
+                }
+            }),
+            Ok("storage-read") => on_mount(|| {
+                let v = transcendence::storage::get("e2e-gate");
+                e2e_log(&format!(
+                    "e2e:storage=read value={}",
+                    v.unwrap_or_else(|| "missing".to_string())
+                ));
+            }),
+            Ok("ipc-malformed") => on_mount(|| {
+                spawn(async {
+                    let r = transcendence::js::eval(IPC_MALFORMED_PROBE).await;
+                    // Setelah semua payload rusak/oversize ditolak, aplikasi
+                    // harus tetap hidup dan tetap bisa ditutup normal.
+                    e2e_log(&format!(
+                        "e2e:ipc=alive result={}",
+                        r.unwrap_or_else(|e| format!("err:{e}"))
+                    ));
+                });
+            }),
+            _ => {}
         }
     }
     let c = clicks.clone();
