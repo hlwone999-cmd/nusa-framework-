@@ -272,11 +272,15 @@ await wait(300);
 return [before, nav, frame, popup === null ? "popup-null" : "popup-ada", location.href].join("|");
 "#;
 
-/// Probe W1 (gerbang IPC, U6): kirim payload IPC rusak/oversize dari halaman
+/// Probe W1 (gerbang IPC, U6): kirim 9 payload IPC rusak/oversize dari halaman
 /// yang sungguhan lewat `window.ipc.postMessage` — JSON terpotong, field tidak
 /// lengkap, id tidak valid, skema terlarang, kontrol biner, dan > 1 MiB.
-/// Semuanya harus ditolak terstruktur oleh decoder wire (`Incoming::Rejected`)
-/// tanpa panic; aplikasi tetap hidup (tests/e2e/ipc-malformed.py).
+/// Tidak satu pun boleh hilang diam-diam: 7 ditolak decoder wire
+/// (`Incoming::Rejected`, dicatat native dengan hitungan `[ipc] payload
+/// ditolak #N`), `open javascript:` ditolak kebijakan `open_url`, dan
+/// `js-error {{` dilaporkan sebagai error JavaScript; tanpa panic, aplikasi
+/// tetap hidup (tests/e2e/ipc-malformed.py menunggu semua jejak sebelum
+/// menutup aplikasi).
 #[cfg(not(target_arch = "wasm32"))]
 const IPC_MALFORMED_PROBE: &str = r#"
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));

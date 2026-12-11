@@ -618,6 +618,10 @@ pub fn open_url(url: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Pesan IPC yang ditolak decoder wire sejak aplikasi berjalan. Dipakai untuk
+/// hitungan berjalan di log penolakan (bukti audit E2E malformed/oversize).
+static IPC_REJECTED: AtomicUsize = AtomicUsize::new(0);
+
 /// Jalankan aplikasi di jendela native (desktop) atau layar penuh (mobile).
 /// Fungsi ini tidak pernah kembali di desktop.
 pub fn launch<R>(config: Config, setup: impl FnOnce() -> R)
@@ -763,7 +767,17 @@ where
                             diag::warn(format!("tautan {url:?} tidak dibuka: {e}"));
                         }
                     }
-                    Incoming::Handled | Incoming::Rejected(_) => {}
+                    Incoming::Handled => {}
+                    // Pesan ditolak decoder: jangan hilang diam-diam.
+                    // `wire::report_event_error` di Driver hanya melapor sekali
+                    // per alasan (warn_once); di sini tiap kejadian dicatat
+                    // dengan hitungan berjalan sehingga bisa diaudit dan diuji
+                    // E2E (tests/e2e/ipc-malformed.py menunggu hitungan
+                    // mencapai 9 sebelum menutup aplikasi).
+                    Incoming::Rejected(e) => {
+                        let n = IPC_REJECTED.fetch_add(1, Ordering::Relaxed) + 1;
+                        diag::warn(format!("[ipc] payload ditolak #{n}: {}", e.reason));
+                    }
                 }
             }
             TaoEvent::UserEvent(UserEvent::Tick(id)) => {
