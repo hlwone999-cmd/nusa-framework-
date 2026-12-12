@@ -150,11 +150,14 @@ proptest! {
         }
     }
 
-    /// Pesan wire yang valid sesuai kontrak (5 field, id ≤ 10 digit) selalu
-    /// diterima parser.
+    /// Pesan wire UI (id ≥ 1, nama event arbitrer sesuai kontrak) selalu
+    /// diterima parser. (Revisi W6: id=0 adalah event *sistem* dengan daftar
+    /// nama tertutup — dipisah ke property di bawah; versi lama yang
+    /// mencampur keduanya flaky: kebetulan RNG Linux tidak pernah menghasilkan
+    /// id=0 dengan nama tak-dikenal, Windows CI menemukannya — CI 48977477325.)
     #[test]
-    fn wire_parse_event_pesan_valid_selalu_diterima(
-        id in 0u32..10_000,
+    fn wire_parse_event_pesan_ui_valid_selalu_diterima(
+        id in 1u32..10_000,
         name in "[a-z_]{1,16}",
         checked in 0u8..2,
         key in "[A-Z]{0,8}",
@@ -164,6 +167,25 @@ proptest! {
             "{id}\u{1f}{name}\u{1f}{checked}\u{1f}{key}\u{1f}{}",
             value.join("")
         );
+        let parsed = wire::parse_event(&msg);
+        prop_assert!(parsed.is_ok(), "{msg:?} → {:?}", parsed.err().map(|e| e.reason));
+    }
+
+    /// Pesan event *sistem* (id=0): nama tertutup (`route`, `eval`, `ready`,
+    /// `js-error`, `open`) dengan isi valid per nama — selalu diterima.
+    #[test]
+    fn wire_parse_event_pesan_sistem_valid_selalu_diterima(
+        (name, value) in prop::sample::select(vec![
+            ("route".to_string(), "/sistem/42".to_string()),
+            ("eval".to_string(), "7\u{1e}ok".to_string()),
+            ("ready".to_string(), String::new()),
+            ("js-error".to_string(), "".to_string()),
+            ("open".to_string(), "https://contoh.id/x".to_string()),
+        ]),
+        key in "[A-Z]{0,8}",
+        checked in 0u8..2,
+    ) {
+        let msg = format!("0\u{1f}{name}\u{1f}{checked}\u{1f}{key}\u{1f}{value}");
         let parsed = wire::parse_event(&msg);
         prop_assert!(parsed.is_ok(), "{msg:?} → {:?}", parsed.err().map(|e| e.reason));
     }

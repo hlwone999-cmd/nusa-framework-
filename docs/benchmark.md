@@ -13,8 +13,27 @@ cargo run --release -p transcendence-core --example bench
 * Dilaporkan median, p95, min, dan koefisien variasi (CV). CV di atas ~20% berarti
   mesin bising; ulangi pengukuran sebelum menarik kesimpulan.
 * Bandingkan hanya hasil dari CPU, OS, versi Rust, dan profil yang sama.
-* Target performa numerik dan regression budget **belum** ditetapkan (menunggu
-  baseline di mesin CI yang stabil).
+
+### Regression budget (TD-23 — W6, 2026-12-12)
+
+Audit lama mencatat benchmark "bising ±25%, tanpa regression budget". Kini:
+
+* **Budget: +25%.** Regresi = median skenario > baseline × 1,25 pada **dua
+  run berturut-turut** dengan CV < 30%. Satu run saja tidak cukup (noise).
+* **Baseline resmi:** [benchmark-baseline.md](benchmark-baseline.md) — disimpan
+  **per lingkungan** (runner CI `ubuntu-24.04` vs mesin lain tidak boleh
+  dicampur; hardware berbeda bisa 1.5× tanpa arti regresi). Pengukuran ulang
+  di `d31aa4a` menunjukkan CV 1,0–17,6% (median < 10%) — budget 25% dipakai
+  sebagai margin aman lintas runner CI, bukan karena noise terukur.
+* **Pembanding otomatis:** `python3 scripts/bench-budget.py baseline.md
+  baru.md` (exit 1 bila melewati budget; `--advisory` hanya lapor). Skenario
+  di bawah resolusi timer (`0.001`) diabaikan — bandingkan lewat
+  `patchcount` yang deterministik.
+* **Pembaruan baseline** hanya lewat PR yang menjelaskan penyebab (perubahan
+  sadar: algoritma diff baru, struktur data, protokol render). Job CI
+  "Benchmark" tetap informasional (tidak memblokir): runner berubah antar
+  build GitHub, jadi budget diterapkan pada perbandingan yang lingkungannya
+  diketahui sama.
 
 Skenario Fase 1:
 * `ubah 1 dari 10.000 (komponen/baris)`: setiap baris adalah komponen dengan sinyalnya
