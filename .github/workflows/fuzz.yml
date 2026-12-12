@@ -1,0 +1,49 @@
+name: Fuzz
+
+# Fuzzing libFuzzer (cargo-fuzz) untuk W5 (R6/U5): berjadwal mingguan +
+# on-demand. Tidak memblokir PR; crash menghasilkan artefak untuk investigasi.
+# Target: wire protocol, kebijakan HTML/SSR, pipeline halaman SSR.
+on:
+  schedule:
+    - cron: "23 2 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  libfuzzer:
+    name: cargo-fuzz (3 target)
+    runs-on: ubuntu-24.04
+    steps:
+      # Repo ini memakai objek git SHA-256; checkout dilakukan manual
+      # (pola TD-21/TD-40: token per-perintah, tidak di URL/.git/config).
+      - name: Checkout (SHA-256)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - name: Penjaga hardening CI
+        run: bash scripts/ci-hardening-check.sh
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # nightly
+        with:
+          toolchain: nightly
+      - run: cargo install cargo-fuzz --locked
+      - name: wire_parse_event (2 menit)
+        run: cargo +nightly fuzz run wire_parse_event fuzz/corpus/wire_parse_event -- -max_total_time=120 -rss_limit_mb=2560
+      - name: html_policy_ssr (2 menit)
+        run: cargo +nightly fuzz run html_policy_ssr fuzz/corpus/html_policy_ssr -- -max_total_time=120 -rss_limit_mb=2560
+      - name: page_render (2 menit)
+        run: cargo +nightly fuzz run page_render fuzz/corpus/page_render -- -max_total_time=120 -rss_limit_mb=2560
+      - name: Upload artefak crash
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: crash-artifacts
+          path: fuzz/artifacts
+          if-no-files-found: ignore

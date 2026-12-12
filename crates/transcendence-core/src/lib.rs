@@ -179,6 +179,8 @@ mod tests;
 #[cfg(test)]
 mod tests_eval;
 #[cfg(test)]
+mod tests_memory;
+#[cfg(test)]
 mod tests_phase1;
 #[cfg(test)]
 mod tests_phase2;
@@ -192,3 +194,5 @@ mod tests_phase4;
 mod tests_phase5;
 #[cfg(test)]
 mod tests_phase5_p0;
+#[cfg(test)]
+mod tests_property;

@@ -13,3 +13,9 @@ categories = ["gui","web-programming"]
 [dependencies]
 cssparser = "0.38"
 url = "2.5"
+
+[dev-dependencies]
+# W5 (R6/U5): property test keyed diff — menghasilkan ribuan kasus acak per
+# tes dengan pengurangan kasus gagal otomatis. Dev-dependency saja: tidak
+# masuk graf dependensi published (keputusan D15, GO W5 pemilik 2026-12-12).
+proptest = "1.6"

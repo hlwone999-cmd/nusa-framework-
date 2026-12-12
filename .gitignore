@@ -2,3 +2,7 @@
 dist/
 node_modules/
 __pycache__/
+# Fuzzing (W5): artefak libfuzzer tidak masuk repo
+/fuzz/artifacts
+/fuzz/coverage
+/fuzz/target
