@@ -9,6 +9,7 @@
 //! | teks node | `Node::Text` | selalu di-escape |
 //! | nilai atribut | `String` di `Element` | di-escape; nama divalidasi; atribut event, `srcdoc`, URL berbahaya, dan `style` berbahaya ditolak ([`policy`]) |
 //! | CSS halaman | [`TrustedCss`] | tidak di-escape (harus dari kode aplikasi); hanya `</` dinetralkan |
+//! | teks `<style>` di pohon node | `Node::Text` | tidak di-escape HTML (merusak CSS — KB-06); hanya `</` dinetralkan; kebijakan resource tetap divalidasi |
 //! | HTML mentah di `<head>` | [`TrustedHtml`] | disisipkan apa adanya; tidak ada jalur HTML mentah di dalam pohon node |
 //! | judul, meta, `lang` | `&str` | di-escape; `lang` divalidasi |
 //!
@@ -146,6 +147,23 @@ fn write(
             }
             out.push('>');
             if VOID.contains(&tag.as_str()) {
+                return Ok(());
+            }
+            if tag == "style" {
+                // KB-06: teks CSS di dalam `<style>` tidak di-escape HTML —
+                // escaping merusak CSS (`a > b` menjadi `a &gt; b`, `&`
+                // menjadi `&amp;`). Kebijakan resource sudah divalidasi di
+                // atas; cukup netralkan `</` (aturan yang sama dengan
+                // TrustedCss) agar parser HTML tidak menutup elemen lebih awal.
+                for c in &e.children {
+                    match c {
+                        Node::Text(t) => out.push_str(&t.replace("</", "<\\")),
+                        _ => write(c, out, strict, resource_policy)?,
+                    }
+                }
+                out.push_str("</");
+                out.push_str(&tag);
+                out.push('>');
                 return Ok(());
             }
             for c in &e.children {
