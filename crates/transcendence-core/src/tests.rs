@@ -201,6 +201,34 @@ fn ssr_escapes() {
     );
 }
 
+// KB-06: teks CSS di dalam `<style>` tidak di-escape HTML — escaping merusak
+// CSS (`a > b` menjadi `a &gt; b`, `&` menjadi `&amp;`). Kebijakan resource
+// tetap berlaku: pola breakout `</style` di teks terlarang diblokir, dan
+// netralisasi `</` (aturan yang sama dengan TrustedCss) melindungi sisa
+// teks yang lolos validasi.
+#[test]
+fn ssr_style_element_css_tidak_diescape() {
+    let n: Node = el("style").child("a > b { content: \"&\" }").into();
+    let html = ssr::render_to_string(&n);
+    assert!(html.contains("a > b { content: \"&\" }"), "{html}");
+    assert!(!html.contains("&gt;") && !html.contains("&amp;"), "{html}");
+    assert!(html.ends_with("</style>"), "{html}");
+}
+
+// KB-06 (lapisan kedua): breakout `</style><script>` di teks `<style>`
+// diblokir kebijakan (is_unsafe_style) — tidak pernah sampai ke output.
+#[test]
+fn ssr_style_element_breakout_diblokir_kebijakan() {
+    let n: Node = el("style")
+        .child("body {} </style><script>alert(1)</script>")
+        .into();
+    assert_eq!(
+        ssr::render_to_string(&n),
+        "<nusa-blocked></nusa-blocked>",
+        "pola breakout tidak boleh lolos"
+    );
+}
+
 #[test]
 fn wire_roundtrip() {
     let json = wire::patches_to_json(&[

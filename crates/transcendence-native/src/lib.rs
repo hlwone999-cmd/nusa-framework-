@@ -621,7 +621,13 @@ where
         .with_title(&config.title)
         .with_inner_size(LogicalSize::new(config.width, config.height))
         .build(&event_loop)
-        .expect("gagal membuat jendela");
+        .unwrap_or_else(|e| {
+            // KB-07: kegagalan startup dilaporkan terstruktur, bukan panic
+            // tanpa pesan (`expect` → exit 101 tanpa jejak).
+            diag::error(format!("gagal membuat jendela: {e}; keluar (fail-fast)"));
+            eprintln!("[nusa] gagal membuat jendela: {e}; proses keluar kode 1");
+            std::process::exit(1);
+        });
 
     let html = page(&config, &initial);
     if std::env::var_os("NUSA_DEBUG").is_some() {
@@ -667,7 +673,15 @@ where
         target_os = "ios",
         target_os = "android"
     ))]
-    let webview = builder.build(&window).expect("gagal membuat webview");
+    let webview = builder.build(&window).unwrap_or_else(|e| {
+        // KB-07: WebView tidak tersedia → pesan terstruktur + exit 1, bukan
+        // panic tanpa jejak (mis. WebKitGTK tidak terpasang).
+        diag::error(format!("gagal membuat webview: {e}; keluar (fail-fast)"));
+        eprintln!(
+            "[nusa] gagal membuat webview: {e}; periksa dependensi WebKit/WebView/WKWebView; proses keluar kode 1"
+        );
+        std::process::exit(1);
+    });
     #[cfg(not(any(
         target_os = "windows",
         target_os = "macos",
@@ -678,8 +692,19 @@ where
         use tao::platform::unix::WindowExtUnix;
         use wry::WebViewBuilderExtUnix;
         builder
-            .build_gtk(window.default_vbox().expect("tidak ada GTK vbox"))
-            .expect("gagal membuat webview")
+            .build_gtk(window.default_vbox().unwrap_or_else(|| {
+                // KB-07: vbox GTK hilang → pesan terstruktur + exit 1.
+                diag::error("tidak ada GTK vbox untuk menampung webview; keluar (fail-fast)");
+                eprintln!("[nusa] tidak ada GTK vbox; proses keluar kode 1");
+                std::process::exit(1);
+            }))
+            .unwrap_or_else(|e| {
+                diag::error(format!("gagal membuat webview: {e}; keluar (fail-fast)"));
+                eprintln!(
+                    "[nusa] gagal membuat webview: {e}; periksa dependensi WebKitGTK; proses keluar kode 1"
+                );
+                std::process::exit(1);
+            })
     };
 
     if driver.renderer().view.set(webview).is_err() {
