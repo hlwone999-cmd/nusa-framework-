@@ -157,8 +157,16 @@ impl<R: Renderer> Driver<R> {
             }
             Err(e) => {
                 wire::report_event_error(&e);
-                // Hasil js::eval yang ditolak sudah digagalkan: jalankan task
-                // yang menunggunya.
+                // Hasil js::eval yang ditolak digagalkan di registry runtime
+                // (KB-05/R7: registry per runtime, bukan per thread) supaya
+                // task yang menunggunya tidak menggantung selamanya.
+                if let Some(id) = e.eval_id {
+                    if let Ok(mut rt) = self.runtime.try_borrow_mut() {
+                        if let Some(tx) = rt.js_eval_take(id) {
+                            tx.send(Err(e.reason.to_string()));
+                        }
+                    }
+                }
                 self.run_tasks();
                 Incoming::Rejected(e)
             }

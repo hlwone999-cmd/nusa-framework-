@@ -214,14 +214,11 @@ fn oversized_eval_id(msg: &str) -> Option<u32> {
     rest.split_once('\u{1e}')?.0.parse().ok()
 }
 
-/// Laporkan pesan yang ditolak (sekali per alasan) dan, untuk hasil
-/// `js::eval` yang ditolak, gagalkan permintaannya agar tidak menunggu
-/// selamanya. Dipanggil renderer web dan native.
+/// Laporkan pesan yang ditolak (sekali per alasan). Gagalnya permintaan
+/// `js::eval` yang terkait ditangani Driver (registry per runtime, KB-05/R7).
+/// Dipanggil renderer web dan native.
 pub fn report_event_error(e: &EventError) {
     crate::diag::warn_once(format!("pesan event ditolak: {}", e.reason));
-    if let Some(id) = e.eval_id {
-        crate::js::resolve(&format!("{id}\u{1e}err\u{1e}{}", e.reason));
-    }
 }
 
 /// Urai pesan event dari interpreter JS. Mengembalikan `None` jika rusak.

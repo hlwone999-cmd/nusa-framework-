@@ -177,6 +177,8 @@ pub mod prelude {
 mod tests;
 
 #[cfg(test)]
+mod tests_eval;
+#[cfg(test)]
 mod tests_phase1;
 #[cfg(test)]
 mod tests_phase2;

@@ -343,6 +343,9 @@ pub(crate) struct RuntimeCtx {
     pub(crate) dirty: RefCell<Vec<Weak<dyn Any>>>,
     /// Hook `on_mount` yang menunggu patch diterapkan.
     pub(crate) mount_queue: RefCell<Vec<MountHook>>,
+    /// Balasan `js::eval` yang menunggu — milik runtime ini (KB-05/R7),
+    /// bukan lagi per thread; dibersihkan saat runtime dispose.
+    pub(crate) js_eval: RefCell<crate::js::EvalPending>,
 }
 
 impl RuntimeCtx {
@@ -352,6 +355,7 @@ impl RuntimeCtx {
             outbox: RefCell::new(Vec::new()),
             dirty: RefCell::new(Vec::new()),
             mount_queue: RefCell::new(Vec::new()),
+            js_eval: RefCell::new(crate::js::EvalPending::default()),
         })
     }
 }

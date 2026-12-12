@@ -257,6 +257,7 @@ pub const SLOW_POLL_MS: f64 = 50.0;
 /// urut FIFO (task yang membangunkan dirinya sendiri masuk ke belakang
 /// antrean). Mengembalikan `true` bila ada task yang dijalankan.
 pub fn run_ready() -> bool {
+    crate::js::sweep_all(); // KB-05/R7: gagalkan eval yang lewat batas waktu
     let shared = SHARED.with(|s| s.clone());
     let mut ran = false;
     let mut budget = POLL_BUDGET;
