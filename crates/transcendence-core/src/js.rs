@@ -5,7 +5,7 @@
 //! dipanggil dari Rust dengan cara yang sama di web, desktop, dan mobile.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::runtime::Patch;
 use crate::task::{oneshot, Sender};
@@ -25,12 +25,14 @@ const EVAL_TIMEOUT: Duration = Duration::from_secs(30);
 #[derive(Default)]
 pub(crate) struct EvalPending {
     next: u32,
-    map: HashMap<u32, (Reply, Option<Instant>)>,
+    /// Deadline dalam milidetik jam framework ([`crate::clock::now_ms`]) —
+    /// `Instant` tidak tersedia di wasm32, jadi jangan dipakai di core.
+    map: HashMap<u32, (Reply, Option<f64>)>,
 }
 
 impl EvalPending {
     /// Daftarkan peminta balasan; `deadline = None` berarti tanpa batas waktu.
-    pub(crate) fn insert(&mut self, tx: Reply, deadline: Option<Instant>) -> u32 {
+    pub(crate) fn insert(&mut self, tx: Reply, deadline: Option<f64>) -> u32 {
         self.next += 1;
         self.map.insert(self.next, (tx, deadline));
         self.next
@@ -47,8 +49,15 @@ impl EvalPending {
         self.map.clear();
     }
 
-    /// Gagalkan semua entri yang melewati batas waktu.
-    pub(crate) fn sweep(&mut self, now: Instant) {
+    /// Ada entri yang menunggu?
+    pub(crate) fn has_pending(&self) -> bool {
+        !self.map.is_empty()
+    }
+
+    /// Gagalkan semua entri yang melewati batas waktu. `now = None` (jam belum
+    /// dipasang) berarti sweep dilewati — batas waktu butuh sumber waktu.
+    pub(crate) fn sweep(&mut self, now: Option<f64>) {
+        let Some(now) = now else { return };
         let expired: Vec<u32> = self
             .map
             .iter()
@@ -92,7 +101,7 @@ pub async fn eval(code: &str) -> Result<String, String> {
 /// Seperti [`eval`], tetapi dengan batas waktu eksplisit.
 pub async fn eval_timeout(code: &str, timeout: Duration) -> Result<String, String> {
     let (tx, rx) = oneshot();
-    let deadline = Some(Instant::now() + timeout);
+    let deadline = crate::clock::now_ms().map(|now| now + timeout.as_secs_f64() * 1000.0);
     {
         let ctx = crate::reactive::current_ctx();
         let mut pending = ctx.js_eval.borrow_mut();
@@ -108,10 +117,18 @@ pub async fn eval_timeout(code: &str, timeout: Duration) -> Result<String, Strin
 
 /// Gagalkan semua `eval` yang melewati batas waktu di semua runtime hidup
 /// (termasuk konteks bawaan thread untuk eval tanpa owner). Dipanggil pada
-/// tiap siklus (dispatch, update, executor) — biaya O(n) dengan n = eval
-/// yang menunggu.
+/// tiap siklus (dispatch, update, executor). Tidak membaca jam bila tidak ada
+/// yang menunggu: setiap pembacaan jam berarti dan urutannya bisa diamati
+/// (lihat [`crate::clock`]).
 pub(crate) fn sweep_all() {
-    let now = Instant::now();
+    let ada = crate::runtime::live_contexts()
+        .iter()
+        .chain(std::iter::once(&crate::reactive::default_ctx()))
+        .any(|ctx| ctx.js_eval.borrow().has_pending());
+    if !ada {
+        return;
+    }
+    let now = crate::clock::now_ms();
     for ctx in crate::runtime::live_contexts() {
         ctx.js_eval.borrow_mut().sweep(now);
     }

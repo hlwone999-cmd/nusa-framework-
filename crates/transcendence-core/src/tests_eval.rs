@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::node::el;
 use crate::prelude::*;
@@ -13,7 +13,7 @@ use crate::testing::TestApp;
 fn registry_per_runtime_insert_take_dan_clear() {
     let mut reg = crate::js::EvalPending::default();
     let (tx, _rx) = crate::task::oneshot::<Result<String, String>>();
-    let id = reg.insert(tx, Some(Instant::now() + Duration::from_secs(30)));
+    let id = reg.insert(tx, Some(1_000.0));
     assert_eq!(reg.len(), 1);
     assert!(reg.take(id).is_some());
     assert!(reg.is_empty(), "entri sudah diambil");
@@ -26,10 +26,10 @@ fn sweep_menggagalkan_yang_lewat_batas_waktu_dan_menyisakan_yang_belum() {
     let mut reg = crate::js::EvalPending::default();
     let (tx_lama, rx_lama) = crate::task::oneshot::<Result<String, String>>();
     let (tx_baru, _rx_baru) = crate::task::oneshot::<Result<String, String>>();
-    let lama = reg.insert(tx_lama, Some(Instant::now() - Duration::from_secs(1)));
-    let baru = reg.insert(tx_baru, Some(Instant::now() + Duration::from_secs(30)));
+    let lama = reg.insert(tx_lama, Some(500.0));
+    let baru = reg.insert(tx_baru, Some(1_500.0));
     assert_ne!(lama, baru, "id unik per registry");
-    reg.sweep(Instant::now());
+    reg.sweep(Some(1_000.0));
     assert_eq!(reg.len(), 1, "yang belum lewat batas tetap menunggu");
     // Balasan gagal sudah dikirim ke rx_lama (drop tanpa menerima = aman).
     drop(rx_lama);
