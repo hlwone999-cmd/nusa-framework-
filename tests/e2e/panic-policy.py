@@ -58,7 +58,9 @@ try:
         return open(LOG).read() if os.path.exists(LOG) else ""
 
     # Interval harus terpasang dulu (bukti aplikasi hidup dan skenario aktif).
-    deadline = time.time() + 30
+    # Runner CI bisa lambat memulai proses WebKit (±60 dtk — lihat
+    # desktop-close.py), jadi batasnya longgar.
+    deadline = time.time() + 90
     while time.time() < deadline:
         assert app.poll() is None, \
             f"aplikasi keluar sebelum probe armed (kode {app.returncode})"
@@ -66,7 +68,7 @@ try:
             break
         time.sleep(0.1)
     else:
-        raise AssertionError("skenario panic tidak armed dalam 30 dtk")
+        raise AssertionError("skenario panic tidak armed dalam 90 dtk")
     print("ok    panic: interval probe armed (tick ke-3 akan panik)")
 
     code = app.wait(timeout=30)
