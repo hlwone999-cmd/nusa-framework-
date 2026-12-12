@@ -1,26 +1,31 @@
 # Transcendence Framework 🦀
 
-**Framework UI untuk Rust: satu basis kode untuk Web dan Desktop.** Sebelumnya bernama *Nusa*.
+**A reactive Rust UI framework: one codebase for Web and Desktop.** Formerly known as *Nusa*.
 
-> **Nama.** Crate framework bernama `transcendence`, `transcendence-core`, `transcendence-macros`,
-> `transcendence-web`, `transcendence-native`, dan `transcendence-cli`. Perintah CLI bernama `transcendence`.
-> Identifier runtime lama (`window.nusa`, `nusa.js`, `NUSA_*`, `[nusa:*]`) dipertahankan sebagai
-> *legacy compatibility identifiers*. Crate `nusa` di crates.io **bukan** bagian dari framework ini.
+> **Bahasa Indonesia:** [README.id.md](README.id.md).
+> **Note on language:** docs, tests, and runtime/CLI messages are in **Indonesian** for the
+> 0.1.0 release — that is a deliberate project style choice ([ADR-025](docs/adr/025-language-policy.md));
+> an English migration of public error messages is planned for 0.2.0.
+
+> **Naming.** The framework crates are `transcendence`, `transcendence-core`, `transcendence-macros`,
+> `transcendence-web`, `transcendence-native`, and `transcendence-cli`; the CLI command is `transcendence`.
+> Legacy runtime identifiers (`window.nusa`, `nusa.js`, `NUSA_*`, `[nusa:*]`) are kept as
+> *legacy compatibility identifiers*. The `nusa` crate on crates.io is **not** part of this framework.
 >
-> **Status rilis.** Crate belum dipublikasikan ke crates.io. Target rilis awal: Web (Chromium) dan
-> Linux; Windows/macOS beta, Android/iOS eksperimental. Lihat [docs/distribution.md](docs/distribution.md).
+> **Release status.** Crates are not yet published to crates.io. Initial release targets: Web (Chromium) and
+> Linux; Windows/macOS beta, Android/iOS experimental. See [docs/distribution.md](docs/distribution.md).
 
 ```rust
 use transcendence::prelude::*;
 
 fn main() {
-    transcendence::launch(Config::new("Penghitung"), || {
-        let count = Signal::new(0);            // setup: dijalankan sekali
-        move || {                              // render: dijalankan tiap state berubah
+    transcendence::launch(Config::new("Counter"), || {
+        let count = Signal::new(0);            // setup: runs once
+        move || {                              // render: runs on every state change
             let c = count.clone();
             view! {
                 <div>
-                    <h1>"Nilai: " {count.get()}</h1>
+                    <h1>"Value: " {count.get()}</h1>
                     <button on:click={move || c.update(|n| *n += 1)}>"+1"</button>
                 </div>
             }
@@ -29,264 +34,280 @@ fn main() {
 }
 ```
 
-| Perintah | Hasil |
+| Command | Result |
 |---|---|
-| `cargo run` / `transcendence run` | Aplikasi desktop native |
-| `transcendence build web` | Situs web (WebAssembly) di folder `dist/` |
-| `transcendence dev` / `transcendence dev web` | Build ulang otomatis saat kode disimpan |
-| Build Android/iOS (lihat [Mobile](#mobile)) | Aplikasi `.apk` / `.ipa` |
+| `cargo run` / `transcendence run` | Native desktop app |
+| `transcendence build web` | Website (WebAssembly) in the `dist/` folder |
+| `transcendence dev` / `transcendence dev web` | Rebuild on save + hot reload |
+| Android/iOS build (see [Mobile](#mobile)) | `.apk` / `.ipa` app |
 
-| Web (WASM di Chromium) | Desktop (Linux, GTK + WebKit) |
+| Web (WASM in Chromium) | Desktop (Linux, GTK + WebKit) |
 |---|---|
 | ![web](docs/showcase-web.png) | ![desktop](docs/showcase-desktop.png) |
 
-## Fitur
+## Features
 
-* **`view!`**: sintaks mirip JSX, dicek saat kompilasi dengan pesan error yang menunjuk lokasi.
-* **Reaktivitas granular**: `Signal`, `computed`, `effect`, `batch`. Hanya komponen yang membaca sinyal yang berubah yang dirender ulang (1 dari 10.000 baris: ±0,001 ms).
-* **`memo`**: lewati render dan diff bagian yang tidak berubah di render akar.
-* **Router** dengan parameter (`/user/:id`), wildcard, query, redirect, guard, nested route + layout, 404, *back*/*forward* di web dan desktop, dan URL langsung.
-* **Async**: `spawn`, `time::sleep`, dan klien `http` lintas platform.
-* **Penyimpanan permanen**: `localStorage` di web, file di desktop/mobile.
-* **API perangkat**: clipboard, notifikasi, geolokasi, getar, buka URL, plus `js::eval` untuk Web API apa pun (kamera, sensor, audio).
-* **Komponen** stateless dengan props (`<Kartu judul="..."/>`) dan komponen stateful (`component(..)`) dengan lifecycle `on_mount`/`on_cleanup`/`on_unmount`.
-* **SSR**: render ke HTML untuk halaman statis/SEO.
-* **Live reload** (`transcendence dev`, notifikasi filesystem), `transcendence doctor`, dan mode debug (`NUSA_DEBUG=1`).
-* **Aman secara bawaan**: teks/atribut selalu di-escape, atribut event mentah dan URL `javascript:` ditolak (SSR dan DOM), `open_url` hanya http/https/mailto.
-* **Lifecycle jelas**: task dan interval milik komponen otomatis dibatalkan saat unmount; aplikasi web bisa di-`dispose`.
-* **Keyed diff minimal**: perpindahan dihitung dengan LIS dan `InsertBefore` (prepend ke 10.000 baris: 7 patch, bukan 10.007).
+* **`view!`**: JSX-like syntax, checked at compile time with error messages that point at the location.
+* **Fine-grained reactivity**: `Signal`, `computed`, `effect`, `batch`. Only components that read a changed
+  signal re-render (1 of 10,000 rows: ≈0.001 ms).
+* **`memo`**: skip rendering and diffing unchanged parts at the root render.
+* **Router** with parameters (`/user/:id`), wildcards, query, redirect, guards, nested routes + layouts,
+  404, *back*/*forward* on web and desktop, and direct URLs.
+* **Async**: `spawn`, `time::sleep`, and a cross-platform `http` client.
+* **Persistent storage**: `localStorage` on web, files on desktop/mobile.
+* **Device APIs**: clipboard, notifications, geolocation, vibration, open URL, plus `js::eval` for any
+  Web API (camera, sensors, audio).
+* **Components**: stateless with props (`<Card title="..."/>`) and stateful (`component(..)`) with the
+  `on_mount`/`on_cleanup`/`on_unmount` lifecycle.
+* **SSR**: render to HTML for static pages/SEO.
+* **Live reload** (`transcendence dev`, filesystem notifications), `transcendence doctor`, and debug mode (`NUSA_DEBUG=1`).
+* **Safe by default**: text/attributes are always escaped, raw event attributes and `javascript:` URLs are
+  rejected (SSR and DOM), `open_url` only allows http/https/mailto.
+* **Clear lifecycle**: component-owned tasks and intervals are cancelled automatically on unmount; a web
+  app can be `dispose`d.
+* **Minimal keyed diff**: moves are computed with LIS and `InsertBefore` (prepend to 10,000 rows: 7 patches,
+  not 10,007).
 
 ---
 
-## Arsitektur
+## Architecture
 
 ```
-             ┌──────────────── kode aplikasi Anda (Rust) ─────────────────┐
-             │ Signal → render (view!/memo) → pohon Node · task async/HTTP │
-             └──────────────────────────────┬──────────────────────────────┘
+             ┌──────────────── your application code (Rust) ────────────────┐
+             │ Signal → render (view!/memo) → Node tree · async tasks/HTTP  │
+             └──────────────────────────────┬───────────────────────────────┘
                                             │
-                     transcendence-core::Runtime (diff pohon lama vs baru, router)
-                                            │  daftar Patch minimal + perintah
+                     transcendence-core::Runtime (diff old vs new tree, router)
+                                            │  minimal Patch list + commands
                      ┌──────────────────────┴──────────────────────┐
                      ▼                                             ▼
           transcendence-web (wasm32)                              transcendence-native (wry + tao)
-     Rust berjalan di browser,                  Rust berjalan native; UI digambar
-     patch diterapkan ke DOM,                   webview bawaan OS:
-     HTTP lewat fetch()                         • Windows  → WebView2
-                                                • macOS/iOS → WKWebView
-                                                • Linux    → WebKitGTK
-                                                • Android  → Android WebView
-                                                HTTP lewat klien Rust (ureq)
-                     └──────────── nusa.js (interpreter patch yang sama) ───┘
+     Rust runs in the browser,                    Rust runs natively; UI is drawn
+     patches applied to the DOM,                  by the OS webview:
+     HTTP via fetch()                             • Windows  → WebView2
+                                                  • macOS/iOS → WKWebView
+                                                  • Linux    → WebKitGTK
+                                                  • Android  → Android WebView
+                                                  HTTP via a Rust client (ureq)
+                     └──────────── nusa.js (the same patch interpreter) ───┘
 ```
 
-| Crate | Isi |
+| Crate | Contents |
 |---|---|
-| `transcendence-core` | Tanpa dependensi: `Signal`, virtual node, diff, memo, router, executor async, jembatan JS, storage, SSR |
-| `transcendence-macros` | Macro `view!` |
-| `transcendence-web` | Renderer browser (`wasm-bindgen`) |
-| `transcendence-native` | Renderer desktop & mobile ([`wry`](https://github.com/tauri-apps/wry)/[`tao`](https://github.com/tauri-apps/tao), fondasi yang sama dengan Tauri) |
-| `transcendence` | Crate yang Anda pakai; memilih backend otomatis berdasarkan target |
-| `transcendence-cli` | Perintah `transcendence` |
+| `transcendence-core` | Dependency-free: `Signal`, virtual nodes, diff, memo, router, async executor, JS bridge, storage, SSR |
+| `transcendence-macros` | The `view!` macro |
+| `transcendence-web` | Browser renderer (`wasm-bindgen`) |
+| `transcendence-native` | Desktop & mobile renderer ([`wry`](https://github.com/tauri-apps/wry)/[`tao`](https://github.com/tauri-apps/tao), same foundation as Tauri) |
+| `transcendence` | The crate you depend on; picks a backend automatically per target |
+| `transcendence-cli` | The `transcendence` command |
 
-Seluruh logika aplikasi selalu **Rust**. JavaScript hanya interpreter kecil yang menerapkan patch dan mengirim event balik.
+All application logic is always **Rust**. JavaScript is only a small interpreter that applies patches and sends events back.
 
 ---
 
-## Mulai cepat
+## Quick start
 
 ```bash
-# Prasyarat web (sekali saja)
+# Web prerequisites (once)
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.130
 
-# Pasang CLI dari repo ini
+# Install the CLI from this repo
 cargo install --path crates/transcendence-cli
 
-# Buat proyek (memakai repo tempat CLI dibangun; atau --transcendence-path /path/ke/repo)
-transcendence new aplikasiku
-cd aplikasiku
+# Create a project (uses the repo the CLI was built from; or --transcendence-path /path/to/repo)
+transcendence new my-app
+cd my-app
 
-transcendence doctor              # periksa toolchain (Rust, wasm-bindgen, WebKitGTK/WebView2, ...)
-transcendence dev                 # desktop, dijalankan ulang otomatis saat kode disimpan
-transcendence dev web             # web di http://localhost:8080, dimuat ulang otomatis
-transcendence test                # tes TestApp bawaan template (tanpa browser)
-transcendence build web --release # build produksi → dist/
+transcendence doctor              # check the toolchain (Rust, wasm-bindgen, WebKitGTK/WebView2, ...)
+transcendence dev                 # desktop, rebuilds and reruns on save
+transcendence dev web             # web on http://localhost:8080, hot reload
+transcendence test                # TestApp tests shipped with the template (no browser)
+transcendence build web --release # production build → dist/
 ```
 
-Semua perintah dan kode keluarnya: [docs/cli.md](docs/cli.md).
+All commands and their output: [docs/cli.md](docs/cli.md). (The CLI output is Indonesian; see the note above.)
 
-Contoh di repo ini:
+Examples in this repo:
 
 ```bash
-cargo run -p showcase                    # semua fitur: router, HTTP, storage, perangkat
-cargo run -p todo                        # aplikasi todo (API builder)
-cargo run -p counter                     # penghitung + timer
-cd examples/showcase && transcendence dev web     # versi web
-cargo run --release -p transcendence-core --example bench   # benchmark diff
+cargo run -p showcase                    # every feature: router, HTTP, storage, device APIs
+cargo run -p todo                        # todo app (builder API)
+cargo run -p counter                     # counter + timer
+cd examples/showcase && transcendence dev web     # web version
+cargo run --release -p transcendence-core --example bench   # diff benchmark
 ```
 
-Prasyarat desktop Linux: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libxdo-dev`.
-Windows dan macOS tidak butuh apa-apa tambahan.
+Linux desktop prerequisites: `libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev libxdo-dev`.
+Windows and macOS need nothing extra.
 
 ---
 
-## Panduan
+## Guide
 
 ### `view!`
 
 ```rust
 view! {
-    <div class="kartu" class:aktif={aktif} id="utama" data-x={42}>
-        <h1>"Halo, " {nama} "!"</h1>                          // teks dalam "..." , ekspresi dalam {...}
-        <input type="text" value={teks.get()} on:input={move |v| t.set(v)} />
-        <input type="checkbox" checked={selesai} on:toggle={move |on| ...} />
-        <button on:click={move || ...} disabled={!boleh}>"Simpan"</button>
-        <form on:submit={move || ...}>...</form>               // preventDefault otomatis
-        <input on:key={move |tombol| if tombol == "Enter" { ... }} />
-        <div on:mouseenter={move |e: Event| ...}></div>         // event apa pun
-        {daftar.iter().map(|x| view! { <li key={x.id}>{&x.nama}</li> }).collect::<Vec<_>>()}
-        {tampil.then(|| view! { <p>"Muncul bila tampil"</p> })}
-        <Kartu judul="Info" jumlah={3}><p>"isi"</p></Kartu>
+    <div class="card" class:active={active} id="main" data-x={42}>
+        <h1>"Hello, " {name} "!"</h1>                          // text in "..." , expressions in {...}
+        <input type="text" value={text.get()} on:input={move |v| t.set(v)} />
+        <input type="checkbox" checked={done} on:toggle={move |on| ... } />
+        <button on:click={move || ...} disabled={!allowed}>"Save"</button>
+        <form on:submit={move || ...}>...</form>               // preventDefault happens automatically
+        <input on:key={move |key| if key == "Enter" { ... }} />
+        <div on:mouseenter={move |e: Event| ...}></div>         // any event
+        {list.iter().map(|x| view! { <li key={x.id}>{&x.name}</li> }).collect::<Vec<_>>()}
+        {visible.then(|| view! { <p>"Shown when visible"</p> })}
+        <Card title="Info" count={3}><p>"content"</p></Card>
     </div>
 }
 ```
 
-* Atribut `bool` (`disabled={x}`) muncul hanya bila `true`; `Option` muncul bila `Some`.
-* Beberapa elemen akar menghasilkan `Vec<Node>`.
-* API builder (`div().class("x").child(...)`) tetap tersedia dan bisa dicampur.
+* Boolean attributes (`disabled={x}`) appear only when `true`; `Option` appears only when `Some`.
+* Multiple root elements produce a `Vec<Node>`.
+* The builder API (`div().class("x").child(...)`) stays available and can be mixed in.
 
-### Komponen
+### Components
 
 ```rust
 #[derive(Default)]
-struct Kartu { judul: String, jumlah: i32, children: Vec<Node> }
+struct Card { title: String, count: i32, children: Vec<Node> }
 
-impl Component for Kartu {
+impl Component for Card {
     fn render(self) -> Node {
-        view! { <section class="kartu"><h3>{self.judul}</h3>{self.children}</section> }
+        view! { <section class="card"><h3>{self.title}</h3>{self.children}</section> }
     }
 }
 ```
 
-Fungsi biasa yang mengembalikan `Node` juga bisa dipakai sebagai komponen: `{kartu("judul")}`.
+A plain function returning a `Node` also works as a component: `{card("title")}`.
 
-#### Komponen stateful dan lifecycle
+#### Stateful components and lifecycle
 
-`component(props, setup)`: `setup` dijalankan **sekali** per instance, lalu fungsi render
-yang dikembalikannya hanya dijalankan ulang bila sinyal yang dibacanya berubah.
+`component(props, setup)`: `setup` runs **once** per instance, and the returned render function only
+re-runs when the signals it reads change.
 
 ```rust
-fn penghitung(awal: i32) -> ComponentNode {
-    component(awal, |awal| {                       // props: Signal<i32>
-        let n = Signal::new(awal.get());
-        let dobel = computed({ let n = n.clone(); move || n.get() * 2 });
-        on_mount(|| { /* DOM sudah terpasang */ });
-        on_cleanup(|| { /* saat unmount */ });
-        spawn(async { /* dibatalkan otomatis saat unmount */ });
+fn counter(start: i32) -> ComponentNode {
+    component(start, |start| {                     // props: Signal<i32>
+        let n = Signal::new(start.get());
+        let double = computed({ let n = n.clone(); move || n.get() * 2 });
+        on_mount(|| { /* the DOM is mounted */ });
+        on_cleanup(|| { /* on unmount */ });
+        spawn(async { /* cancelled automatically on unmount */ });
         move || {
             let n2 = n.clone();
-            button().child(format!("{} ({})", n.get(), dobel.get()))
+            button().child(format!("{} ({})", n.get(), double.get()))
                 .on_click(move || n2.update(|x| *x += 1))
                 .into()
         }
     })
 }
-// pakai: div().child(penghitung(3)) atau di daftar: penghitung(k).key(k)
+// use: div().child(counter(3)) or in lists: counter(k).key(k)
 ```
 
-`effect(f)` menjalankan `f` setiap kali sinyal yang dibacanya berubah; `batch(f)` menunda
-effect sampai `f` selesai; `untrack(f)` membaca tanpa berlangganan. Detail: [ADR-011](docs/adr/011-fine-grained-reactivity.md).
+`effect(f)` runs `f` whenever a signal it reads changes; `batch(f)` defers effects until `f` finishes;
+`untrack(f)` reads without subscribing. Details: [ADR-011](docs/adr/011-fine-grained-reactivity.md).
 
 ### State
 
 ```rust
-let nama = Signal::new(String::from("Budi"));
-nama.get();                   // baca (clone)
-nama.with(|s| s.len());       // baca tanpa clone
-nama.set("Ani".into());       // ganti → render yang membaca `nama` diulang
-nama.update(|s| s.push('!')); // ubah di tempat → idem
-let salinan = nama.clone();   // berbagi state yang sama (untuk closure)
+let name = Signal::new(String::from("Alice"));
+name.get();                   // read (clone)
+name.with(|s| s.len());       // read without cloning
+name.set("Bob".into());       // replace → renders that read `name` re-run
+name.update(|s| s.push('!')); // mutate in place → same
+let copy = name.clone();      // share the same state (for closures)
 ```
 
-### Performa: `memo` dan `key`
+### Performance: `memo` and `key`
 
-Setiap perubahan sinyal menjalankan ulang render yang membacanya, lalu Nusa mengirim hanya perbedaannya. Cara tercepat untuk daftar besar adalah komponen per baris (`component(..).key(k)`) dengan sinyal per baris. Di render akar tanpa komponen, bungkus item dengan `memo` agar item yang tidak berubah **tidak dirender dan tidak di-diff** sama sekali:
+Every signal change re-runs the renders that read it, and Nusa sends only the difference. For large lists
+the fastest path is a component per row (`component(..).key(k)`) with a signal per row. At the root render
+without components, wrap items in `memo` so unchanged items are **not re-rendered or re-diffed** at all:
 
 ```rust
 ul().children(items.iter().map(|it| {
     let it2 = it.clone();
-    memo(it, move || view! { <li>{&it2.nama}</li> }).key(it.id)   // deps = it
+    memo(it, move || view! { <li>{&it2.name}</li> }).key(it.id)   // deps = it
 }))
 ```
 
-Masukkan ke `deps` (argumen pertama, harus `Hash`) semua nilai yang dipakai di dalamnya. Beri `key` pada item daftar dinamis agar elemen dipindah, bukan dibuat ulang.
+Put every value used inside into `deps` (the first argument; it must be `Hash`). Give dynamic list items a
+`key` so elements are moved instead of recreated.
 
-Hasil `cargo run --release -p transcendence-core --example bench` (10.000 baris, mengubah 1 baris; median dari 40 iterasi, rentang tiga run di VM bersama; protokol di [docs/benchmark.md](docs/benchmark.md)):
+Result of `cargo run --release -p transcendence-core --example bench` (10,000 rows, changing 1 row; median
+of 40 iterations; range across the CI runner and a local sandbox; protocol in
+[docs/benchmark.md](docs/benchmark.md), baseline in [docs/benchmark-baseline.md](docs/benchmark-baseline.md)):
 
-| | Waktu per pembaruan |
+| | Time per update |
 |---|---|
-| Render akar, tanpa memo | 21,9–26,2 ms |
-| Render akar, dengan memo | 3,1–4,2 ms |
-| Komponen per baris | 0,001–0,002 ms |
+| Root render, without memo | 14.5–21.0 ms |
+| Root render, with memo | 2.5–4.4 ms |
+| Component per row | ≈0.001 ms |
 
-Angka ini mengukur sisi Rust (render + diff + serialisasi patch), bukan waktu DOM browser.
+These numbers measure the Rust side (render + diff + patch serialization), not browser DOM time.
 
 ### Router
 
 ```rust
-let halaman = Router::new()
-    .route("/", |_| beranda())
-    .route("/user/:id", |p| profil(p.get("id")))
-    .route("/file/*", |p| file(p.get("*")))
+let page = Router::new()
+    .route("/", |_| home())
+    .route("/user/:id", |p| profile(p.get("id")))
+    .route("/files/*", |p| files(p.get("*")))
     .fallback(|| view! { <p>"404"</p> });
 
 view! {
     <div>
-        <nav>{link("/", "Beranda")} {link("/user/7", "Profil")}</nav>   // kelas `aktif` otomatis
-        {halaman.view()}
+        <nav>{link("/", "Home")} {link("/user/7", "Profile")}</nav>   // `active` class automatic
+        {page.view()}
     </div>
 }
-// Dari kode: navigate("/user/7");   Path aktif: transcendence::router::current()
+// From code: navigate("/user/7");   Active path: transcendence::router::current()
 ```
 
-Pengalihan, akses terbatas, dan sub-halaman:
+Redirects, guarded access, and sub-pages:
 
 ```rust
 Router::new()
-    .redirect("/profil", "/user/1")                       // replace: tidak masuk riwayat
-    .guard("/admin/*", |_| if login() { Ok(()) } else { Err("/login".into()) })
+    .redirect("/profile", "/user/1")                       // replace: not pushed to history
+    .guard("/admin/*", |_| if logged_in() { Ok(()) } else { Err("/login".into()) })
     .nest("/admin", Router::new()
-        .route("/", |_| dasbor())
+        .route("/", |_| dashboard())
         .route("/user/:uid", |p| admin_user(p.get("uid")))
-        .layout(|isi| view! { <main>{isi}</main> }))
+        .layout(|content| view! { <main>{content}</main> }))
     .view();
 
-navigate(&router::url("/cari", &[("q", "kopi susu")]));  // "/cari?q=kopi%20susu"
-router::query().get("q");                                // Some("kopi susu"), sudah di-decode
+navigate(&router::url("/search", &[("q", "coffee")]));
+router::query().get("q");                                // Some("coffee"), already decoded
 router::back(); router::forward(); router::replace("/x");
 ```
 
-Di web, route disimpan di URL (`#/user/7`), sehingga tombol *back* browser dan tautan langsung berfungsi. Di desktop, riwayat *back*/*forward* disimpan di memori webview. Route selalu dalam bentuk kanonis (`/a/` → `/a`, spasi → `%20`); `Params::get` dan `query()` mengembalikan nilai yang sudah di-*decode* (ADR-015).
+On the web, routes live in the URL (`#/user/7`), so the browser *back* button and direct links work. On
+desktop, the *back*/*forward* history is kept in webview memory. Routes are always canonical (`/a/` →
+`/a`, spaces → `%20`); `Params::get` and `query()` return decoded values (ADR-015).
 
-### Menguji aplikasi tanpa browser
+### Testing apps without a browser
 
 ```rust
 use transcendence::testing::TestApp;
 
-let app = TestApp::new(app);            // fungsi setup yang sama dengan transcendence::launch
-app.click("#tambah")?;                 // event menggelembung seperti di DOM
-app.input("#nama", "Ani")?;
-assert_eq!(app.text("#salam").as_deref(), Some("Halo, Ani"));
+let app = TestApp::new(app);            // the same setup fn as transcendence::launch
+app.click("#add")?;                     // events bubble like in the DOM
+app.input("#name", "Alice")?;
+assert_eq!(app.text("#greeting").as_deref(), Some("Hello, Alice"));
 app.navigate("/user/7"); app.back();
-app.on_eval(|kode| Ok("42".into()));   // jawaban untuk transcendence::js::eval
-app.assert_text("ul.daftar > li.aktif", "Ani");  // gagal dengan pesan + HTML
-app.advance(1000);                     // jalankan interval yang jatuh tempo (jam palsu)
+app.on_eval(|code| Ok("42".into()));   // answers for transcendence::js::eval
+app.assert_text("ul.list > li.active", "Alice");  // fails with message + HTML
+app.advance(1000);                     // run due intervals (fake clock)
 ```
 
-`TestApp` memakai renderer DOM di memori yang memenuhi kontrak renderer yang sama dengan web dan desktop (ADR-005). CSS, layout, dan perilaku bawaan browser tetap butuh uji E2E. Panduan lengkap: [docs/testing.md](docs/testing.md).
+`TestApp` uses an in-memory DOM renderer that satisfies the same renderer contract as web and desktop
+(ADR-005). CSS, layout, and browser-specific behavior still need E2E tests. Full guide:
+[docs/testing.md](docs/testing.md).
 
-### Async dan HTTP
+### Async and HTTP
 
 ```rust
 spawn(async move {
@@ -294,194 +315,228 @@ spawn(async move {
     match transcendence::http::get("https://api.example.com/data").await {
         Ok(r) if r.ok() => data.set(r.body),
         Ok(r) => error.set(format!("HTTP {}", r.status)),
-        Err(e) if e.is_timeout() => error.set("Server tidak menjawab".into()),
+        Err(e) if e.is_timeout() => error.set("The server did not respond".into()),
         Err(e) => error.set(e.to_string()),
     }
     loading.set(false);
 });
 
 transcendence::time::sleep(500).await;
-transcendence::http::post_json(url, r#"{"nama":"Ani"}"#).await;
+transcendence::http::post_json(url, r#"{"name":"Alice"}"#).await;
 transcendence::http::send(
     Request::new("PUT", url)
         .header("Authorization", "Bearer ...")
         .body("...")
-        .timeout(Duration::from_secs(5))      // bawaan 30 dtk
-        .max_response_bytes(1024 * 1024),     // bawaan 10 MiB
+        .timeout(Duration::from_secs(5))      // default 30 s
+        .max_response_bytes(1024 * 1024),     // default 10 MiB
 ).await;
 ```
 
-Task berjalan di thread UI, sehingga boleh memegang `Signal`. Perubahan state di dalamnya otomatis memperbarui layar. Di web, permintaan lintas domain tunduk pada aturan CORS browser.
+Tasks run on the UI thread, so they may hold `Signal`s. State changes inside them update the screen
+automatically. On the web, cross-origin requests are subject to browser CORS rules.
 
-Kegagalan HTTP berupa `transcendence::http::Error` dengan `kind`: `InvalidRequest` (mis. skema selain http/https), `Timeout`, `Canceled`, `TooLarge`, `Network`, `Decode`, `Unsupported`. Task yang dibatalkan (komponen di-unmount) ikut membatalkan permintaannya: di web lewat `AbortController`, di desktop pada titik periksa berikutnya. Task yang lama memblokir thread UI dilaporkan lewat diagnostik; pecah loop panjang dengan `task::yield_now().await`, dan lihat task yang menggantung dengan `task::snapshot()`.
+HTTP failures are `transcendence::http::Error` values with `kind`: `InvalidRequest` (e.g. a non-http(s)
+scheme), `Timeout`, `Canceled`, `TooLarge`, `Network`, `Decode`, `Unsupported`. Cancelled tasks
+(component unmounted) also cancel their requests: on the web via `AbortController`, on desktop at the
+next checkpoint. Long-running tasks that block the UI thread are reported by diagnostics; break long loops
+with `task::yield_now().await`, and inspect hung tasks with `task::snapshot()`.
 
-### Penyimpanan permanen
+### Persistent storage
 
 ```rust
-transcendence::storage::set("tema", "gelap")?;      // Result<(), StorageError>
-let tema = transcendence::storage::get("tema");     // Option<String>
-transcendence::storage::remove("tema")?;
+transcendence::storage::set("theme", "dark")?;      // Result<(), StorageError>
+let theme = transcendence::storage::get("theme");     // Option<String>
+transcendence::storage::remove("theme")?;
 ```
 
-Bila penulisan gagal (disk penuh, kuota browser, izin), `set` mengembalikan error dan nilai lama tetap berlaku. Di desktop/mobile, file ditulis atomik (file sementara + `fsync` + rename). File yang rusak disalin ke `storage.tsv.corrupt-<waktu>` sebelum ditimpa. File yang ada tetapi tidak bisa dibaca membuat storage hanya-baca (`StorageErrorKind::Unavailable`) agar isinya tidak hilang.
+If a write fails (full disk, browser quota, permissions), `set` returns an error and the previous value
+stays in effect. On desktop/mobile, files are written atomically (temp file + `fsync` + rename). A corrupt
+file is copied to `storage.tsv.corrupt-<time>` before it is overwritten. A file that exists but cannot be
+read switches storage to read-only (`StorageErrorKind::Unavailable`) so its content is not lost.
 
-Lokasi: `localStorage` (web), atau `<folder data>/<app_id>/storage.tsv` di desktop/mobile. Atur `app_id` dengan `Config::new("...").app_id("com.contoh.aplikasi")` (segmen `[A-Za-z0-9_-]` dipisah titik; divalidasi saat start), dan timpa folder data dengan `NUSA_DATA_DIR`.
+Location: `localStorage` (web), or `<data folder>/<app_id>/storage.tsv` on desktop/mobile. Set `app_id` via
+`Config::new("...").app_id("com.example.app")` (`[A-Za-z0-9_-]` segments separated by dots; validated at
+startup), and override the data folder with `NUSA_DATA_DIR`.
 
-### API perangkat
+### Device APIs
 
 ```rust
 use transcendence::device;
 device::platform();                              // "web" | "windows" | "macos" | "linux" | "android" | "ios"
-device::open_url("https://rust-lang.org")?;    // hanya http, https, mailto
-device::clipboard_write("teks").await?;
+device::open_url("https://rust-lang.org")?;    // only http, https, mailto
+device::clipboard_write("text").await?;
 device::clipboard_read().await?;
-device::notify("Judul", "Isi").await?;
+device::notify("Title", "Body").await?;
 let (lat, lon) = device::geolocation().await?;
 device::vibrate(200).await?;
 
-// Dukungan dan izin diperiksa saat runtime (ADR-008):
+// Support and permissions are checked at runtime (ADR-008):
 use transcendence::device::{Capability, DeviceErrorKind, Permission};
 if device::capabilities().await.supports(Capability::Geolocation) {
     match device::geolocation().await {
         Ok((lat, lon)) => {}
-        Err(e) if e.kind == DeviceErrorKind::PermissionDenied => {}  // atau Unsupported / Platform
+        Err(e) if e.kind == DeviceErrorKind::PermissionDenied => {}  // or Unsupported / Platform
         Err(_) => {}
     }
 }
-let izin = device::permission(Capability::Notifications).await;  // Ok(Granted | Denied | Prompt | Unsupported)
+let perm = device::permission(Capability::Notifications).await;  // Ok(Granted | Denied | Prompt | Unsupported)
 
-// Web API lain (kamera, sensor, audio, ...) lewat jembatan JS:
-let lebar = transcendence::js::eval("return window.innerWidth").await?;
-let kamera = transcendence::js::eval("const s = await navigator.mediaDevices.getUserMedia({video:true}); return s.id").await;
+// Other Web APIs (camera, sensors, audio, ...) via the JS bridge:
+let width = transcendence::js::eval("return window.innerWidth").await?;
+let camera = transcendence::js::eval("const s = await navigator.mediaDevices.getUserMedia({video:true}); return s.id").await;
 ```
 
-Pakai `transcendence::js::quote(teks)` untuk menyisipkan string Rust ke kode JS dengan aman.
+Use `transcendence::js::quote(text)` to safely embed a Rust string into JS code.
 
-### Timer
+### Timers
 
 ```rust
-let jam = interval(1000, move || detik.update(|n| *n += 1));   // panggil di dalam setup
-// jam.cancel();  untuk menghentikannya
+let clock = interval(1000, move || seconds.update(|n| *n += 1));   // call inside setup
+// clock.cancel();  to stop it
 
-let tugas = spawn(async move { /* ... */ });
-tugas.abort();   // batalkan; tugas.status() → Pending/Completed/Aborted/Panicked
+let task = spawn(async move { /* ... */ });
+task.abort();   // cancel; task.status() → Pending/Completed/Aborted/Panicked
 ```
 
-Saat jendela ditutup (desktop) atau `AppHandle::dispose()` dipanggil (web), semua task dan interval dibatalkan. Di desktop semua interval dilayani satu thread penjadwal; tick yang tertinggal saat UI sibuk digabung, tidak menumpuk.
+When the window closes (desktop) or `AppHandle::dispose()` is called (web), all tasks and intervals are
+cancelled. On desktop every interval is served by a single scheduler thread; ticks missed while the UI is
+busy are coalesced, not queued up.
 
 ### Server-side rendering
 
 ```rust
-let html = transcendence::ssr::render_page("Beranda", CSS, &halaman());
-let ketat = transcendence::ssr::try_render_to_string(&halaman())?;   // error pada atribut/tag yang ditolak
+let html = transcendence::ssr::render_page("Home", CSS, &page());
+let strict = transcendence::ssr::try_render_to_string(&page())?;   // errors on rejected tags/attributes
 ```
 
-`render_to_string` membuang tag/atribut berbahaya (dengan peringatan); `try_render_to_string` menolaknya. Hanya HTML statis (tanpa hydration).
+`render_to_string` drops dangerous tags/attributes (with a warning); `try_render_to_string` rejects them.
+Static HTML only (no hydration).
 
-### Web: memasang dan melepas aplikasi
+### Web: mounting and unmounting an app
 
 ```rust
 let app = transcendence::backend::mount(config, setup)?;   // Result<AppHandle, WebError>
-app.dispose();                                     // lepas DOM, listener, task, interval
+app.dispose();                                     // detach DOM, listeners, tasks, intervals
 ```
 
 ### Debug
 
-`NUSA_DEBUG=1 cargo run` mencetak setiap event dari webview, menampilkan error JavaScript di terminal, dan menyimpan halaman yang dihasilkan ke folder temp. Di build debug, devtools webview juga aktif (klik kanan → Inspect).
+`NUSA_DEBUG=1 cargo run` prints every event from the webview, shows JavaScript errors in the terminal, and
+saves the generated page to a temp folder. In debug builds, webview devtools are also enabled
+(right-click → Inspect).
+
+### Security model
+
+Text and attributes are escaped by default; raw event attributes, `javascript:` URLs, and risky tags are
+rejected by the same policy in SSR and DOM. External resources in the served page are **default-deny** by
+CSP (same-origin only); trusted code evaluation is exposed via `js::eval`, and a stricter CSP story is
+planned — the honest, current wording is [docs/csp.md](docs/csp.md) (the framework does **not** claim to
+run without `unsafe-inline`/`unsafe-eval` today). The dev server only accepts loopback `Host` headers and
+caps active connections. WebView origin (TOFU) is verified dynamically on Linux (WebKitGTK); Windows/macOS
+verification is pending — see [docs/known-issues.md](docs/known-issues.md).
 
 ---
 
 ## Mobile
 
-`transcendence-native` memakai `tao` + `wry`, yang mendukung Android dan iOS. Toolchain mobile
-paling mudah disiapkan dengan [`cargo-mobile2`](https://github.com/tauri-apps/cargo-mobile2):
+`transcendence-native` uses `tao` + `wry`, which support Android and iOS. The mobile toolchain is easiest
+to set up with [`cargo-mobile2`](https://github.com/tauri-apps/cargo-mobile2):
 
 ```bash
 cargo install --git https://github.com/tauri-apps/cargo-mobile2
-cargo mobile init        # pilih template "wry"
+cargo mobile init        # pick the "wry" template
 ```
 
-Tambahkan `tao` dan `wry` (versi sama dengan `transcendence-native`) sebagai dependensi langsung, karena macro binding Android mereka merujuk crate tersebut. Lalu ganti isi fungsi aplikasi di `src/lib.rs` hasil template dengan pemanggilan Nusa.
+Add `tao` and `wry` (same versions as `transcendence-native`) as direct dependencies, because their
+Android binding macros refer to those crates. Then replace the template's `src/lib.rs` app function with a
+call into Nusa.
 
-> ⚠️ Langkah mobile di bawah mengikuti dokumentasi wry/tao, tetapi **belum diuji** sampai jadi APK/IPA.
+> ⚠️ The mobile steps below follow the wry/tao documentation but are **untested** until an APK/IPA exists.
 
 ```rust
 use transcendence::prelude::*;
 
 #[cfg(target_os = "android")]
 fn init() {
-    // nama paket & library disesuaikan dengan proyek Anda
-    tao::android_binding!(com_contoh, aplikasiku, WryActivity, wry::android_setup, _start_app);
-    wry::android_binding!(com_contoh, aplikasiku);
+    // package & library names match your project
+    tao::android_binding!(com_example, my_app, WryActivity, wry::android_setup, _start_app);
+    wry::android_binding!(com_example, my_app);
 }
 
 pub fn start_app() {
-    // Di Android, app_id harus sama dengan nama paket (dipakai untuk folder data).
-    transcendence::launch(Config::new("Aplikasiku").app_id("com.contoh.aplikasiku"), || { /* ... */ });
+    // On Android, app_id must equal the package name (used for the data folder).
+    transcendence::launch(Config::new("MyApp").app_id("com.example.myapp"), || { /* ... */ });
 }
 ```
 
 ```bash
-cargo android run      # butuh Android SDK + NDK
-cargo apple open       # butuh macOS + Xcode
+cargo android run      # needs the Android SDK + NDK
+cargo apple open       # needs macOS + Xcode
 ```
 
 ---
 
-## Status pengujian
+## Testing status
 
 | Area | Status |
 |---|---|
-| Inti | ✅ 204 tes di workspace (termasuk doc-test): router (normalisasi, encoding, redirect/guard/nested, riwayat), kontrak renderer lewat `TestApp` (selektor, assertion, jam palsu interval, cleanup per komponen), capability perangkat, grafik reaktif (computed, effect, batch, diamond), lifecycle dan urutan cleanup, pembatalan task/interval saat unmount, keadilan executor (anggaran poll), validasi HTTP dan pesan IPC, isolasi route/perintah/timer antar-runtime, key ganda, reuse NodeId, urutan patch, keyed diff LIS dengan jumlah perpindahan optimal, ribuan operasi daftar acak dicek terhadap DOM tiruan, kebijakan keamanan, SSR |
-| `view!` | ✅ 4 tes + 5 tes span diagnostik + 12 kasus compile-fail (`trybuild`); grammar di [docs/view-macro.md](docs/view-macro.md) |
-| Web (WASM) | ✅ E2E Chromium (`tests/e2e/web.mjs`): storage setelah reload, router + back/forward + redirect (replace) + URL langsung + 404, capability (izin diberi/tidak diberi/API tidak ada), jam diagnostik tahan perubahan jam sistem, HTTP async, timeout/batas ukuran/abort HTTP, kuota `localStorage`, mount → dispose → mount ulang, daftar komponen ber-key diurutkan ulang (op `ib`), proyek `transcendence new` lewat `transcendence serve` dan live reload `transcendence dev web` |
-| Desktop Linux | ✅ Dijalankan: storage, router (riwayat back/forward identik dengan web), HTTP, jembatan JS; 21 interval pada satu thread timer; navigasi/iframe/popup ke URL asing diblokir dan tautan eksternal diteruskan ke `open_url`; tutup jendela → proses keluar bersih (`tests/e2e/desktop-close.py`) |
-| CLI | ✅ 26 tes: argumen ketat (kode keluar 2), Cargo.toml/Cargo.lock/`cargo metadata` diurai benar, kecocokan `wasm-bindgen`, `doctor`, template, watcher notify dan polling (Linux, Windows, macOS), MIME, confinement path `serve` (termasuk symlink); CI menjalankan `transcendence doctor` dan `transcendence new` → `transcendence test` → `transcendence build web` |
-| Windows | ✅ Lolos `cargo check` penuh, termasuk HTTPS (belum dijalankan) |
-| Android | ⚠️ Experimental. Lolos `cargo check` tanpa fitur HTTP; belum ada bukti build → install → runtime |
-| macOS / iOS | ⚠️ Experimental. Butuh SDK Apple; belum diverifikasi |
-| Notifikasi, geolokasi, getar | ⚠️ Capability, izin, geolokasi, getar diuji di Chromium; notifikasi dan webview desktop/mobile belum diuji otomatis |
+| Core | ✅ 304 tests in the workspace (including doc-tests): router (normalization, encoding, redirect/guard/nested, history), renderer contract via `TestApp` (selectors, assertions, fake interval clock, per-component cleanup), device capabilities, reactive graph (computed, effect, batch, diamond), lifecycle and cleanup order, task/interval cancellation on unmount, executor fairness (poll budget), HTTP validation and IPC messages, route/command/timer isolation per runtime, duplicate keys, NodeId reuse, patch ordering, keyed diff LIS with optimal move counts, thousands of random list operations checked against a fake DOM, security policy, SSR, property tests (component keyed diff vs reference DOM, LIS optimality, wire protocol accept/never-panic, SSR anti-escapage) and structural memory-leak tests |
+| `view!` | ✅ 4 tests + 5 span diagnostics tests + 12 compile-fail cases (`trybuild`); grammar in [docs/view-macro.md](docs/view-macro.md) |
+| Web (WASM) | ✅ Chromium E2E (`tests/e2e/web.mjs`): storage after reload, router + back/forward + redirect (replace) + direct URL + 404, capabilities (granted/denied/unavailable), wall-clock diagnostics tolerant to system clock changes, async HTTP, HTTP timeout/size limit/abort, `localStorage` quota, mount → dispose → remount, keyed component lists reordered (`ib` op), `transcendence new` project served via `transcendence serve` and hot reloaded by `transcendence dev web` |
+| Desktop Linux | ✅ Executed: storage, router (back/forward history identical to web), HTTP, JS bridge; 21 intervals on one timer thread; navigation/iframe/popup to foreign URLs blocked and external links handed to `open_url`; window close → clean process exit (`tests/e2e/desktop-close.py`) |
+| CLI | ✅ 26 tests: strict arguments (exit code 2), Cargo.toml/Cargo.lock/`cargo metadata` parsed correctly, `wasm-bindgen` matching, `doctor`, templates, notify and polling watchers (Linux, Windows, macOS), MIME, `serve` path confinement (including symlinks); CI runs `transcendence doctor` and `transcendence new` → `transcendence test` → `transcendence build web` |
+| Windows | ✅ Full `cargo check` passes, including HTTPS (not yet executed) |
+| Android | ⚠️ Experimental. Passes `cargo check` without the HTTP feature; no build → install → runtime evidence yet |
+| macOS / iOS | ⚠️ Experimental. Needs the Apple SDK; not yet verified |
+| Notifications, geolocation, vibration | ⚠️ Capabilities, permissions, geolocation, vibration tested in Chromium; desktop/mobile notifications and webviews not yet tested automatically |
+| Fuzzing | ✅ Weekly scheduled libFuzzer job (`fuzz/`, 3 targets); first runs may still be pending — `workflow_dispatch` available |
 
-## Keterbatasan
+## Limitations
 
-* Reaktivitas granular berlaku per komponen. Render akar yang tidak dipecah menjadi komponen tetap merender seluruh pohonnya saat sinyal yang dibacanya berubah.
-* `view!` belum punya sintaks tag untuk komponen stateful; sisipkan sebagai ekspresi `{penghitung(3)}`.
-* Di desktop/mobile, route tidak tersimpan di URL (riwayat ada di memori dan hilang saat aplikasi ditutup), dan tombol *back* fisik Android belum terhubung ke router.
-* Web: satu aplikasi per halaman (`window.nusa` global).
-* `open_url` belum didukung di mobile.
-* Live reload memuat ulang aplikasi, sehingga state di memori hilang (state di `storage` tetap ada).
-* Pengamanan asal webview (navigasi/IPC) baru diverifikasi di Linux (WebKitGTK); di Windows dan macOS baru lolos build.
-* `Signal` hanya untuk thread UI (`!Send`). Kerja berat di thread lain dikirim balik lewat `task::oneshot`.
+* Fine-grained reactivity applies per component. A root render not split into components still re-renders
+  its whole tree when a signal it reads changes.
+* `view!` has no tag syntax yet for stateful components; insert them as expressions `{counter(3)}`.
+* On desktop/mobile, routes are not stored in the URL (history is in memory and lost when the app closes),
+  and the physical Android *back* button is not wired to the router yet.
+* Web: one app per page (`window.nusa` global).
+* `open_url` is not supported on mobile yet.
+* Live reload reloads the app, so in-memory state is lost (`storage` state persists).
+* WebView origin protection (navigation/IPC) is verified on Linux (WebKitGTK) only; on Windows and macOS
+  it is build-tested only.
+* `Signal` is UI-thread only (`!Send`). Heavy work on other threads sends results back via `task::oneshot`.
 
-Daftar lengkap: [docs/known-issues.md](docs/known-issues.md). Status stabilitas tiap API: [docs/api-status.md](docs/api-status.md). Perubahan: [CHANGELOG.md](CHANGELOG.md) dan [panduan migrasi](docs/migration.md). Keputusan desain: [docs/adr](docs/adr/README.md).
+Full list: [docs/known-issues.md](docs/known-issues.md). Stability of each API: [docs/api-status.md](docs/api-status.md).
+Changes: [CHANGELOG.md](CHANGELOG.md) and the [migration guide](docs/migration.md). Design decisions: [docs/adr](docs/adr/README.md).
 
-## Struktur repo
+## Repository layout
 
 ```
 crates/
-  transcendence-core/     inti tanpa dependensi (+ src/js/nusa.js, examples/bench.rs)
-  transcendence-macros/   macro view!
-  transcendence-web/      renderer browser
-  transcendence-native/   renderer desktop & mobile
-  transcendence/ crate facade (+ tests/view.rs)
-  transcendence-cli/      CLI `transcendence`
+  transcendence-core/     dependency-free core (+ src/js/nusa.js, examples/bench.rs)
+  transcendence-macros/   the view! macro
+  transcendence-web/      browser renderer
+  transcendence-native/   desktop & mobile renderer
+  transcendence/ the facade crate (+ tests/view.rs)
+  transcendence-cli/      the `transcendence` CLI
 examples/
-  showcase/      router, HTTP, storage, API perangkat, view!
-  todo/          aplikasi todo (API builder)
-  counter/       penghitung + timer
-tests/e2e/       uji browser (web.mjs), uji tutup jendela (desktop-close.py), fixture lifecycle
-docs/            ADR, CLI, testing, grammar view!, benchmark, audit baseline, status API, migrasi, masalah diketahui
+  showcase/      router, HTTP, storage, device APIs, view!
+  todo/          todo app (builder API)
+  counter/       counter + timer
+tests/e2e/       browser tests (web.mjs), window-close test (desktop-close.py), lifecycle fixtures
+docs/            ADRs, CLI, testing, view! grammar, benchmark, audit baseline, API status, migration, known issues
 ```
 
-## Lisensi
+## License
 
 Copyright (c) 2026 Femas Syahrul Khusnaini
 
-Dilisensikan di bawah salah satu dari berikut, sesuai pilihan Anda:
+Licensed under either of
 
 * Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
 * MIT License ([LICENSE-MIT](LICENSE-MIT))
 
-Kecuali Anda menyatakan lain secara eksplisit, setiap kontribusi yang sengaja Anda
-ajukan untuk dimasukkan ke proyek ini, sebagaimana didefinisikan dalam lisensi
-Apache-2.0, dilisensikan ganda seperti di atas tanpa syarat tambahan.
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in this project by you, as defined in the Apache-2.0 license,
+shall be dual licensed as above, without any additional terms or conditions.
