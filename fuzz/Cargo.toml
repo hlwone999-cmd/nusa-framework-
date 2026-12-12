@@ -1,0 +1,35 @@
+# Fuzzing libFuzzer (cargo-fuzz) untuk W5 (R6/U5). Workspace terpisah:
+# tidak masuk graf build/test published (`cargo test --workspace` di root
+# mengabaikannya), sehingga dev-dependency fuzzing tidak bocor ke crate.
+[package]
+name = "nusa-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[dependencies]
+libfuzzer-sys = "0.4"
+transcendence-core = { path = "../crates/transcendence-core" }
+
+[[bin]]
+name = "wire_parse_event"
+path = "fuzz_targets/wire_parse_event.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "html_policy_ssr"
+path = "fuzz_targets/html_policy_ssr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "page_render"
+path = "fuzz_targets/page_render.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
