@@ -90,13 +90,6 @@ thread_local! {
     static ROOTS: RefCell<Vec<Weak<Instance>>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Antrikan perintah non-DOM di runtime aktif; dikirim bersama patch
-/// berikutnya runtime itu. Di luar runtime mana pun, perintah dikirim oleh
-/// runtime pertama yang mengirim patch.
-pub(crate) fn push_command(p: Patch) {
-    reactive::current_ctx().outbox.borrow_mut().push(p);
-}
-
 /// Konteks semua runtime hidup di thread ini.
 pub(crate) fn live_contexts() -> Vec<Rc<RuntimeCtx>> {
     ROOTS.with(|r| {
@@ -361,10 +354,18 @@ impl Runtime {
     /// Teruskan event dari platform ke handler, lalu kembalikan patch
     /// jika state berubah.
     pub fn dispatch(&mut self, id: NodeId, event: Event) -> Vec<Patch> {
+        // Entri eval yang lewat batas waktu digagalkan pada tiap siklus
+        // (KB-05/R7) supaya pemanggil tidak menggantung selamanya.
+        crate::js::sweep_all();
         if id == 0 {
             match event.name.as_str() {
                 "route" => crate::router::set_in(&self.ctx, &event.value),
-                "eval" => crate::js::resolve(&event.value),
+                "eval" => {
+                    // Bila id tidak ada di registry runtime ini (eval tanpa
+                    // owner), konteks bawaan thread mencoba menyerahkannya —
+                    // semantik yang sama dengan outbox perintah.
+                    crate::js::resolve_for(&mut self.ctx.js_eval.borrow_mut(), &event.value)
+                }
                 _ => {}
             }
         } else if let Some((h, owner)) = self.handlers.get(&(id, event.name.clone())).cloned() {
@@ -379,6 +380,7 @@ impl Runtime {
     /// Render ulang komponen yang sinyalnya berubah (mis. dari event, timer,
     /// atau task async), dan kirim perintah yang tertunda.
     pub fn update_if_dirty(&mut self) -> Vec<Patch> {
+        crate::js::sweep_all(); // KB-05/R7: gagalkan eval yang lewat batas waktu
         if self.disposed {
             return Vec::new();
         }
@@ -462,7 +464,26 @@ impl Runtime {
         self.unmount_instance(&root);
         self.ctx.mount_queue.borrow_mut().clear();
         self.ctx.dirty.borrow_mut().clear();
+        // KB-05/R7: balasan eval yang menunggu dibatalkan — drop Sender membuat
+        // pemanggil mendapat Err("permintaan JavaScript dibatalkan"), bukan
+        // menggantung selamanya. Reload (R14) memanggil dispose ini.
+        self.ctx.js_eval.borrow_mut().clear();
         self.handlers.clear();
+    }
+
+    /// Ambil balasan `js::eval` yang menunggu (dipakai Driver untuk
+    /// menggagalkan permintaan yang ditolak decoder — KB-05/R7).
+    pub(crate) fn js_eval_take(
+        &mut self,
+        id: u32,
+    ) -> Option<crate::task::Sender<Result<String, String>>> {
+        self.ctx.js_eval.borrow_mut().take(id)
+    }
+
+    /// Jumlah balasan `js::eval` yang menunggu (untuk tes).
+    #[cfg(test)]
+    pub(crate) fn js_eval_len(&self) -> usize {
+        self.ctx.js_eval.borrow().len()
     }
 
     /// Apakah ada komponen kotor, perintah, atau hook `on_mount` yang menunggu

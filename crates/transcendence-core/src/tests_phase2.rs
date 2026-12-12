@@ -285,6 +285,11 @@ fn oversized_eval_result_fails_the_pending_eval_instead_of_hanging() {
         "{:?}",
         diags.borrow()
     );
+    // Driver::receive menyerahkan penolakan ke registry runtime (KB-05/R7);
+    // di sini jalur yang sama dipanggil langsung lewat accessor Runtime.
+    if let Some(tx) = rt.js_eval_take(e.eval_id.unwrap()) {
+        tx.send(Err(e.reason.to_string()));
+    }
     task::run_ready();
     let r = out
         .borrow_mut()
