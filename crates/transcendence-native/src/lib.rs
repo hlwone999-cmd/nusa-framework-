@@ -698,66 +698,97 @@ where
     };
 
     let debug = std::env::var_os("NUSA_DEBUG").is_some();
+    // D4/ADR-004: panic di handler/render/interval TIDAK boleh menembus
+    // `tao::EventLoop::run` (exit 101 tanpa dispose). Dispatch dibungkus
+    // catch_unwind: panic → diagnostik terstruktur → cleanup (dispose +
+    // shutdown) → keluar dengan kode 1 (fail-fast).
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
-        match event {
-            TaoEvent::UserEvent(UserEvent::Ipc(msg)) => {
-                if debug {
-                    eprintln!("[nusa] pesan {:?}", msg.replace('\u{1f}', "\u{241f}"));
-                }
-                match driver.receive(&msg) {
-                    Incoming::JsError(e) => eprintln!("[nusa] error JavaScript: {e}"),
-                    // Klik tautan eksternal: hanya http/https/mailto (open_url).
-                    Incoming::Open(url) => {
-                        if let Err(e) = open_url(&url) {
-                            diag::warn(format!("tautan {url:?} tidak dibuka: {e}"));
+        let dispatch = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            match event {
+                TaoEvent::UserEvent(UserEvent::Ipc(msg)) => {
+                    if debug {
+                        eprintln!("[nusa] pesan {:?}", msg.replace('\u{1f}', "\u{241f}"));
+                    }
+                    match driver.receive(&msg) {
+                        Incoming::JsError(e) => eprintln!("[nusa] error JavaScript: {e}"),
+                        // Klik tautan eksternal: hanya http/https/mailto (open_url).
+                        Incoming::Open(url) => {
+                            if let Err(e) = open_url(&url) {
+                                diag::warn(format!("tautan {url:?} tidak dibuka: {e}"));
+                            }
+                        }
+                        Incoming::Handled => {}
+                        // Pesan ditolak decoder: jangan hilang diam-diam.
+                        // `wire::report_event_error` di Driver hanya melapor sekali
+                        // per alasan (warn_once); di sini tiap kejadian dicatat
+                        // dengan hitungan berjalan sehingga bisa diaudit dan diuji
+                        // E2E (tests/e2e/ipc-malformed.py menunggu hitungan
+                        // mencapai 9 sebelum menutup aplikasi).
+                        Incoming::Rejected(e) => {
+                            let n = IPC_REJECTED.fetch_add(1, Ordering::Relaxed) + 1;
+                            diag::warn(format!("[ipc] payload ditolak #{n}: {}", e.reason));
                         }
                     }
-                    Incoming::Handled => {}
-                    // Pesan ditolak decoder: jangan hilang diam-diam.
-                    // `wire::report_event_error` di Driver hanya melapor sekali
-                    // per alasan (warn_once); di sini tiap kejadian dicatat
-                    // dengan hitungan berjalan sehingga bisa diaudit dan diuji
-                    // E2E (tests/e2e/ipc-malformed.py menunggu hitungan
-                    // mencapai 9 sebelum menutup aplikasi).
-                    Incoming::Rejected(e) => {
-                        let n = IPC_REJECTED.fetch_add(1, Ordering::Relaxed) + 1;
-                        diag::warn(format!("[ipc] payload ditolak #{n}: {}", e.reason));
-                    }
+                    true
                 }
-            }
-            TaoEvent::UserEvent(UserEvent::Tick(id)) => {
-                let timer = timers.borrow().get(&id).cloned();
-                match timer {
-                    Some(t) if !t.is_cancelled() => {
-                        (t.callback)();
-                        timer_thread.borrow().done(id);
+                TaoEvent::UserEvent(UserEvent::Tick(id)) => {
+                    let timer = timers.borrow().get(&id).cloned();
+                    match timer {
+                        Some(t) if !t.is_cancelled() => {
+                            (t.callback)();
+                            timer_thread.borrow().done(id);
+                        }
+                        _ => {
+                            timers.borrow_mut().remove(&id);
+                            return false;
+                        }
                     }
-                    _ => {
-                        timers.borrow_mut().remove(&id);
-                        return;
-                    }
+                    driver.update();
+                    true
                 }
-                driver.update();
+                TaoEvent::UserEvent(UserEvent::Wake) => {
+                    driver.run_tasks();
+                    true
+                }
+                TaoEvent::WindowEvent {
+                    event: WindowEvent::CloseRequested,
+                    ..
+                } => {
+                    // Shutdown: jalankan cleanup komponen, batalkan task dan timer
+                    // sebelum jendela/webview dihancurkan.
+                    driver.dispose();
+                    task::shutdown();
+                    timer::clear_scheduler();
+                    timers.borrow_mut().clear();
+                    timer_thread.borrow_mut().shutdown();
+                    *control_flow = ControlFlow::Exit;
+                    false
+                }
+                _ => false,
             }
-            TaoEvent::UserEvent(UserEvent::Wake) => driver.run_tasks(),
-            TaoEvent::WindowEvent {
-                event: WindowEvent::CloseRequested,
-                ..
-            } => {
-                // Shutdown: jalankan cleanup komponen, batalkan task dan timer
-                // sebelum jendela/webview dihancurkan.
+        }));
+        match dispatch {
+            Ok(true) => after(&driver),
+            Ok(false) => {}
+            Err(payload) => {
+                let msg = payload
+                    .downcast_ref::<&str>()
+                    .map(|s| (*s).to_string())
+                    .or_else(|| payload.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "pesan panic tidak diketahui".to_string());
+                diag::error(format!(
+                    "PANIC di dispatch event native: {msg}; runtime gagal — fail-fast (D4/ADR-004)"
+                ));
                 driver.dispose();
                 task::shutdown();
                 timer::clear_scheduler();
                 timers.borrow_mut().clear();
                 timer_thread.borrow_mut().shutdown();
-                *control_flow = ControlFlow::Exit;
-                return;
+                eprintln!("[nusa] fail-fast (D4/ADR-004): proses keluar kode 1 setelah cleanup");
+                std::process::exit(1);
             }
-            _ => return,
         }
-        after(&driver);
     });
 }
 

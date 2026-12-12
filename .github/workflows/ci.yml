@@ -71,6 +71,8 @@ jobs:
         run: python3 tests/e2e/ipc-malformed.py target/debug/nusa-e2e-lifecycle
       - name: E2E desktop (probe origin/TOFU + tutup — harness lintas-platform W3)
         run: python3 tests/e2e/desktop-probe.py target/debug/nusa-e2e-lifecycle
+      - name: E2E desktop (probe panic fail-fast — D4/ADR-004)
+        run: python3 tests/e2e/panic-policy.py target/debug/nusa-e2e-lifecycle
 
   web:
     name: Web (wasm32 + E2E Chromium)

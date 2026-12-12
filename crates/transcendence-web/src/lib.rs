@@ -97,6 +97,11 @@ thread_local! {
     static APP: RefCell<Option<Rc<App>>> = const { RefCell::new(None) };
     static WAKE_SCHEDULED: Cell<bool> = const { Cell::new(false) };
     static WAKE_FN: RefCell<Option<Closure<dyn Fn()>>> = const { RefCell::new(None) };
+    /// Runtime gagal karena panic (fail-fast, D4/ADR-004): panic di handler
+    /// wasm melewati batas modul, sehingga `catch_unwind` di Driver tidak
+    /// selalu tercapai — hook panic menandai flag ini dan event berikutnya
+    /// ditolak dengan pesan, bukan zombie diam-diam.
+    static PANICKED: Cell<bool> = const { Cell::new(false) };
 }
 
 impl App {
@@ -108,12 +113,30 @@ impl App {
         }
     }
 
+    /// `true` bila runtime sudah gagal (panic sebelumnya) dan pesan
+    /// pengingatnya baru saja dilaporkan — pemanggil harus berhenti.
+    fn fail_fast(&self) -> bool {
+        if PANICKED.get() {
+            diag::error_once(
+                "runtime gagal (panic sebelumnya) — event diabaikan (fail-fast, D4/ADR-004)",
+            );
+            return true;
+        }
+        false
+    }
+
     fn update(&self) {
+        if self.fail_fast() {
+            return;
+        }
         self.driver.update();
         self.after();
     }
 
     fn receive(&self, msg: &str) {
+        if self.fail_fast() {
+            return;
+        }
         match self.driver.receive(msg) {
             Incoming::JsError(e) => diag::error(format!("error JavaScript: {e}")),
             Incoming::Open(url) => {
@@ -454,6 +477,9 @@ fn schedule_interval(app: &Rc<App>, t: timer::Timer) {
             done2.set(true);
             return;
         }
+        if app.as_ref().is_some_and(|a| a.fail_fast()) {
+            return;
+        }
         (t.callback)();
         if let Some(a) = app {
             a.update();
@@ -557,6 +583,24 @@ where
     );
 
     diag::set_sink(console_sink);
+    // D4/ADR-004: panic hook terstruktur — pesan yang jelas di console, lalu
+    // Driver menandai runtime gagal (fail-fast): event berikutnya ditolak
+    // dengan pesan, bukan zombie yang mengabaikan event diam-diam.
+    let _ = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|info| {
+        let loc = info
+            .location()
+            .map(|l| l.to_string())
+            .unwrap_or_else(|| "lokasi tidak diketahui".to_string());
+        let payload = info
+            .payload_as_str()
+            .unwrap_or("pesan panic tidak diketahui");
+        PANICKED.set(true);
+        diag::error(format!(
+            "PANIC di {loc}: {payload}; runtime gagal — fail-fast (D4/ADR-004); \
+             muat ulang halaman untuk mulai ulang"
+        ));
+    }));
     doc.set_title(&config.title);
     let resource_policy = config.resource_policy.clone();
     if let Some(head) = doc.head() {

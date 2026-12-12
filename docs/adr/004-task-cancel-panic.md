@@ -33,3 +33,29 @@ Status: **Accepted**
   executor.
 * Web: `sleep` memakai `setTimeout` (tidak ada thread); `fetch` belum memakai
   `AbortController` (C16).
+
+## Kebijakan panic fail-fast (5C — D4, PR W4)
+
+D4 memutuskan arah **fail-fast dengan diagnostik** untuk panic di handler,
+render, dan callback interval (bukan pemulihan). Kebijakan konsisten per
+platform:
+
+* **Driver (core, semua platform):** siklus render/event dibungkus
+  `catch_unwind`. Panic → diagnostik terstruktur
+  (`PANIC di <konteks>: <pesan>; runtime gagal — fail-fast (D4/ADR-004)`),
+  runtime ditandai gagal (`Driver::is_failed`), lalu panic **diteruskan** ke
+  pemanggil. Setelah gagal, semua pekerjaan ditolak dengan pesan
+  (`runtime gagal (panic sebelumnya) — pekerjaan diabaikan`) — bukan zombie
+  yang mengabaikan event diam-diam.
+* **Native:** dispatch di `tao::EventLoop::run` dibungkus `catch_unwind` —
+  diagnostik terstruktur, cleanup (dispose + shutdown task/timer), lalu proses
+  keluar dengan kode **1** (bukan 101 tanpa dispose seperti audit Fase 5 §11).
+* **WASM:** `panic::set_hook` saat `mount` mencatat pesan terstruktur di
+  console; Driver menandai runtime gagal (fail-fast) dan menolak event
+  berikutnya dengan pesan; muat ulang halaman untuk mulai ulang.
+* **TestApp:** panic merambat ke tes (lokasi dapat ditelusuri); setelah
+  runtime gagal, setiap `settle` panik dengan pesan panic tersimpan.
+* **Panic di dalam task:** tetap sesuai kebijakan di atas — ditangkap
+  executor, task ditandai `Panicked`, executor tetap berjalan.
+* **Error boundary per komponen:** fitur terpisah (P1), bukan klaim bahwa
+  panic runtime dapat dipulihkan secara aman.

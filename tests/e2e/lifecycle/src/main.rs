@@ -229,6 +229,14 @@ fn device_panel(out: Signal<String>) -> Node {
                 })
                 .child("device"),
         )
+        // W4 (5C, D4/ADR-004): tombol panic untuk probe WASM — panic di
+        // handler harus menghasilkan pesan fail-fast, bukan zombie.
+        .child(
+            button()
+                .id("d-panic")
+                .on_click(|| panic!("panic-deliberate-probe"))
+                .child("panic"),
+        )
         .child(span().id("d-out").child(out.get()))
         .into()
 }
@@ -370,6 +378,21 @@ fn app() -> impl FnMut() -> Node {
                         "e2e:ipc=alive result={}",
                         r.unwrap_or_else(|e| format!("err:{e}"))
                     ));
+                });
+            }),
+            // W4 (5C, D4/ADR-004): panic di callback interval → fail-fast.
+            // Tick ke-3 panik: diagnostik terstruktur → dispose → exit 1
+            // (bukan 101 tanpa dispose) — tests/e2e/panic-policy.py.
+            Ok("panic") => on_mount(|| {
+                e2e_log("e2e:panic=armed");
+                let tick = std::rc::Rc::new(std::cell::Cell::new(0u32));
+                let t = tick.clone();
+                interval(120, move || {
+                    let n = t.get() + 1;
+                    t.set(n);
+                    if n >= 3 {
+                        panic!("panic-deliberate-probe");
+                    }
                 });
             }),
             _ => {}

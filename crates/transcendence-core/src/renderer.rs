@@ -98,6 +98,19 @@ pub struct Driver<R: Renderer> {
     renderer: R,
     ready: Cell<bool>,
     disposed: Cell<bool>,
+    /// Runtime gagal karena panic (fail-fast, D4/ADR-004): pekerjaan
+    /// selanjutnya ditolak dengan pesan terstruktur — bukan zombie diam-diam.
+    failed: Cell<bool>,
+    /// Pesan panic pertama yang membuat runtime gagal.
+    panic_msg: RefCell<Option<String>>,
+}
+
+/// Teks payload panic untuk diagnostik terstruktur.
+fn panic_text(p: &Box<dyn std::any::Any + Send>) -> String {
+    p.downcast_ref::<&str>()
+        .map(|s| (*s).to_string())
+        .or_else(|| p.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "pesan panic tidak diketahui".to_string())
 }
 
 impl<R: Renderer> Driver<R> {
@@ -108,6 +121,8 @@ impl<R: Renderer> Driver<R> {
             renderer,
             ready: Cell::new(true),
             disposed: Cell::new(false),
+            failed: Cell::new(false),
+            panic_msg: RefCell::new(None),
         }
     }
 
@@ -126,6 +141,16 @@ impl<R: Renderer> Driver<R> {
         self.ready.get()
     }
 
+    /// Runtime gagal karena panic (kebijakan fail-fast, D4/ADR-004)?
+    pub fn is_failed(&self) -> bool {
+        self.failed.get()
+    }
+
+    /// Pesan panic pertama yang membuat runtime gagal (`None` bila sehat).
+    pub fn panic_message(&self) -> Option<String> {
+        self.panic_msg.borrow().clone()
+    }
+
     pub fn is_disposed(&self) -> bool {
         self.disposed.get()
     }
@@ -138,7 +163,7 @@ impl<R: Renderer> Driver<R> {
 
     /// Pasang aplikasi: terapkan patch awal.
     pub fn mount(&self) {
-        self.cycle(Runtime::mount);
+        self.cycle("mount", Runtime::mount);
     }
 
     /// Terima satu pesan wire dari target.
@@ -167,15 +192,15 @@ impl<R: Renderer> Driver<R> {
 
     /// Teruskan event yang sudah diurai.
     pub fn dispatch(&self, id: NodeId, event: Event) {
-        self.cycle(|rt| rt.dispatch(id, event));
+        self.cycle("event", |rt| rt.dispatch(id, event));
     }
 
     /// Render ulang komponen yang kotor dan kirim perintah tertunda.
     pub fn update(&self) {
         if self.ready.get() {
-            self.cycle(Runtime::update_if_dirty);
+            self.cycle("update", Runtime::update_if_dirty);
         } else {
-            self.cycle(Runtime::update_before_ready);
+            self.cycle("update", Runtime::update_before_ready);
         }
     }
 
@@ -221,13 +246,35 @@ impl<R: Renderer> Driver<R> {
     }
 
     /// Satu siklus: hitung patch (runtime dipinjam), terapkan (runtime
-    /// dilepas), lalu jalankan hook `on_mount` bila target siap.
-    fn cycle(&self, f: impl FnOnce(&mut Runtime) -> Vec<Patch>) {
+    /// dilepas), lalu jalankan hook `on_mount` bila target siap. Panic di
+    /// render/handler ditangkap: diagnostik terstruktur dicatat, runtime
+    /// ditandai gagal, lalu panic diteruskan ke pemanggil (fail-fast,
+    /// D4/ADR-004). Setelah gagal, semua pekerjaan ditolak dengan pesan —
+    /// bukan zombie diam-diam. `what` menamai konteks untuk diagnostik.
+    fn cycle(&self, what: &str, f: impl FnOnce(&mut Runtime) -> Vec<Patch>) {
         if self.disposed.get() {
             return;
         }
+        if self.failed.get() {
+            crate::diag::error_once(
+                "runtime gagal (panic sebelumnya) — pekerjaan diabaikan (fail-fast, D4/ADR-004)",
+            );
+            return;
+        }
         let patches = match self.runtime.try_borrow_mut() {
-            Ok(mut rt) => f(&mut rt),
+            Ok(mut rt) => {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut rt)));
+                if let Err(p) = result {
+                    let msg = panic_text(&p);
+                    self.failed.set(true);
+                    *self.panic_msg.borrow_mut() = Some(msg.clone());
+                    crate::diag::error(format!(
+                        "PANIC di {what}: {msg}; runtime gagal — fail-fast (D4/ADR-004)"
+                    ));
+                    std::panic::resume_unwind(p);
+                }
+                result.unwrap_or_default()
+            }
             Err(_) => {
                 crate::diag::warn_once(
                     "event diterima saat runtime sibuk (dipicu sinkron dari handler); diabaikan",
