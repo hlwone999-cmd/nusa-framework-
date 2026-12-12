@@ -102,6 +102,28 @@ async function waitFor(cond, what, ms = 5000) {
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
 
+// W4 (5C, D4/ADR-004): panic di handler → fail-fast, bukan zombie: pesan
+// PANIC terstruktur di console, lalu event berikutnya ditolak dengan pesan
+// ("runtime gagal (panic sebelumnya)") dan tidak diproses.
+test("panic: runtime gagal fail-fast, bukan zombie", async (b) => {
+  const { pg, base, errors, close } = await page(b, "tests/e2e/lifecycle/dist");
+  await pg.goto(base);
+  await pg.waitForSelector("#d-panic");
+  await pg.click("#d-panic");
+  await waitFor(() => errors.some((e) => e.includes("[nusa] error: PANIC")),
+    "pesan PANIC terstruktur di console");
+  assert.ok(errors.some((e) => e.includes("panic-deliberate-probe")),
+    "payload panic harus berjejak: " + errors.join(" | "));
+  // Event berikutnya: ditolak dengan pesan, tidak diproses diam-diam.
+  await pg.click("#d-run");
+  await waitFor(() => errors.some((e) => e.includes("runtime gagal (panic sebelumnya)")),
+    "event setelah panic ditolak dengan pesan fail-fast");
+  const out = await pg.textContent("#d-out");
+  assert.ok(!out.includes("ClipboardWrite"),
+    "task device tidak boleh dijalankan setelah runtime gagal: " + out);
+  close();
+});
+
 // Review pra-Fase 4: jam diagnostik harus performance.now(), bukan Date.now().
 // Date.now dibuat melompat 1 menit tiap dipanggil (meniru jam sistem diubah);
 // dengan jam dinding, setiap poll task terlihat "memblokir" ±60.000 ms.

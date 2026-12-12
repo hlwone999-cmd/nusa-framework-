@@ -668,6 +668,16 @@ impl TestApp {
         app
     }
 
+    /// Runtime gagal karena panic (fail-fast, D4/ADR-004)?
+    pub fn is_failed(&self) -> bool {
+        self.driver.is_failed()
+    }
+
+    /// Pesan panic pertama yang membuat runtime gagal (`None` bila sehat).
+    pub fn panic_message(&self) -> Option<String> {
+        self.driver.panic_message()
+    }
+
     /// Jawaban untuk `js::eval` (mis. meniru Web API).
     pub fn on_eval(&self, f: impl Fn(&str) -> Result<String, String> + 'static) {
         self.dom().eval = Some(Rc::new(f));
@@ -685,7 +695,17 @@ impl TestApp {
     /// Proses semua pekerjaan tertunda: task siap, pesan dari "halaman"
     /// (route, hasil eval), render, dan hook `on_mount`. Task yang menunggu
     /// timer atau thread lain tidak ditunggu.
+    ///
+    /// Bila runtime pernah gagal karena panic (fail-fast, D4/ADR-004), setiap
+    /// `settle` panik dengan pesan panic tersimpan — tes tidak bisa melanjutkan
+    /// diam-diam di atas runtime yang basi.
     pub fn settle(&self) {
+        if let Some(msg) = self.driver.panic_message() {
+            panic!(
+                "[nusa] TestApp: runtime gagal karena panic (fail-fast, D4/ADR-004): {msg}; \
+                 buat TestApp baru untuk melanjutkan"
+            );
+        }
         for _ in 0..MAX_SETTLE {
             let next = self.dom().outbox.pop_front();
             match next {

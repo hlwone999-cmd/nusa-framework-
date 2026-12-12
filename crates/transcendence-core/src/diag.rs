@@ -78,3 +78,21 @@ pub fn warn_once(msg: impl Into<String>) {
         warn(msg);
     }
 }
+
+/// Seperti [`error`], tetapi pesan yang sama hanya dilaporkan sekali per
+/// thread (dibatasi 1.000 pesan berbeda) — dipakai untuk pengingat
+/// fail-fast yang berulang (D4/ADR-004).
+pub fn error_once(msg: impl Into<String>) {
+    let msg = msg.into();
+    let fresh = SEEN.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.len() >= 1000 || s.contains(&msg) {
+            return false;
+        }
+        s.insert(msg.clone());
+        true
+    });
+    if fresh {
+        error(msg);
+    }
+}
