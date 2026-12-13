@@ -7,6 +7,7 @@
 //! dan Android WebView. Rust hanya mengirim patch kecil; webview mengirim event.
 
 mod origin;
+mod platform;
 mod timers;
 
 use std::cell::RefCell;
@@ -78,64 +79,20 @@ nusa.apply({initial});nusa.start();nusa.send(\"0\\x1fready\\x1f0\\x1f\\x1f\");</
 /// Folder data aplikasi untuk platform saat ini. Bisa ditimpa dengan
 /// variabel lingkungan `NUSA_DATA_DIR`.
 ///
-/// `app_id` disanitasi defensif ([`safe_data_segment`]) agar tidak bisa
-/// mengubah jalur keluar dari folder dasar (AUD-11). `Config::validate()`
+/// `app_id` disanitasi defensif ([`platform::safe_data_segment`]) agar tidak
+/// bisa mengubah jalur keluar dari folder dasar (AUD-11). `Config::validate()`
 /// sudah menolak `app_id` semacam itu sejak awal - ini pertahanan kedua
 /// untuk pemanggilan `data_dir` langsung.
 ///
 /// Di Android, folder ini adalah `/data/data/<app_id>/files`, sehingga
-/// `Config::app_id` harus sama dengan nama paket aplikasi.
+/// `Config::app_id` harus sama dengan nama paket aplikasi. Pemetaan lengkap
+/// per platform (termasuk Android/iOS) ada di [`platform`] dan diuji sebagai
+/// unit test di host (pengujian mobile).
 pub fn data_dir(app_id: &str) -> PathBuf {
-    let app_id = safe_data_segment(app_id);
     if let Some(d) = std::env::var_os("NUSA_DATA_DIR") {
-        return PathBuf::from(d).join(&app_id);
+        return PathBuf::from(d).join(platform::safe_data_segment(app_id));
     }
-    let home = || {
-        std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir)
-    };
-    if cfg!(target_os = "android") {
-        return PathBuf::from(format!("/data/data/{app_id}/files"));
-    }
-    let base = if cfg!(target_os = "windows") {
-        std::env::var_os("APPDATA")
-            .map(PathBuf::from)
-            .unwrap_or_else(home)
-    } else if cfg!(any(target_os = "macos", target_os = "ios")) {
-        home().join("Library/Application Support")
-    } else {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home().join(".local/share"))
-    };
-    base.join(&app_id)
-}
-
-/// Sanitasi `app_id` menjadi satu segmen nama folder yang aman (AUD-11).
-/// Karakter di luar `A-Za-z0-9._-` dipetakan ke `_`; bila hasilnya kosong,
-/// tidak diawali huruf/angka, atau memuat segmen titik kosong (`..`/`.`),
-/// seluruh `app_id` diganti `app` agar jalur tidak bisa keluar dari folder
-/// dasar.
-fn safe_data_segment(app_id: &str) -> String {
-    let cleaned: String = app_id
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let risky = cleaned.is_empty()
-        || !cleaned.starts_with(|c: char| c.is_ascii_alphanumeric())
-        || cleaned.split('.').any(|seg| seg.is_empty());
-    if risky {
-        "app".to_string()
-    } else {
-        cleaned
-    }
+    platform::data_dir_for(platform::CURRENT, &platform::Env::from_std_env(), app_id)
 }
 
 /// Penyimpanan key-value dalam satu file teks (`storage.tsv`). Lihat ADR-013
@@ -541,24 +498,14 @@ pub use transcendence_core::open_url::OPEN_URL_SCHEMES;
 
 /// Buka URL di aplikasi bawaan sistem (browser/email). Hanya `http`, `https`,
 /// dan `mailto`; URL diteruskan sebagai satu argumen tanpa shell.
+///
+/// Pemetaan perintah per platform ada di [`platform::open_url_for`] dan
+/// diuji di host untuk semua platform (di mobile: belum didukung — gagal
+/// terstruktur, bukan spawn buta).
 pub fn open_url(url: &str) -> Result<(), String> {
     check_open_url(url)?;
-    let mut cmd = if cfg!(target_os = "windows") {
-        // Tanpa `cmd /C start`: shell cmd menafsirkan &, |, ^ di dalam URL.
-        let mut c = std::process::Command::new("rundll32");
-        c.arg("url.dll,FileProtocolHandler");
-        c
-    } else if cfg!(target_os = "macos") {
-        std::process::Command::new("open")
-    } else if cfg!(any(target_os = "android", target_os = "ios")) {
-        return Err("open_url belum didukung di mobile".into());
-    } else {
-        std::process::Command::new("xdg-open")
-    };
-    cmd.arg(url)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+    platform::open_url_for(platform::CURRENT, url)
+        .ok_or_else(|| "open_url belum didukung di mobile".to_string())?
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -866,6 +813,17 @@ mod tests {
             "{html}"
         );
     }
+
+    #[test]
+    fn page_mempakai_viewport_mobile_dan_wadah_app() {
+        let html = page(&Config::new("viewport"), "[]");
+        assert!(
+            html.contains("width=device-width,initial-scale=1,viewport-fit=cover"),
+            "{html}"
+        );
+        assert!(html.contains("<div id=\"app\">"), "{html}");
+    }
+
     use transcendence_core::storage::Backend;
 
     fn tmpdir(name: &str) -> PathBuf {
