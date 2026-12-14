@@ -263,8 +263,11 @@ fn mobile_unsupported(platform: &str) -> Error {
         _ => "macOS dengan Xcode, target aarch64-apple-ios",
     };
     Error::new(format!(
-        "`{platform}` belum didukung CLI: backend {platform} masih experimental \
-         (belum ada bukti build → install → runtime, lihat ADR-007)"
+        "`{platform}` belum didukung CLI: alur build {platform} (APK/IPA) belum \
+         diimplementasi. Kontrak compile backend {platform} sudah diuji (unit test \
+         platform di host + `cargo check` lintas-target Android/iOS di job CI \
+         mobile), tetapi rantai build → install → runtime di perangkat (DoD \
+         ADR-007) belum ada, jadi backend tetap experimental."
     ))
     .hint(format!(
         "prasyarat yang nanti dibutuhkan: {prereq}\nperiksa toolchain Anda: transcendence doctor"
@@ -620,6 +623,10 @@ mod tests {
             let e = dispatch(&v(&["build", p])).unwrap_err();
             assert_eq!(e.code, 1);
             assert!(e.message.contains("experimental"), "{e}");
+            // Pengujian mobile (kontrak compile + unit test platform) ada dan
+            // disebut jujur; yang belum ada adalah rantai perangkat ADR-007.
+            assert!(e.message.contains("Kontrak compile"), "{e}");
+            assert!(e.message.contains("belum diimplementasi"), "{e}");
             assert!(
                 e.hint.as_deref().unwrap().contains("transcendence doctor"),
                 "{e}"

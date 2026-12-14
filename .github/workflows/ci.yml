@@ -1,5 +1,7 @@
-# CI Nusa. Job Android/iOS sengaja belum ada: dukungan mobile masih
-# experimental sampai bukti build-install-runtime tersedia (ADR-007).
+# CI Nusa. Job "Mobile contract" menjaga kontrak compile Android/iOS (ADR-007)
+# agar kode mobile tidak rusak diam-diam; ia BUKAN bukti perangkat — status
+# mobile tetap experimental sampai rantai build-install-runtime tervalidasi
+# di perangkat (ADR-007 / Platform Support Matrix).
 #
 # AUD-03: token GitHub dibatasi `contents: read` di level workflow, dan semua
 # action dipatok ke commit SHA penuh (bukan tag yang bisa digeser). Pembaruan
@@ -121,6 +123,59 @@ jobs:
         run: node tests/e2e/phase1-security.mjs
       - name: E2E security Phase 2 (SF-06 external resources/CSP)
         run: node tests/e2e/phase2-resources.mjs
+
+  mobile-contract:
+    # Kontrak compile mobile (ADR-007; rekomendasi VL-49): backend native
+    # harus tetap bisa di-compile untuk target mobile tanpa fitur `http`
+    # (ureq/rustls belum dijanjikan di mobile). Android dicek di Linux (check
+    # tidak butuh NDK); iOS WAJIB runner macOS — `objc2-exception-helper`
+    # menjalankan `xcrun` lewat cc-rs bahkan saat check, jadi butuh toolchain
+    # Apple (bukti: percobaan lokal 2026-12-13 gagal "failed to find tool
+    # xcrun" di Linux). Ini menjaga kode mobile tidak rusak diam-diam —
+    # BUKAN bukti perangkat; status tetap experimental.
+    name: Mobile contract ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            name: "(ADR-007: Android x3)"
+            targets: aarch64-linux-android,x86_64-linux-android,armv7-linux-androideabi
+          - os: macos-latest
+            name: "(ADR-007: iOS)"
+            targets: aarch64-apple-ios
+    runs-on: ${{ matrix.os }}
+    steps:
+      # Repo ini memakai objek git SHA-256; actions/checkout@v4 hanya mendukung
+      # SHA-1, jadi checkout dilakukan manual.
+      - name: Checkout (SHA-256)
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${{ github.repository }}.git"
+          # Token tidak ditulis ke URL remote atau .git/config (TD-21/TD-40):
+          # dikirim per-perintah lewat extraheader, dirakit di memori.
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" fetch -q --depth 1 origin "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: ${{ matrix.targets }}
+      # RUSTFLAGS=-D warnings sudah diset di level workflow.
+      - name: Kontrak compile no-default-features
+        run: |
+          for T in $(echo "${{ matrix.targets }}" | tr ',' ' '); do
+            echo "== cargo check -p transcendence-native --target $T --no-default-features =="
+            cargo check --locked -p transcendence-native --target "$T" --no-default-features
+          done
+      - name: Kode uji platform ikut ter-compile di target mobile
+        run: |
+          for T in $(echo "${{ matrix.targets }}" | tr ',' ' '); do
+            echo "== cargo check --all-targets -p transcendence-native --target $T --no-default-features =="
+            cargo check --locked --all-targets -p transcendence-native --target "$T" --no-default-features
+          done
 
   distribution:
     name: Distribusi (package + template crates.io)
