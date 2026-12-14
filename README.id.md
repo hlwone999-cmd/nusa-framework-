@@ -440,9 +440,26 @@ cargo apple open       # butuh macOS + Xcode
 | Desktop Linux | ✅ Dijalankan: storage, router (riwayat back/forward identik dengan web), HTTP, jembatan JS; 21 interval pada satu thread timer; navigasi/iframe/popup ke URL asing diblokir dan tautan eksternal diteruskan ke `open_url`; tutup jendela → proses keluar bersih (`tests/e2e/desktop-close.py`) |
 | CLI | ✅ 26 tes: argumen ketat (kode keluar 2), Cargo.toml/Cargo.lock/`cargo metadata` diurai benar, kecocokan `wasm-bindgen`, `doctor`, template, watcher notify dan polling (Linux, Windows, macOS), MIME, confinement path `serve` (termasuk symlink); CI menjalankan `transcendence doctor` dan `transcendence new` → `transcendence test` → `transcendence build web` |
 | Windows | ✅ Lolos `cargo check` penuh, termasuk HTTPS (belum dijalankan) |
-| Android | ⚠️ Experimental. Lolos `cargo check` tanpa fitur HTTP; belum ada bukti build → install → runtime |
-| macOS / iOS | ⚠️ Experimental. Butuh SDK Apple; belum diverifikasi |
+| Android | ⚠️ Experimental. Kontrak compile hijau (job CI "Mobile contract", Android ×3 target, termasuk fitur HTTP); aplikasi konsumen nyata (MiraiMirror) membangun APK yang berjalan dengan framework ini — artefak CI diaudit dan direproduksi independen (lihat di bawah); rantai perangkat install → launch → runtime masih menyusul |
+| macOS / iOS | ⚠️ Experimental. Butuh SDK Apple; kontrak compile iOS hijau di runner CI macOS; belum ada verifikasi runtime |
 | Notifikasi, geolokasi, getar | ⚠️ Capability, izin, geolokasi, getar diuji di Chromium; notifikasi dan webview desktop/mobile belum diuji otomatis |
+
+### Bukti APK mobile (2026-12-14)
+
+Aplikasi konsumen nyata — **MiraiMirror** ([karakter-ku](https://github.com/hlwone999-cmd/karakter-ku)) —
+dibangun di atas framework ini dan APK-nya diaudit ujung ke ujung: artefak CI dibandingkan
+berkas demi berkas dengan build sandbox independen yang mengikuti langkah CI yang sama.
+
+* **APK CI valid:** manifest bersih (permission `INTERNET` saja, tanpa cleartext traffic), APK Signature
+  Scheme v2 verified, 905 entri ZIP; UI dikirim di dalam runtime Rust (tanpa `assets/` terpisah).
+* **Kesetaraan reproduksibel:** 4/4 berkas dex identik byte-per-byte dan seluruh 181 simbol dinamis
+  `libmiraimirror.so` identik (diff nol) antara artefak CI dan build independen.
+* **Jejak framework tertanam:** `wry 0.58.2`, `tao 0.38.0`, jalur sumber `transcendence-core`, 21 simbol
+  jembatan JNI `Java_…_Rust_*`.
+* **Temuan untuk di-upstream:** pin NDK di CI konsumen tidak efektif (NDK pre-installed runner yang
+  menang), dan sertifikat debug berbeda tiap build — keystore rilis wajib sebelum distribusi.
+* Status platform tetap Experimental (D2/ADR-019): validasi perangkat install → launch → runtime
+  masih menyusul.
 
 ## Keterbatasan
 
