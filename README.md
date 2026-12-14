@@ -486,10 +486,27 @@ cargo apple open       # needs macOS + Xcode
 | Desktop Linux | ✅ Executed: storage, router (back/forward history identical to web), HTTP, JS bridge; 21 intervals on one timer thread; navigation/iframe/popup to foreign URLs blocked and external links handed to `open_url`; window close → clean process exit (`tests/e2e/desktop-close.py`) |
 | CLI | ✅ 26 tests: strict arguments (exit code 2), Cargo.toml/Cargo.lock/`cargo metadata` parsed correctly, `wasm-bindgen` matching, `doctor`, templates, notify and polling watchers (Linux, Windows, macOS), MIME, `serve` path confinement (including symlinks); CI runs `transcendence doctor` and `transcendence new` → `transcendence test` → `transcendence build web` |
 | Windows | ✅ Full `cargo check` passes, including HTTPS (not yet executed) |
-| Android | ⚠️ Experimental. Passes `cargo check` without the HTTP feature; no build → install → runtime evidence yet |
-| macOS / iOS | ⚠️ Experimental. Needs the Apple SDK; not yet verified |
+| Android | ⚠️ Experimental. Compile contract green (CI job "Mobile contract", Android ×3 targets, HTTP feature included); a real consumer app (MiraiMirror) built a working APK with this framework — CI artifact audited and independently reproduced (see below); device install → launch → runtime chain still pending |
+| macOS / iOS | ⚠️ Experimental. Needs the Apple SDK; iOS compile contract green on a macOS CI runner; no runtime verification yet |
 | Notifications, geolocation, vibration | ⚠️ Capabilities, permissions, geolocation, vibration tested in Chromium; desktop/mobile notifications and webviews not yet tested automatically |
 | Fuzzing | ✅ Weekly scheduled libFuzzer job (`fuzz/`, 3 targets); first runs may still be pending — `workflow_dispatch` available |
+
+### Mobile APK evidence (2026-12-14)
+
+A real consumer app — **MiraiMirror** ([karakter-ku](https://github.com/hlwone999-cmd/karakter-ku)) —
+was built on this framework and its APK was audited end to end: the CI artifact was compared
+file-by-file against an independent sandbox build following the same CI steps.
+
+* **CI APK valid:** clean manifest (`INTERNET` permission only, no cleartext traffic), APK Signature
+  Scheme v2 verified, 905 ZIP entries; the UI ships inside the Rust runtime (no loose `assets/`).
+* **Reproducible equivalence:** all 4 dex files identical byte-for-byte and all 181 dynamic symbols of
+  `libmiraimirror.so` identical (zero diff) between the CI artifact and the independent build.
+* **Framework traces embedded:** `wry 0.58.2`, `tao 0.38.0`, `transcendence-core` source paths, 21
+  `Java_…_Rust_*` JNI bridge symbols.
+* **Findings to upstream:** the consumer CI's NDK pin is ineffective (the runner's pre-installed NDK
+  wins), and debug certificates differ per build — a release keystore is required before distribution.
+* Platform status stays Experimental (D2/ADR-019): device install → launch → runtime validation is
+  still pending.
 
 ## Limitations
 
